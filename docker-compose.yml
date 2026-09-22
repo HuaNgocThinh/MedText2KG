@@ -1,0 +1,16 @@
+services:
+  neo4j:
+    image: neo4j:5.26-community
+    container_name: medtext2kg-neo4j
+    restart: unless-stopped
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      - NEO4J_AUTH=${NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:-change-me}
+    volumes:
+      - neo4j_data:/data
+
+volumes:
+  neo4j_data:
+    name: medtext2kg_neo4j_data

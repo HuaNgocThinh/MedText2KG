@@ -1,0 +1,85 @@
+version: "1.0.0"
+description: "Release 1 medical ontology schema for entity and relation validation"
+
+entity_types:
+  - name: "Disease"
+    description: "Pathological condition of an organism"
+    properties:
+      - name: "name"
+        type: "string"
+        required: true
+      - name: "description"
+        type: "string"
+        required: false
+
+  - name: "Symptom"
+    description: "Subjective or objective manifestation of disease"
+    properties:
+      - name: "name"
+        type: "string"
+        required: true
+      - name: "severity"
+        type: "string"
+        required: false
+
+  - name: "Medication"
+    description: "Drug or chemical compound used for medical treatment"
+    properties:
+      - name: "name"
+        type: "string"
+        required: true
+      - name: "dosage"
+        type: "string"
+        required: false
+
+  - name: "Treatment"
+    description: "Medical therapy or non-pharmacological care provided to improve health"
+    properties:
+      - name: "name"
+        type: "string"
+        required: true
+
+  - name: "Procedure"
+    description: "Diagnostic or surgical intervention"
+    properties:
+      - name: "name"
+        type: "string"
+        required: true
+
+  - name: "Anatomy"
+    description: "Body part, organ, or anatomical structure"
+    properties:
+      - name: "name"
+        type: "string"
+        required: true
+
+relation_types:
+  - name: "HAS_SYMPTOM"
+    source: "Disease"
+    target: "Symptom"
+    description: "A disease manifests with a particular symptom"
+
+  - name: "TREATED_BY"
+    source: "Disease"
+    target: "Medication"
+    description: "A disease is managed or treated by a medication"
+
+  - name: "UNDERGOES_PROCEDURE"
+    source: "Disease"
+    target: "Procedure"
+    description: "A disease is evaluated or treated by a procedure"
+
+  - name: "CAUSES"
+    source: "Disease"
+    target: "Disease"
+    description: "A disease leads to or induces another disease"
+
+  - name: "CONTRAINDICATED_WITH"
+    source: "Medication"
+    target: "Disease"
+    description: "A medication should not be used in the presence of a disease"
+
+  - name: "AFFECTS_ANATOMY"
+    source: "Disease"
+    target: "Anatomy"
+    description: "A disease impacts a specific anatomical location"
