@@ -151,9 +151,9 @@ Response:
 
 ## Medical Ontology MVP
 
-The current implementation provides the Release 1 ontology, Graph IR, and deterministic
-ontology validation foundation. Extraction, Cypher generation, and database ingestion
-stages in the pipeline above remain planned work.
+The current implementation provides the Release 1 ontology, Graph IR, deterministic
+ontology validation, and parameterized Cypher generation foundation. Extraction and
+database ingestion stages in the pipeline above remain planned work.
 
 `configs/ontology.yaml` defines exactly four entity types: `Patient`, `Disease`,
 `Drug`, and `Symptom`. The supported directed relationships are:
@@ -259,3 +259,22 @@ Validation covers allowed entity and relation types, duplicate entity IDs, missi
 relation endpoints, relation domain/range, supported properties, and property datatypes.
 Negation is relation metadata, so `negated=true` does not invalidate an otherwise valid
 relation.
+
+## Deterministic Cypher Generation
+
+`CypherGenerator` validates Graph IR and emits node statements followed by relationship
+statements in input order. It never calls an LLM or database. Patient nodes use
+`patient_id` as identity. Disease, Drug, and Symptom nodes prefer `concept_id` and fall
+back to `canonical_name`.
+
+```python
+from medtext2kg.cypher.generator import CypherGenerator
+
+statements = CypherGenerator().generate(graph)
+for statement in statements:
+    driver_session.run(statement.query, statement.parameters)
+```
+
+Only the four Release 1 relationship types can enter query syntax. All identity values,
+names, entity properties, relationship metadata, and `TAKES` dosage fields are passed as
+Cypher parameters. The LLM produces Graph IR and never produces production Cypher.
