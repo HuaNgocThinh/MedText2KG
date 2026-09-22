@@ -26,13 +26,9 @@ def test_load_app_config():
 def test_load_ontology_config():
     """Verify ontology.yaml content loads entity and relation types."""
     ontology_cfg = load_ontology_config()
-    assert "entity_types" in ontology_cfg
-    assert "relation_types" in ontology_cfg
-
-    entity_names = {item["name"] for item in ontology_cfg["entity_types"]}
-    assert "Disease" in entity_names
-    assert "Symptom" in entity_names
-    assert "Medication" in entity_names
+    entity_names = {item.name for item in ontology_cfg.entity_types}
+    assert entity_names == {"Patient", "Disease", "Drug", "Symptom"}
+    assert len(ontology_cfg.relation_types) == 4
 
 
 def test_load_teacher_config():

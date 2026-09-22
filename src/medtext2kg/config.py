@@ -8,6 +8,9 @@ import yaml
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from medtext2kg.ontology.loader import load_ontology
+from medtext2kg.ontology.models import Ontology
+
 # Base directory for configs
 CONFIGS_DIR = Path(__file__).resolve().parent.parent.parent / "configs"
 
@@ -53,9 +56,9 @@ def load_app_config() -> dict[str, Any]:
     return load_yaml("app.yaml")
 
 
-def load_ontology_config() -> dict[str, Any]:
+def load_ontology_config() -> Ontology:
     """Load ontology schema definition."""
-    return load_yaml("ontology.yaml")
+    return load_ontology(CONFIGS_DIR / "ontology.yaml")
 
 
 def load_teacher_config() -> dict[str, Any]:

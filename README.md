@@ -148,3 +148,90 @@ Response:
   "service": "medtext2kg"
 }
 ```
+
+## Medical Ontology MVP
+
+The current implementation provides the Release 1 ontology and Graph IR foundation.
+The extraction, ontology-aware graph validator, Cypher generator, and database ingestion
+stages in the pipeline above remain planned work.
+
+`configs/ontology.yaml` defines exactly four entity types: `Patient`, `Disease`,
+`Drug`, and `Symptom`. The supported directed relationships are:
+
+| Relation | Domain | Range |
+| --- | --- | --- |
+| HAS_DISEASE | Patient | Disease |
+| HAS_SYMPTOM | Patient | Symptom |
+| TAKES | Patient | Drug |
+| TREATS | Drug | Disease |
+
+Patients require a string `patient_id`. Diseases, drugs, and symptoms require a
+string `name`, with optional string `concept_id` and `surface_form`. Relationships
+support optional `confidence` (float), `temporal` (string), and `provenance` (object),
+plus boolean `negated`, defaulting to false. `TAKES` also permits optional `dose`
+(number), `unit` (string), and `frequency` (string). Cardinality is not constrained.
+
+```python
+from medtext2kg.ontology.loader import load_ontology
+
+ontology = load_ontology()  # Or supply a YAML file path.
+for relation in ontology.relation_types:
+    print(relation.name, relation.domain, relation.range)
+```
+
+The loader returns an `Ontology` containing typed entity, relation, and property
+definitions. Invalid YAML, unknown fields, invalid property types/defaults,
+duplicate definition names, and unknown domain/range types raise `OntologyLoadError`
+with the configuration path and validation details. Explicit relative paths resolve
+from the working directory; the default path locates the repository configuration.
+`load_ontology_config()` also returns this typed object.
+
+## Graph Intermediate Representation
+
+`GraphIR`, `MedicalEntity`, `MedicalRelation`, and `Provenance` are Pydantic models
+in `src/medtext2kg/schemas/`. Relations reference graph-local entity IDs through
+`source` and `target`. Display names belong in `canonical_name` and `surface_form`.
+Duplicate entity IDs and references to missing entities are rejected.
+
+```python
+from medtext2kg.schemas.graph import GraphIR
+
+payload = {
+    "document_id": "doc_1",
+    "entities": [
+        {"id": "patient_1", "type": "Patient", "properties": {"patient_id": "P001"}},
+        {"id": "disease_1", "type": "Disease", "canonical_name": "Hypertension",
+         "surface_form": "high blood pressure"},
+    ],
+    "relations": [
+        {"source": "patient_1", "relation": "HAS_DISEASE", "target": "disease_1"},
+    ],
+    "metadata": {},
+}
+graph = GraphIR.model_validate(payload)
+encoded = graph.model_dump_json(indent=2, exclude_none=True)
+assert GraphIR.model_validate_json(encoded) == graph
+```
+
+Confidence on entities and relations must be a finite number between 0 and 1.
+Provenance optionally holds `document_id`, `sentence_id` (string IDs), `text_span`
+(a start/end pair of zero-based, half-open character offsets), and `source_text`.
+Entity and relation `properties`, and graph `metadata`, hold JSON-compatible values.
+Each field has an independent collection default.
+
+The ontology's `name` corresponds to an entity's `canonical_name`; `concept_id` and
+`surface_form` have dedicated entity fields. Relation confidence, negation,
+temporality, and provenance also have dedicated fields; dosage attributes belong in
+relation `properties`. Producers should use those dedicated fields for shared
+attributes. Ontology-specific property requirements, allowed entity/relation types,
+and domain/range checks on graph instances will be enforced by the future ontology
+validator; the current IR validates structure, confidence, and entity references.
+
+The planned LLM produces Graph IR rather than raw Cypher because **Graph IR can be
+validated deterministically before generating database commands**. This keeps
+extraction independent of database syntax and provides a structured boundary for
+ontology validation and deterministic command generation. This increment makes no
+LLM or database calls.
+
+`tests/conftest.py` provides three synthetic graph examples: a patient with
+hypertension, a patient taking amlodipine, and amlodipine treating hypertension.

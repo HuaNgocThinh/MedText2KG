@@ -1,85 +1,121 @@
 version: "1.0.0"
-description: "Release 1 medical ontology schema for entity and relation validation"
+description: "Release 1 medical ontology MVP"
 
 entity_types:
-  - name: "Disease"
-    description: "Pathological condition of an organism"
+  - name: Patient
     properties:
-      - name: "name"
-        type: "string"
+      - name: patient_id
+        type: string
         required: true
-      - name: "description"
-        type: "string"
+  - name: Disease
+    properties:
+      - name: concept_id
+        type: string
         required: false
-
-  - name: "Symptom"
-    description: "Subjective or objective manifestation of disease"
-    properties:
-      - name: "name"
-        type: "string"
+      - name: name
+        type: string
         required: true
-      - name: "severity"
-        type: "string"
+      - name: surface_form
+        type: string
         required: false
-
-  - name: "Medication"
-    description: "Drug or chemical compound used for medical treatment"
+  - name: Drug
     properties:
-      - name: "name"
-        type: "string"
-        required: true
-      - name: "dosage"
-        type: "string"
+      - name: concept_id
+        type: string
         required: false
-
-  - name: "Treatment"
-    description: "Medical therapy or non-pharmacological care provided to improve health"
-    properties:
-      - name: "name"
-        type: "string"
+      - name: name
+        type: string
         required: true
-
-  - name: "Procedure"
-    description: "Diagnostic or surgical intervention"
+      - name: surface_form
+        type: string
+        required: false
+  - name: Symptom
     properties:
-      - name: "name"
-        type: "string"
+      - name: concept_id
+        type: string
+        required: false
+      - name: name
+        type: string
         required: true
-
-  - name: "Anatomy"
-    description: "Body part, organ, or anatomical structure"
-    properties:
-      - name: "name"
-        type: "string"
-        required: true
+      - name: surface_form
+        type: string
+        required: false
 
 relation_types:
-  - name: "HAS_SYMPTOM"
-    source: "Disease"
-    target: "Symptom"
-    description: "A disease manifests with a particular symptom"
-
-  - name: "TREATED_BY"
-    source: "Disease"
-    target: "Medication"
-    description: "A disease is managed or treated by a medication"
-
-  - name: "UNDERGOES_PROCEDURE"
-    source: "Disease"
-    target: "Procedure"
-    description: "A disease is evaluated or treated by a procedure"
-
-  - name: "CAUSES"
-    source: "Disease"
-    target: "Disease"
-    description: "A disease leads to or induces another disease"
-
-  - name: "CONTRAINDICATED_WITH"
-    source: "Medication"
-    target: "Disease"
-    description: "A medication should not be used in the presence of a disease"
-
-  - name: "AFFECTS_ANATOMY"
-    source: "Disease"
-    target: "Anatomy"
-    description: "A disease impacts a specific anatomical location"
+  - name: HAS_DISEASE
+    domain: Patient
+    range: Disease
+    properties:
+      - name: confidence
+        type: float
+        required: false
+      - name: negated
+        type: boolean
+        required: true
+        default: false
+      - name: temporal
+        type: string
+        required: false
+      - name: provenance
+        type: object
+        required: false
+  - name: HAS_SYMPTOM
+    domain: Patient
+    range: Symptom
+    properties:
+      - name: confidence
+        type: float
+        required: false
+      - name: negated
+        type: boolean
+        required: true
+        default: false
+      - name: temporal
+        type: string
+        required: false
+      - name: provenance
+        type: object
+        required: false
+  - name: TAKES
+    domain: Patient
+    range: Drug
+    properties:
+      - name: confidence
+        type: float
+        required: false
+      - name: negated
+        type: boolean
+        required: true
+        default: false
+      - name: temporal
+        type: string
+        required: false
+      - name: provenance
+        type: object
+        required: false
+      - name: dose
+        type: number
+        required: false
+      - name: unit
+        type: string
+        required: false
+      - name: frequency
+        type: string
+        required: false
+  - name: TREATS
+    domain: Drug
+    range: Disease
+    properties:
+      - name: confidence
+        type: float
+        required: false
+      - name: negated
+        type: boolean
+        required: true
+        default: false
+      - name: temporal
+        type: string
+        required: false
+      - name: provenance
+        type: object
+        required: false
