@@ -40,16 +40,22 @@ def test_confidence_invalid(value):
 
 
 @pytest.mark.parametrize("endpoint", [123, {"id": "patient_1"}, "Hypertension", "missing", ""])
-def test_invalid_reference(graph_example, endpoint):
+def test_relation_endpoints_must_be_string_ids(graph_example, endpoint):
     graph_example["relations"][0]["target"] = endpoint
-    with pytest.raises(ValidationError):
-        GraphIR.model_validate(graph_example)
+    if isinstance(endpoint, str) and endpoint:
+        graph = GraphIR.model_validate(graph_example)
+        assert graph.relations[0].target == endpoint
+    else:
+        with pytest.raises(ValidationError):
+            GraphIR.model_validate(graph_example)
 
 
-def test_duplicate_entity_ids(graph_example):
+def test_cross_record_constraints_are_deferred_to_ontology_validator(graph_example):
     graph_example["entities"].append(graph_example["entities"][0])
-    with pytest.raises(ValidationError, match="unique"):
-        GraphIR.model_validate(graph_example)
+    graph_example["relations"][0]["target"] = "missing"
+    graph = GraphIR.model_validate(graph_example)
+    assert graph.entities[0].id == graph.entities[-1].id
+    assert graph.relations[0].target == "missing"
 
 
 def test_provenance_and_takes_properties():

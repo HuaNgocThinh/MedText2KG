@@ -151,8 +151,8 @@ Response:
 
 ## Medical Ontology MVP
 
-The current implementation provides the Release 1 ontology and Graph IR foundation.
-The extraction, ontology-aware graph validator, Cypher generator, and database ingestion
+The current implementation provides the Release 1 ontology, Graph IR, and deterministic
+ontology validation foundation. Extraction, Cypher generation, and database ingestion
 stages in the pipeline above remain planned work.
 
 `configs/ontology.yaml` defines exactly four entity types: `Patient`, `Disease`,
@@ -223,9 +223,10 @@ The ontology's `name` corresponds to an entity's `canonical_name`; `concept_id` 
 `surface_form` have dedicated entity fields. Relation confidence, negation,
 temporality, and provenance also have dedicated fields; dosage attributes belong in
 relation `properties`. Producers should use those dedicated fields for shared
-attributes. Ontology-specific property requirements, allowed entity/relation types,
-and domain/range checks on graph instances will be enforced by the future ontology
-validator; the current IR validates structure, confidence, and entity references.
+attributes. Ontology-specific entity/relation types, properties, property datatypes,
+and domain/range checks are enforced by the ontology validator. Pydantic handles local
+structure and confidence constraints; cross-record checks happen in the validator so it
+can collect all repairable errors in one result.
 
 The planned LLM produces Graph IR rather than raw Cypher because **Graph IR can be
 validated deterministically before generating database commands**. This keeps
@@ -235,3 +236,26 @@ LLM or database calls.
 
 `tests/conftest.py` provides three synthetic graph examples: a patient with
 hypertension, a patient taking amlodipine, and amlodipine treating hypertension.
+
+## Deterministic Ontology Validation
+
+`OntologyValidator` checks a parsed `GraphIR` entirely in memory. It does not call an
+LLM, a database, or any external service. A validation result contains a stable list of
+structured errors with rule codes and enough entity, relation, property, expected-type,
+and actual-type context for a future repair component.
+
+```python
+from medtext2kg.ontology.loader import load_ontology
+from medtext2kg.validation.ontology_validator import OntologyValidator
+
+validator = OntologyValidator(load_ontology())
+result = validator.validate(graph)
+if not result.is_valid:
+    for error in result.errors:
+        print(error.code, error.message, error.details)
+```
+
+Validation covers allowed entity and relation types, duplicate entity IDs, missing
+relation endpoints, relation domain/range, supported properties, and property datatypes.
+Negation is relation metadata, so `negated=true` does not invalidate an otherwise valid
+relation.
