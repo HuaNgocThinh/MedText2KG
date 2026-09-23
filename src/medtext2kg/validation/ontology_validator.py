@@ -1,8 +1,9 @@
 """Deterministic validation of Graph IR against a typed medical ontology."""
 
 import math
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import Any, Final
 
 from medtext2kg.ontology.loader import load_ontology
 from medtext2kg.ontology.models import Ontology, PropertyDefinition
@@ -28,13 +29,15 @@ def _is_number(value: Any) -> bool:
     return type(value) is float and math.isfinite(value)
 
 
-PROPERTY_TYPE_CHECKERS: dict[str, Callable[[Any], bool]] = {
-    "string": lambda value: isinstance(value, str),
-    "float": _is_number,
-    "number": _is_number,
-    "boolean": lambda value: isinstance(value, bool),
-    "object": lambda value: isinstance(value, dict),
-}
+PROPERTY_TYPE_CHECKERS: Final[Mapping[str, Callable[[Any], bool]]] = MappingProxyType(
+    {
+        "string": lambda value: isinstance(value, str),
+        "float": _is_number,
+        "number": _is_number,
+        "boolean": lambda value: isinstance(value, bool),
+        "object": lambda value: isinstance(value, dict),
+    }
+)
 
 
 class OntologyValidator:

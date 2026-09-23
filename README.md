@@ -1,147 +1,188 @@
 # MedText2KG
 
-**Medical Ontology-Aware Text-to-Knowledge-Graph using Teacher–Student LLM**
+MedText2KG converts clinical text into a small, ontology-constrained medical
+knowledge graph. Release 1 uses a Teacher LLM only for fact extraction. Every
+output then crosses typed, deterministic boundaries before it can become a
+database command.
 
----
+Release 1 supports:
 
-## Project Goal
+- a YAML medical ontology;
+- a Pydantic Graph Intermediate Representation (GraphIR);
+- deterministic ontology validation;
+- deterministic, parameterized Cypher generation;
+- optional persistence through the official Neo4j Python driver;
+- a provider-neutral Teacher interface with an OpenAI-compatible HTTP provider;
+- FastAPI endpoints for extraction and end-to-end processing.
 
-The primary goal of MedText2KG is to convert unstructured medical and clinical text into an ontology-valid, clinically grounded medical knowledge graph stored in Neo4j.
+The package and API version for this release is **1.0.0**. The implementation
+report and release checklist are in [RELEASE_1.md](RELEASE_1.md).
 
----
+## Release 1 architecture
 
-## Current Release
-
-**Release 1** (Bootstrap & Deterministic Knowledge Graph Pipeline Foundation).
-
-> [!NOTE]
-> Release 1 focuses strictly on Teacher LLM extraction, intermediate representation (IR), ontology validation, deterministic Cypher query generation, and Neo4j ingestion.
-
----
-
-## Release 1 Pipeline
-
-```text
-Medical Text
-    ↓
-Teacher LLM (Provider-Agnostic Extraction)
-    ↓
-Medical Graph IR (Pydantic Intermediate Representation)
-    ↓
-Ontology Validator (Schema & Constraint Check)
-    ↓
-Cypher Generator (Deterministic Cypher Statement Builder)
-    ↓
-Neo4j Knowledge Graph
+```mermaid
+flowchart LR
+    A[Medical text] --> B[Teacher LLM]
+    B -->|JSON only| C[Pydantic GraphIR]
+    C --> D[OntologyValidator]
+    D -->|invalid| X[Structured validation error]
+    D -->|valid| E[CypherGenerator]
+    E --> F{persist?}
+    F -->|false| G[Return GraphIR, validation, and Cypher]
+    F -->|true| H[GraphRepository]
+    H --> I[Neo4jClient]
+    I --> J[(Neo4j)]
 ```
 
----
+`POST /api/v1/extract` stops after GraphIR validation.
+`POST /api/v1/process` continues through deterministic Cypher generation and
+persists only when `persist=true`.
 
-## Planned Architecture (Release 2+)
-
-* **Student LLM & Distillation**: Student model fine-tuning, QLoRA, and knowledge distillation from Teacher LLM are scheduled for **Release 2** and are intentionally not part of Release 1.
-* **Extended Medical Ontologies**: Future releases will incorporate UMLS, SNOMED-CT, and vector-based ontology retrieval (Ontology RAG / FAISS).
-* **Frontend**: Streamlit or web exploration interfaces will be introduced in subsequent phases.
-
----
-
-## Repository Structure
+The production path is:
 
 ```text
-medtext2kg/
-├── README.md
-├── pyproject.toml
-├── uv.lock
-├── .gitignore
-├── .env.example
-├── docker-compose.yml
-├── configs/
-│   ├── app.yaml
-│   ├── ontology.yaml
-│   └── teacher.yaml
-├── data/
-│   ├── raw/
-│   ├── processed/
-│   ├── synthetic/
-│   ├── distillation/
-│   └── evaluation/
-├── src/
-│   └── medtext2kg/
-│       ├── __init__.py
-│       ├── config.py
-│       ├── schemas/
-│       ├── preprocessing/
-│       ├── ontology/
-│       ├── llm/
-│       ├── validation/
-│       ├── cypher/
-│       ├── graph/
-│       └── api/
-│           ├── __init__.py
-│           └── main.py
-├── scripts/
-└── tests/
-    ├── __init__.py
-    ├── test_health.py
-    └── test_config.py
+Teacher -> JSON -> GraphIR -> OntologyValidator -> CypherGenerator -> Neo4j
 ```
 
----
+There is no Teacher-to-Neo4j route. The Teacher is explicitly forbidden from
+returning Cypher, and Teacher output containing a Cypher key is rejected. The
+LLM never generates production Cypher.
 
-## Local Setup
+GraphIR is the trust boundary between probabilistic extraction and database
+operations. It can be parsed with Pydantic and checked deterministically against
+the ontology before any command is generated. Cypher labels, identity fields,
+and relationship types come from fixed application allowlists. All entity and
+relationship values use Cypher parameters.
 
-### Prerequisites
+## Repository layout
 
-- Python 3.11+
-- [uv](https://docs.astral.sh/uv/) package manager
-- Docker and Docker Compose (for Neo4j)
+```text
+configs/
+  app.yaml                 Application metadata
+  ontology.yaml            Release 1 ontology
+  teacher.yaml             Non-secret Teacher defaults
+scripts/
+  demo_graph_insert.py     Deterministic GraphIR/Cypher/persistence demo
+  demo_teacher_extraction.py
+src/medtext2kg/
+  api/                     FastAPI request models and routes
+  cypher/                  Deterministic Cypher generator
+  graph/                   Neo4j client and graph repository
+  llm/                     Teacher abstraction, prompt, and provider
+  ontology/                Typed ontology models and YAML loader
+  schemas/                 GraphIR Pydantic models
+  services/                Extraction and full Text2KG orchestration
+  validation/              Deterministic ontology validator
+tests/
+  integration/             Optional live-Neo4j tests
+  ...                      Unit and mocked end-to-end tests
+```
 
-### 1. Install Dependencies
+## Requirements
+
+- Python 3.11 or newer
+- [uv](https://docs.astral.sh/uv/)
+- Docker with Docker Compose for optional Neo4j persistence
+- an OpenAI-compatible Chat Completions endpoint for live Teacher extraction
+
+Neo4j is not required for validation, Cypher generation, mocked API tests, or
+`persist=false` requests.
+
+## Setup with uv
+
+Install the locked dependencies:
 
 ```bash
 uv sync
 ```
 
-### 2. Environment Configuration
-
-Copy the example environment file and adjust variables as needed:
+Create a local environment file:
 
 ```bash
 cp .env.example .env
 ```
 
-### 3. Start Neo4j Database
+Edit `.env` with local credentials. The file is ignored by Git. Do not put
+secrets in YAML configuration or source code.
+
+## Environment variables
+
+| Variable | Required | Default/example | Purpose |
+| --- | --- | --- | --- |
+| `APP_ENV` | No | `development` | Application environment label |
+| `NEO4J_URI` | For persistence | `bolt://localhost:7687` | Neo4j Bolt URI |
+| `NEO4J_USERNAME` | For persistence | `neo4j` | Neo4j username |
+| `NEO4J_PASSWORD` | For persistence | No default | Neo4j password |
+| `NEO4J_HTTP_PORT` | No | `7474` | Host port used by Docker Compose |
+| `NEO4J_BOLT_PORT` | No | `7687` | Host port used by Docker Compose |
+| `TEACHER_PROVIDER` | For extraction | `openai_compatible` | Teacher provider adapter |
+| `TEACHER_BASE_URL` | For extraction | `https://api.openai.com/v1` in `.env.example` | API base URL |
+| `TEACHER_API_KEY` | For extraction | No default | Provider API key |
+| `TEACHER_MODEL` | For extraction | `gpt-4o-mini` | Provider model identifier |
+| `TEACHER_TIMEOUT` | No | `60` | HTTP timeout in seconds; must be positive |
+
+Secrets use Pydantic `SecretStr` in application settings and are never
+included in API responses or Teacher metadata. The currently implemented
+provider name is `openai_compatible`.
+
+## Start Neo4j
+
+Set `NEO4J_PASSWORD` in `.env`, then run:
 
 ```bash
 docker compose up -d
+docker compose ps
 ```
 
-Neo4j Browser will be accessible at: `http://localhost:7474`
-Bolt port: `bolt://localhost:7687`
+Neo4j Browser is available at <http://localhost:7474> and Bolt at
+`bolt://localhost:7687` with the default port settings. Data is stored in the
+named Docker volume `medtext2kg_neo4j_data`.
 
-### 4. Run Tests
+Stop the container without deleting its data:
 
 ```bash
-uv run pytest
+docker compose down
 ```
 
-### 5. Run Linter & Formatter Check
+## Teacher configuration
 
-```bash
-uv run ruff check .
-```
+The Teacher uses a provider-neutral `LLMProvider` interface. The Release 1
+adapter calls an OpenAI-compatible `/chat/completions` endpoint with JSON mode
+through `httpx`; business services do not import a vendor SDK.
 
-### 6. Run FastAPI Application
+The versioned prompt, `medtext2kg-teacher-v1`, is built from the loaded
+ontology. It requires the model to:
+
+- extract only explicit facts;
+- use only supported entity and relationship types;
+- preserve negation and explicit temporal text;
+- keep family history separate from patient facts;
+- use graph-local entity IDs in relationships;
+- avoid inferred diagnoses and invented concepts;
+- return one JSON object without Markdown, explanations, database commands, or
+  Cypher.
+
+For example, “The patient denies chest pain” produces a negated
+`HAS_SYMPTOM` relation. “The patient takes metformin” must not create a
+Diabetes entity or `HAS_DISEASE` relation.
+
+`configs/teacher.yaml` contains non-secret generation defaults. Provider
+address, model, timeout, and API key come from environment-backed settings.
+
+## Start the API
 
 ```bash
 uv run uvicorn medtext2kg.api.main:app --reload
 ```
 
-Health check endpoint:
+The OpenAPI UI is available at <http://127.0.0.1:8000/docs>.
+
+### Health
+
 ```bash
-curl http://localhost:8000/health
+curl http://127.0.0.1:8000/health
 ```
-Response:
+
 ```json
 {
   "status": "ok",
@@ -149,342 +190,229 @@ Response:
 }
 ```
 
-## Medical Ontology MVP
+### Extract and validate
 
-The current implementation provides the Release 1 ontology, Graph IR, deterministic
-ontology validation, parameterized Cypher generation, graph persistence, and the first
-provider-neutral Teacher LLM extraction path.
-
-`configs/ontology.yaml` defines exactly four entity types: `Patient`, `Disease`,
-`Drug`, and `Symptom`. The supported directed relationships are:
-
-| Relation | Domain | Range |
-| --- | --- | --- |
-| HAS_DISEASE | Patient | Disease |
-| HAS_SYMPTOM | Patient | Symptom |
-| TAKES | Patient | Drug |
-| TREATS | Drug | Disease |
-
-Patients require a string `patient_id`. Diseases, drugs, and symptoms require a
-string `name`, with optional string `concept_id` and `surface_form`. Relationships
-support optional `confidence` (float), `temporal` (string), and `provenance` (object),
-plus boolean `negated`, defaulting to false. `TAKES` also permits optional `dose`
-(number), `unit` (string), and `frequency` (string). Cardinality is not constrained.
-
-```python
-from medtext2kg.ontology.loader import load_ontology
-
-ontology = load_ontology()  # Or supply a YAML file path.
-for relation in ontology.relation_types:
-    print(relation.name, relation.domain, relation.range)
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/extract \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "text": "The patient has hypertension and takes amlodipine. The patient denies chest pain.",
+    "document_id": "example-001"
+  }'
 ```
 
-The loader returns an `Ontology` containing typed entity, relation, and property
-definitions. Invalid YAML, unknown fields, invalid property types/defaults,
-duplicate definition names, and unknown domain/range types raise `OntologyLoadError`
-with the configuration path and validation details. Explicit relative paths resolve
-from the working directory; the default path locates the repository configuration.
-`load_ontology_config()` also returns this typed object.
+A successful response contains `graph`, `validation`, and
+`teacher_metadata`. It does not generate or execute Cypher.
 
-## Graph Intermediate Representation
+### Process without persistence
 
-`GraphIR`, `MedicalEntity`, `MedicalRelation`, and `Provenance` are Pydantic models
-in `src/medtext2kg/schemas/`. Relations reference graph-local entity IDs through
-`source` and `target`. Display names belong in `canonical_name` and `surface_form`.
-Duplicate entity IDs and references to missing entities are rejected.
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/process \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "text": "The patient has hypertension and takes amlodipine.",
+    "document_id": "example-002",
+    "persist": false
+  }'
+```
 
-```python
-from medtext2kg.schemas.graph import GraphIR
+The response contains `graph`, `validation`, generated `cypher`,
+`persistence: null`, and `teacher_metadata`. Each Cypher item contains query
+text and a separate parameter object.
 
-payload = {
-    "document_id": "doc_1",
-    "entities": [
-        {"id": "patient_1", "type": "Patient", "properties": {"patient_id": "P001"}},
-        {"id": "disease_1", "type": "Disease", "canonical_name": "Hypertension",
-         "surface_form": "high blood pressure"},
-    ],
-    "relations": [
-        {"source": "patient_1", "relation": "HAS_DISEASE", "target": "disease_1"},
-    ],
-    "metadata": {},
+To persist an ontology-valid result, start Neo4j and send the same request with
+`"persist": true`. The response then includes a structured persistence result.
+An invalid graph never triggers a Neo4j write.
+
+Blank text and unknown request fields receive HTTP 422. Teacher timeout maps to
+504; provider, malformed-output, and invalid-output failures map to 502.
+Missing persistence configuration and unavailable Neo4j map to 503. Error
+responses never include API keys.
+
+## Example GraphIR
+
+Relationships reference graph-local entity IDs. Display names are never used as
+relation endpoints.
+
+```json
+{
+  "document_id": "example-001",
+  "entities": [
+    {
+      "id": "patient_1",
+      "type": "Patient",
+      "properties": {
+        "patient_id": "P001"
+      }
+    },
+    {
+      "id": "disease_1",
+      "type": "Disease",
+      "surface_form": "hypertension",
+      "canonical_name": "Hypertension",
+      "properties": {}
+    },
+    {
+      "id": "drug_1",
+      "type": "Drug",
+      "surface_form": "amlodipine",
+      "canonical_name": "Amlodipine",
+      "properties": {}
+    },
+    {
+      "id": "symptom_1",
+      "type": "Symptom",
+      "surface_form": "chest pain",
+      "canonical_name": "Chest Pain",
+      "properties": {}
+    }
+  ],
+  "relations": [
+    {
+      "source": "patient_1",
+      "relation": "HAS_DISEASE",
+      "target": "disease_1",
+      "properties": {},
+      "negated": false
+    },
+    {
+      "source": "patient_1",
+      "relation": "TAKES",
+      "target": "drug_1",
+      "properties": {
+        "dose": 5,
+        "unit": "mg",
+        "frequency": "daily"
+      },
+      "negated": false
+    },
+    {
+      "source": "patient_1",
+      "relation": "HAS_SYMPTOM",
+      "target": "symptom_1",
+      "properties": {},
+      "negated": true
+    },
+    {
+      "source": "drug_1",
+      "relation": "TREATS",
+      "target": "disease_1",
+      "properties": {},
+      "negated": false
+    }
+  ],
+  "metadata": {
+    "source": "README example"
+  }
 }
-graph = GraphIR.model_validate(payload)
-encoded = graph.model_dump_json(indent=2, exclude_none=True)
-assert GraphIR.model_validate_json(encoded) == graph
 ```
 
-Confidence on entities and relations must be a finite number between 0 and 1.
-Provenance optionally holds `document_id`, `sentence_id` (string IDs), `text_span`
-(a start/end pair of zero-based, half-open character offsets), and `source_text`.
-Entity and relation `properties`, and graph `metadata`, hold JSON-compatible values.
-Each field has an independent collection default.
+GraphIR supports optional entity and relationship confidence in the inclusive
+range `0..1`. Provenance may contain `document_id`, `sentence_id`, a
+zero-based half-open `text_span`, and `source_text`.
 
-The ontology's `name` corresponds to an entity's `canonical_name`; `concept_id` and
-`surface_form` have dedicated entity fields. Relation confidence, negation,
-temporality, and provenance also have dedicated fields; dosage attributes belong in
-relation `properties`. Producers should use those dedicated fields for shared
-attributes. Ontology-specific entity/relation types, properties, property datatypes,
-and domain/range checks are enforced by the ontology validator. Pydantic handles local
-structure and confidence constraints; cross-record checks happen in the validator so it
-can collect all repairable errors in one result.
+## Current ontology
 
-The Teacher LLM produces Graph IR rather than raw Cypher because **Graph IR can be
-validated deterministically before generating database commands**. This keeps
-extraction independent of database syntax and provides a structured boundary for
-ontology validation and deterministic command generation.
+The typed ontology is loaded from `configs/ontology.yaml`.
 
-`tests/conftest.py` provides three synthetic graph examples: a patient with
-hypertension, a patient taking amlodipine, and amlodipine treating hypertension.
+| Entity | Ontology properties |
+| --- | --- |
+| `Patient` | `patient_id: string` |
+| `Disease` | `name: string`; optional `concept_id`, `surface_form` |
+| `Drug` | `name: string`; optional `concept_id`, `surface_form` |
+| `Symptom` | `name: string`; optional `concept_id`, `surface_form` |
 
-## Deterministic Ontology Validation
+`canonical_name`, `concept_id`, and `surface_form` are dedicated GraphIR
+fields. The generator also accepts the ontology property form in
+`entity.properties`, mapping `name` to the stored `canonical_name`.
 
-`OntologyValidator` checks a parsed `GraphIR` entirely in memory. It does not call an
-LLM, a database, or any external service. A validation result contains a stable list of
-structured errors with rule codes and enough entity, relation, property, expected-type,
-and actual-type context for a future repair component.
+| Domain | Relationship | Range |
+| --- | --- | --- |
+| `Patient` | `HAS_DISEASE` | `Disease` |
+| `Patient` | `HAS_SYMPTOM` | `Symptom` |
+| `Patient` | `TAKES` | `Drug` |
+| `Drug` | `TREATS` | `Disease` |
 
-```python
-from medtext2kg.ontology.loader import load_ontology
-from medtext2kg.validation.ontology_validator import OntologyValidator
+All relationships support optional `confidence`, `temporal`, and
+`provenance`, plus `negated` with a default of `false`. `TAKES` also
+supports optional `dose`, `unit`, and `frequency`.
 
-validator = OntologyValidator(load_ontology())
-result = validator.validate(graph)
-if not result.is_valid:
-    for error in result.errors:
-        print(error.code, error.message, error.details)
+Neo4j node identity is centralized:
+
+| Node type | Identity |
+| --- | --- |
+| `Patient` | `patient_id` |
+| `Disease` | `concept_id`, otherwise `canonical_name` |
+| `Drug` | `concept_id`, otherwise `canonical_name` |
+| `Symptom` | `concept_id`, otherwise `canonical_name` |
+
+The validator reports all independently detectable errors in stable order. It
+checks unsupported entity and relationship types, duplicate entity IDs, missing
+relationship endpoints, invalid domain/range, unknown properties, and invalid
+property datatypes.
+
+## Demonstrations
+
+Run live Teacher extraction without database persistence:
+
+```bash
+uv run python scripts/demo_teacher_extraction.py
 ```
 
-Validation covers allowed entity and relation types, duplicate entity IDs, missing
-relation endpoints, relation domain/range, supported properties, and property datatypes.
-Negation is relation metadata, so `negated=true` does not invalidate an otherwise valid
-relation.
-
-## Deterministic Cypher Generation
-
-`CypherGenerator` validates Graph IR and emits node statements followed by relationship
-statements in input order. It never calls an LLM or database. Patient nodes use
-`patient_id` as identity. Disease, Drug, and Symptom nodes prefer `concept_id` and fall
-back to `canonical_name`.
-
-```python
-from medtext2kg.cypher.generator import CypherGenerator
-
-statements = CypherGenerator().generate(graph)
-for statement in statements:
-    driver_session.run(statement.query, statement.parameters)
-```
-
-Only the four Release 1 relationship types can enter query syntax. All identity values,
-names, entity properties, relationship metadata, and `TAKES` dosage fields are passed as
-Cypher parameters. The LLM produces Graph IR and never produces production Cypher.
-
-## Local Neo4j Infrastructure
-
-Docker Compose runs the official Neo4j Community image with Browser on port `7474`, Bolt
-on port `7687`, and persistent data in the named volume `medtext2kg_neo4j_data`. Copy
-`.env.example` to `.env` and choose a local password before starting the service. The
-ignored `.env` file supplies credentials without committing them.
-
-`Neo4jClient` uses the official synchronous Python driver. It creates one reusable,
-thread-safe driver and a short-lived session for each managed read or write transaction.
-
-```python
-from medtext2kg.graph.client import Neo4jClient
-
-with Neo4jClient.from_settings() as client:
-    client.verify_connectivity()
-    rows = client.execute_read(
-        "MATCH (d:Disease {concept_id: $concept_id}) RETURN d",
-        {"concept_id": "D001"},
-    )
-```
-
-`execute_read()` and `execute_write()` return materialized records as dictionaries.
-`close()` is idempotent, and operations after closing fail immediately.
-
-## Graph Persistence
-
-`GraphRepository` is the only application path from Graph IR to Neo4j. It validates the
-whole graph first, generates every parameterized Cypher statement before the first write,
-then executes those statements through `Neo4jClient`. Invalid graphs return a structured
-result containing all validation errors and never reach either generation or database
-write operations.
-
-```python
-from medtext2kg.graph.client import Neo4jClient
-from medtext2kg.graph.repository import GraphRepository
-
-with Neo4jClient.from_settings() as client:
-    result = GraphRepository(client).persist(graph)
-```
-
-The manual example prints its validation result, generated Cypher, and parameters without
-connecting to Neo4j:
+Inspect deterministic validation, Cypher, and parameters without writing:
 
 ```bash
 uv run python scripts/demo_graph_insert.py
 ```
 
-After configuring `.env` and starting Neo4j, pass `--persist` to write the same example:
+Persist the manual example after Neo4j is running:
 
 ```bash
 uv run python scripts/demo_graph_insert.py --persist
 ```
 
-Live database coverage uses the `integration` pytest marker. It skips cleanly when Neo4j
-cannot be reached and can be selected explicitly with `uv run pytest -m integration`.
+## Testing
 
-## Teacher LLM Extraction
-
-`TeacherLLM` depends on the provider-neutral `LLMProvider` interface. The first provider
-uses plain HTTP against an OpenAI-compatible Chat Completions endpoint, so application
-business logic does not depend on a vendor SDK. Configure it through `.env`:
-
-```dotenv
-TEACHER_PROVIDER=openai_compatible
-TEACHER_BASE_URL=https://api.openai.com/v1
-TEACHER_API_KEY=replace-with-your-key
-TEACHER_MODEL=gpt-4o-mini
-TEACHER_TIMEOUT=60
-```
-
-The API key is represented as a masked `SecretStr`, is never included in provider errors,
-and must remain in the ignored `.env` file. Build a teacher from environment settings and
-extract Graph IR as follows:
-
-```python
-from medtext2kg.llm.teacher import create_teacher
-
-with create_teacher() as teacher:
-    graph = teacher.extract(
-        "The patient denies chest pain.",
-        document_id="document-1",
-    )
-```
-
-Prompt version `medtext2kg-teacher-v1` contains the Release 1 ontology and conservative
-medical extraction rules. It preserves explicit negation and temporal context, excludes
-unsupported family-history facts, and forbids inferred diagnoses, invented entities,
-invented relationships, commentary, and Cypher. Provider JSON is parsed into `GraphIR`
-before it can enter deterministic validation or persistence. Unit tests use mocked HTTP
-and provider responses; they require no paid or live model API.
-
-## Validated Medical Extraction Service
-
-`MedicalExtractionService` is the application boundary for the complete extraction path.
-It calls the configured Teacher, parses its JSON into Pydantic `GraphIR`, and runs the
-deterministic `OntologyValidator`. A successful result contains `graph`, `validation`,
-and `teacher_metadata`. Metadata is limited to the provider, model, prompt version,
-finish reason, and latency; generated reasoning is neither requested nor retained.
-
-```python
-from medtext2kg.services.extraction import create_extraction_service
-
-with create_extraction_service() as service:
-    result = service.extract(
-        "The patient denies chest pain.",
-        document_id="document-1",
-    )
-
-assert result.validation.is_valid
-print(result.graph.model_dump_json(indent=2))
-```
-
-Known failures raise `ExtractionServiceError` with a serializable `ExtractionFailure`.
-Its stable codes distinguish provider errors, timeouts, malformed JSON, invalid Graph IR,
-forbidden Cypher output, and ontology violations. The original exception remains attached
-as the exception cause, while provider response bodies and secrets are excluded. Parsed
-but ontology-invalid graphs include the complete deterministic validation result for a
-future repair workflow.
-
-Run the manual extraction demo after configuring the Teacher environment variables:
+Run lint and the complete test suite:
 
 ```bash
-uv run python scripts/demo_teacher_extraction.py
-uv run python scripts/demo_teacher_extraction.py \
-  --text "The patient takes amlodipine." \
-  --document-id document-2
+uv run ruff check .
+uv run pytest
 ```
 
-The demo prints Graph IR, validation, and Teacher metadata. It does not import Neo4j,
-generate Cypher, or persist data.
-
-## Release 1 Text-to-KG Service
-
-`Text2KGService` is the Release 1 application orchestrator. It composes the existing
-medical extraction service, ontology validator, deterministic Cypher generator, and
-graph repository. A dry run returns Graph IR, validation, parameterized Cypher, and
-Teacher metadata without creating a Neo4j client or performing a write:
-
-```python
-from medtext2kg.services.text2kg import create_text2kg_service
-
-with create_text2kg_service() as service:
-    result = service.process("The patient takes amlodipine.")
-
-assert result.validation.is_valid
-assert result.persistence is None
-```
-
-Persistence is enabled only when a `Neo4jClient` is explicitly supplied and
-`persist=True` is requested:
-
-```python
-from medtext2kg.graph.client import Neo4jClient
-from medtext2kg.services.text2kg import create_text2kg_service
-
-with Neo4jClient.from_settings() as client:
-    with create_text2kg_service(neo4j_client=client) as service:
-        result = service.process(
-            "Patient P001 takes amlodipine.",
-            persist=True,
-            document_id="document-3",
-        )
-```
-
-The persisted route is always `Teacher → GraphIR → OntologyValidator →
-CypherGenerator → GraphRepository → Neo4j`. The orchestrator never accepts Teacher
-Cypher and never passes Teacher output directly to the database. `GraphRepository`
-revalidates the Graph IR and completes deterministic generation before its first write.
-
-## Release 1 API
-
-Run the FastAPI application with:
+Run formatting verification:
 
 ```bash
-uv run uvicorn medtext2kg.api.main:app --reload
+uv run ruff format --check .
 ```
 
-The API exposes these Release 1 endpoints:
-
-| Endpoint | Behavior |
-| --- | --- |
-| `GET /health` | Reports service availability. |
-| `POST /api/v1/extract` | Runs Teacher extraction, Graph IR parsing, and ontology validation. |
-| `POST /api/v1/process` | Adds deterministic Cypher generation and optional persistence. |
-
-Extract and validate medical text:
+Run only unit and mocked end-to-end tests:
 
 ```bash
-curl -X POST http://localhost:8000/api/v1/extract \
-  -H 'Content-Type: application/json' \
-  -d '{"text":"The patient denies chest pain."}'
+uv run pytest -m "not integration"
 ```
 
-Generate Cypher without connecting to Neo4j:
+Run the live Neo4j integration tests:
 
 ```bash
-curl -X POST http://localhost:8000/api/v1/process \
-  -H 'Content-Type: application/json' \
-  -d '{"text":"The patient has hypertension and takes amlodipine.","persist":false}'
+uv run pytest -m integration
 ```
 
-Set `persist` to `true` to create a request-scoped Neo4j client and route the validated
-Graph IR through `GraphRepository`. Empty or whitespace-only text and non-boolean
-`persist` values receive HTTP 422. Provider failures receive HTTP 502 and provider
-timeouts receive HTTP 504. Error responses use sanitized structured failures and never
-include the configured API key.
+Integration tests use the `integration` marker. They connect through the same
+environment settings as the application and skip cleanly when Neo4j is not
+available.
 
-API E2E tests inject a mocked Teacher while exercising real Pydantic parsing, ontology
-validation, and Cypher generation. The optional live Neo4j API test has the `integration`
-marker and skips when Neo4j is unavailable.
+## Known limitations
+
+- The ontology contains only `Patient`, `Disease`, `Drug`, and `Symptom`.
+- There is no UMLS integration.
+- There is no SNOMED CT integration.
+- There is no ontology retrieval or FAISS retrieval layer.
+- There is no Student model.
+- There is no knowledge distillation.
+- There is no frontend.
+- Release 1 implements one OpenAI-compatible Teacher provider.
+- There is no automated repair loop for rejected Teacher output.
+- Cardinality constraints are not modeled.
+- Neo4j writes use deterministic statements in stable order, but one whole
+  GraphIR is not wrapped in a single graph-wide transaction.

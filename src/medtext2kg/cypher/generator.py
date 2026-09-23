@@ -1,5 +1,7 @@
 """Deterministic, parameterized Cypher generation from validated Graph IR."""
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,12 +14,14 @@ from medtext2kg.validation.ontology_validator import OntologyValidator
 
 # Each tuple is an ordered fallback strategy. These are the only labels and identity
 # property names that may be inserted into generated query text.
-NODE_IDENTITY_STRATEGIES: Final[dict[str, tuple[str, ...]]] = {
-    "Patient": ("patient_id",),
-    "Disease": ("concept_id", "canonical_name"),
-    "Drug": ("concept_id", "canonical_name"),
-    "Symptom": ("concept_id", "canonical_name"),
-}
+NODE_IDENTITY_STRATEGIES: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+    {
+        "Patient": ("patient_id",),
+        "Disease": ("concept_id", "canonical_name"),
+        "Drug": ("concept_id", "canonical_name"),
+        "Symptom": ("concept_id", "canonical_name"),
+    }
+)
 
 # Relationship names are query syntax and cannot be Cypher parameters. Keeping a fixed
 # allowlist prevents untrusted Graph IR values from becoming query text.

@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 
 from medtext2kg.api.main import create_app
 from medtext2kg.cypher.generator import CypherGenerator
-from medtext2kg.graph.client import Neo4jClient
 from medtext2kg.graph.repository import GraphRepository
 from medtext2kg.llm.models import TeacherExtractionResult
 from medtext2kg.llm.teacher import TeacherLLM
@@ -20,22 +19,6 @@ from medtext2kg.services.text2kg import Text2KGService
 from medtext2kg.validation.ontology_validator import OntologyValidator
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture
-def neo4j_client():
-    client = None
-    try:
-        client = Neo4jClient.from_settings()
-        client.verify_connectivity()
-    except Exception as exc:
-        if client is not None:
-            client.close()
-        pytest.skip(f"Neo4j is unavailable: {exc}")
-    try:
-        yield client
-    finally:
-        client.close()
 
 
 def test_process_endpoint_persists_mocked_teacher_graph_to_neo4j(neo4j_client):

@@ -1,5 +1,5 @@
 name: "medtext2kg"
-version: "0.1.0"
+version: "1.0.0"
 description: "Medical Ontology-Aware Text-to-Knowledge-Graph using Teacher–Student LLM"
 api:
   host: "0.0.0.0"

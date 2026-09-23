@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from medtext2kg.api.models import ExtractRequest, ProcessRequest
 from medtext2kg.cypher.generator import CypherGenerationError
-from medtext2kg.graph.client import Neo4jClient
+from medtext2kg.graph.client import Neo4jClient, Neo4jConfigurationError
 from medtext2kg.llm.base import TeacherConfigurationError
 from medtext2kg.services.extraction import (
     ExtractionFailureCode,
@@ -86,7 +86,7 @@ def create_app(
     application = FastAPI(
         title="MedText2KG API",
         description="Medical Ontology-Aware Text-to-Knowledge-Graph API",
-        version="0.1.0",
+        version="1.0.0",
     )
 
     @application.get("/health", response_model=HealthResponse)
@@ -125,7 +125,7 @@ def create_app(
                 "TEACHER_CONFIGURATION_ERROR",
                 "Teacher service is not configured.",
             ) from exc
-        except PersistenceNotConfiguredError as exc:
+        except (PersistenceNotConfiguredError, Neo4jConfigurationError) as exc:
             raise _service_unavailable(
                 "PERSISTENCE_NOT_CONFIGURED",
                 "Neo4j persistence is not configured.",

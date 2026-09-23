@@ -45,3 +45,11 @@ def test_load_teacher_config():
 def test_teacher_api_key_is_masked():
     settings = get_settings().model_copy(update={"teacher_api_key": SecretStr("secret-value")})
     assert "secret-value" not in repr(settings)
+
+
+def test_neo4j_password_is_optional_and_masked():
+    missing = get_settings().model_copy(update={"neo4j_password": None})
+    configured = missing.model_copy(update={"neo4j_password": SecretStr("database-secret")})
+
+    assert missing.neo4j_password is None
+    assert "database-secret" not in repr(configured)

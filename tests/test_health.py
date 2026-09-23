@@ -15,3 +15,4 @@ def test_health_returns_ok():
         "status": "ok",
         "service": "medtext2kg",
     }
+    assert client.get("/openapi.json").json()["info"]["version"] == "1.0.0"
