@@ -278,3 +278,27 @@ for statement in statements:
 Only the four Release 1 relationship types can enter query syntax. All identity values,
 names, entity properties, relationship metadata, and `TAKES` dosage fields are passed as
 Cypher parameters. The LLM produces Graph IR and never produces production Cypher.
+
+## Local Neo4j Infrastructure
+
+Docker Compose runs the official Neo4j Community image with Browser on port `7474`, Bolt
+on port `7687`, and persistent data in the named volume `medtext2kg_neo4j_data`. Copy
+`.env.example` to `.env` and choose a local password before starting the service. The
+ignored `.env` file supplies credentials without committing them.
+
+`Neo4jClient` uses the official synchronous Python driver. It creates one reusable,
+thread-safe driver and a short-lived session for each managed read or write transaction.
+
+```python
+from medtext2kg.graph.client import Neo4jClient
+
+with Neo4jClient.from_settings() as client:
+    client.verify_connectivity()
+    rows = client.execute_read(
+        "MATCH (d:Disease {concept_id: $concept_id}) RETURN d",
+        {"concept_id": "D001"},
+    )
+```
+
+`execute_read()` and `execute_write()` return materialized records as dictionaries.
+`close()` is idempotent, and operations after closing fail immediately.

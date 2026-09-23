@@ -1,0 +1,153 @@
+"""Unit tests for the reusable Neo4j client; no live database is required."""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from medtext2kg.graph.client import Neo4jClient
+
+
+@pytest.fixture
+def driver():
+    return MagicMock(name="neo4j_driver")
+
+
+@pytest.fixture
+def client(driver):
+    with patch("medtext2kg.graph.client.GraphDatabase.driver", return_value=driver) as factory:
+        client = Neo4jClient("bolt://localhost:7687", "neo4j", "test-password")
+    return client, factory
+
+
+def configure_transaction(driver, method_name, rows):
+    session = MagicMock(name=f"{method_name}_session")
+    transaction = MagicMock(name=f"{method_name}_transaction")
+    records = []
+    for row in rows:
+        record = MagicMock()
+        record.data.return_value = row
+        records.append(record)
+    transaction.run.return_value = records
+    getattr(session, method_name).side_effect = lambda callback, *args: callback(transaction, *args)
+    driver.session.return_value.__enter__.return_value = session
+    return session, transaction
+
+
+def test_driver_is_created_once_and_reused_for_all_operations(client, driver):
+    neo4j_client, factory = client
+    read_session, read_transaction = configure_transaction(
+        driver, "execute_read", [{"name": "Hypertension"}]
+    )
+    write_transaction = MagicMock(name="execute_write_transaction")
+    write_record = MagicMock()
+    write_record.data.return_value = {"patient_id": "P001"}
+    write_transaction.run.return_value = [write_record]
+    read_session.execute_write.side_effect = lambda callback, *args: callback(
+        write_transaction, *args
+    )
+
+    neo4j_client.verify_connectivity()
+    read_rows = neo4j_client.execute_read(
+        "MATCH (d:Disease {concept_id: $concept_id}) RETURN d.name AS name",
+        {"concept_id": "D001"},
+    )
+    write_rows = neo4j_client.execute_write(
+        "MERGE (p:Patient {patient_id: $patient_id}) RETURN p.patient_id AS patient_id",
+        {"patient_id": "P001"},
+    )
+
+    assert read_rows == [{"name": "Hypertension"}]
+    assert write_rows == [{"patient_id": "P001"}]
+    factory.assert_called_once_with("bolt://localhost:7687", auth=("neo4j", "test-password"))
+    driver.verify_connectivity.assert_called_once_with()
+    assert driver.session.call_count == 2
+    driver.session.assert_called_with()
+    read_session.execute_read.assert_called_once()
+    read_session.execute_write.assert_called_once()
+    read_transaction.run.assert_called_once_with(
+        "MATCH (d:Disease {concept_id: $concept_id}) RETURN d.name AS name",
+        {"concept_id": "D001"},
+    )
+    write_transaction.run.assert_called_once_with(
+        "MERGE (p:Patient {patient_id: $patient_id}) RETURN p.patient_id AS patient_id",
+        {"patient_id": "P001"},
+    )
+    assert neo4j_client.driver is driver
+
+
+def test_execute_write_uses_managed_write_transaction(client, driver):
+    neo4j_client, _ = client
+    write_session, write_transaction = configure_transaction(
+        driver, "execute_write", [{"patient_id": "P001"}]
+    )
+
+    rows = neo4j_client.execute_write(
+        "MERGE (p:Patient {patient_id: $patient_id}) RETURN p.patient_id AS patient_id",
+        {"patient_id": "P001"},
+    )
+
+    assert rows == [{"patient_id": "P001"}]
+    write_session.execute_write.assert_called_once()
+    write_transaction.run.assert_called_once_with(
+        "MERGE (p:Patient {patient_id: $patient_id}) RETURN p.patient_id AS patient_id",
+        {"patient_id": "P001"},
+    )
+
+
+def test_database_is_applied_to_each_session(driver):
+    with patch("medtext2kg.graph.client.GraphDatabase.driver", return_value=driver):
+        client = Neo4jClient(
+            "bolt://localhost:7687",
+            "neo4j",
+            "test-password",
+            database="medical",
+        )
+    configure_transaction(driver, "execute_read", [])
+
+    assert client.execute_read("RETURN 1") == []
+    driver.session.assert_called_once_with(database="medical")
+
+
+def test_from_settings_uses_environment_backed_values(driver):
+    settings = SimpleNamespace(
+        neo4j_uri="neo4j://database.internal:7687",
+        neo4j_username="application-user",
+        neo4j_password="environment-secret",
+    )
+
+    with patch("medtext2kg.graph.client.GraphDatabase.driver", return_value=driver) as factory:
+        client = Neo4jClient.from_settings(settings)
+
+    factory.assert_called_once_with(
+        "neo4j://database.internal:7687",
+        auth=("application-user", "environment-secret"),
+    )
+    assert client.driver is driver
+
+
+def test_close_is_idempotent_and_prevents_further_operations(client, driver):
+    neo4j_client, _ = client
+
+    neo4j_client.close()
+    neo4j_client.close()
+
+    driver.close.assert_called_once_with()
+    assert neo4j_client.closed is True
+    with pytest.raises(RuntimeError, match="closed"):
+        neo4j_client.verify_connectivity()
+    with pytest.raises(RuntimeError, match="closed"):
+        neo4j_client.execute_read("RETURN 1")
+    with pytest.raises(RuntimeError, match="closed"):
+        neo4j_client.execute_write("RETURN 1")
+
+
+def test_context_manager_closes_reused_driver(client, driver):
+    neo4j_client, _ = client
+
+    with neo4j_client as entered:
+        assert entered is neo4j_client
+        assert entered.driver is driver
+
+    driver.close.assert_called_once_with()
+    assert neo4j_client.closed is True
