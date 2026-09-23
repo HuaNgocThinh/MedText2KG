@@ -408,3 +408,41 @@ uv run python scripts/demo_teacher_extraction.py \
 
 The demo prints Graph IR, validation, and Teacher metadata. It does not import Neo4j,
 generate Cypher, or persist data.
+
+## Release 1 Text-to-KG Service
+
+`Text2KGService` is the Release 1 application orchestrator. It composes the existing
+medical extraction service, ontology validator, deterministic Cypher generator, and
+graph repository. A dry run returns Graph IR, validation, parameterized Cypher, and
+Teacher metadata without creating a Neo4j client or performing a write:
+
+```python
+from medtext2kg.services.text2kg import create_text2kg_service
+
+with create_text2kg_service() as service:
+    result = service.process("The patient takes amlodipine.")
+
+assert result.validation.is_valid
+assert result.persistence is None
+```
+
+Persistence is enabled only when a `Neo4jClient` is explicitly supplied and
+`persist=True` is requested:
+
+```python
+from medtext2kg.graph.client import Neo4jClient
+from medtext2kg.services.text2kg import create_text2kg_service
+
+with Neo4jClient.from_settings() as client:
+    with create_text2kg_service(neo4j_client=client) as service:
+        result = service.process(
+            "Patient P001 takes amlodipine.",
+            persist=True,
+            document_id="document-3",
+        )
+```
+
+The persisted route is always `Teacher → GraphIR → OntologyValidator →
+CypherGenerator → GraphRepository → Neo4j`. The orchestrator never accepts Teacher
+Cypher and never passes Teacher output directly to the database. `GraphRepository`
+revalidates the Graph IR and completes deterministic generation before its first write.
