@@ -446,3 +446,45 @@ The persisted route is always `Teacher → GraphIR → OntologyValidator →
 CypherGenerator → GraphRepository → Neo4j`. The orchestrator never accepts Teacher
 Cypher and never passes Teacher output directly to the database. `GraphRepository`
 revalidates the Graph IR and completes deterministic generation before its first write.
+
+## Release 1 API
+
+Run the FastAPI application with:
+
+```bash
+uv run uvicorn medtext2kg.api.main:app --reload
+```
+
+The API exposes these Release 1 endpoints:
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /health` | Reports service availability. |
+| `POST /api/v1/extract` | Runs Teacher extraction, Graph IR parsing, and ontology validation. |
+| `POST /api/v1/process` | Adds deterministic Cypher generation and optional persistence. |
+
+Extract and validate medical text:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/extract \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"The patient denies chest pain."}'
+```
+
+Generate Cypher without connecting to Neo4j:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/process \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"The patient has hypertension and takes amlodipine.","persist":false}'
+```
+
+Set `persist` to `true` to create a request-scoped Neo4j client and route the validated
+Graph IR through `GraphRepository`. Empty or whitespace-only text and non-boolean
+`persist` values receive HTTP 422. Provider failures receive HTTP 502 and provider
+timeouts receive HTTP 504. Error responses use sanitized structured failures and never
+include the configured API key.
+
+API E2E tests inject a mocked Teacher while exercising real Pydantic parsing, ontology
+validation, and Cypher generation. The optional live Neo4j API test has the `integration`
+marker and skips when Neo4j is unavailable.
