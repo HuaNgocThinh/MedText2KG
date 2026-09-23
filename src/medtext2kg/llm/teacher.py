@@ -12,9 +12,13 @@ from medtext2kg.llm.base import (
     LLMProvider,
     TeacherConfigurationError,
     TeacherConnectionError,
+    TeacherCypherOutputError,
+    TeacherGraphValidationError,
+    TeacherMalformedJSONError,
     TeacherOutputError,
     TeacherProviderError,
     TeacherProviderHTTPError,
+    TeacherTimeoutError,
 )
 from medtext2kg.llm.models import (
     CompletionRequest,
@@ -33,6 +37,10 @@ from medtext2kg.schemas.graph import GraphIR
 
 class OpenAICompatibleProvider(LLMProvider):
     """Synchronous Chat Completions provider implemented with plain HTTP."""
+
+    @property
+    def provider_name(self) -> str:
+        return "openai_compatible"
 
     def __init__(
         self,
@@ -84,6 +92,8 @@ class OpenAICompatibleProvider(LLMProvider):
                 json=payload,
                 timeout=self.timeout,
             )
+        except httpx.TimeoutException as exc:
+            raise TeacherTimeoutError("Teacher provider request timed out") from exc
         except httpx.RequestError as exc:
             raise TeacherConnectionError("Unable to connect to the teacher provider") from exc
 
@@ -205,13 +215,13 @@ class TeacherLLM:
         try:
             payload = json.loads(content)
         except json.JSONDecodeError as exc:
-            raise TeacherOutputError("Teacher output is not valid JSON") from exc
+            raise TeacherMalformedJSONError("Teacher output is not valid JSON") from exc
         if TeacherLLM._contains_cypher_key(payload):
-            raise TeacherOutputError("Teacher output must not contain Cypher")
+            raise TeacherCypherOutputError("Teacher output must not contain Cypher")
         try:
             return GraphIR.model_validate(payload)
         except ValidationError as exc:
-            raise TeacherOutputError("Teacher output does not match Graph IR") from exc
+            raise TeacherGraphValidationError("Teacher output does not match Graph IR") from exc
 
     @staticmethod
     def _contains_cypher_key(value: Any) -> bool:
