@@ -302,3 +302,35 @@ with Neo4jClient.from_settings() as client:
 
 `execute_read()` and `execute_write()` return materialized records as dictionaries.
 `close()` is idempotent, and operations after closing fail immediately.
+
+## Graph Persistence
+
+`GraphRepository` is the only application path from Graph IR to Neo4j. It validates the
+whole graph first, generates every parameterized Cypher statement before the first write,
+then executes those statements through `Neo4jClient`. Invalid graphs return a structured
+result containing all validation errors and never reach either generation or database
+write operations.
+
+```python
+from medtext2kg.graph.client import Neo4jClient
+from medtext2kg.graph.repository import GraphRepository
+
+with Neo4jClient.from_settings() as client:
+    result = GraphRepository(client).persist(graph)
+```
+
+The manual example prints its validation result, generated Cypher, and parameters without
+connecting to Neo4j:
+
+```bash
+uv run python scripts/demo_graph_insert.py
+```
+
+After configuring `.env` and starting Neo4j, pass `--persist` to write the same example:
+
+```bash
+uv run python scripts/demo_graph_insert.py --persist
+```
+
+Live database coverage uses the `integration` pytest marker. It skips cleanly when Neo4j
+cannot be reached and can be selected explicitly with `uv run pytest -m integration`.

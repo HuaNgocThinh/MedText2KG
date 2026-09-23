@@ -49,3 +49,6 @@ known-first-party = ["medtext2kg"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
+markers = [
+    "integration: requires a live Neo4j instance and skips when it is unavailable",
+]
