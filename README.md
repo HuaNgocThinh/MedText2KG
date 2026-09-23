@@ -152,8 +152,8 @@ Response:
 ## Medical Ontology MVP
 
 The current implementation provides the Release 1 ontology, Graph IR, deterministic
-ontology validation, and parameterized Cypher generation foundation. Extraction and
-database ingestion stages in the pipeline above remain planned work.
+ontology validation, parameterized Cypher generation, graph persistence, and the first
+provider-neutral Teacher LLM extraction path.
 
 `configs/ontology.yaml` defines exactly four entity types: `Patient`, `Disease`,
 `Drug`, and `Symptom`. The supported directed relationships are:
@@ -228,11 +228,10 @@ and domain/range checks are enforced by the ontology validator. Pydantic handles
 structure and confidence constraints; cross-record checks happen in the validator so it
 can collect all repairable errors in one result.
 
-The planned LLM produces Graph IR rather than raw Cypher because **Graph IR can be
+The Teacher LLM produces Graph IR rather than raw Cypher because **Graph IR can be
 validated deterministically before generating database commands**. This keeps
 extraction independent of database syntax and provides a structured boundary for
-ontology validation and deterministic command generation. This increment makes no
-LLM or database calls.
+ontology validation and deterministic command generation.
 
 `tests/conftest.py` provides three synthetic graph examples: a patient with
 hypertension, a patient taking amlodipine, and amlodipine treating hypertension.
@@ -334,3 +333,38 @@ uv run python scripts/demo_graph_insert.py --persist
 
 Live database coverage uses the `integration` pytest marker. It skips cleanly when Neo4j
 cannot be reached and can be selected explicitly with `uv run pytest -m integration`.
+
+## Teacher LLM Extraction
+
+`TeacherLLM` depends on the provider-neutral `LLMProvider` interface. The first provider
+uses plain HTTP against an OpenAI-compatible Chat Completions endpoint, so application
+business logic does not depend on a vendor SDK. Configure it through `.env`:
+
+```dotenv
+TEACHER_PROVIDER=openai_compatible
+TEACHER_BASE_URL=https://api.openai.com/v1
+TEACHER_API_KEY=replace-with-your-key
+TEACHER_MODEL=gpt-4o-mini
+TEACHER_TIMEOUT=60
+```
+
+The API key is represented as a masked `SecretStr`, is never included in provider errors,
+and must remain in the ignored `.env` file. Build a teacher from environment settings and
+extract Graph IR as follows:
+
+```python
+from medtext2kg.llm.teacher import create_teacher
+
+with create_teacher() as teacher:
+    graph = teacher.extract(
+        "The patient denies chest pain.",
+        document_id="document-1",
+    )
+```
+
+Prompt version `medtext2kg-teacher-v1` contains the Release 1 ontology and conservative
+medical extraction rules. It preserves explicit negation and temporal context, excludes
+unsupported family-history facts, and forbids inferred diagnoses, invented entities,
+invented relationships, commentary, and Cypher. Provider JSON is parsed into `GraphIR`
+before it can enter deterministic validation or persistence. Unit tests use mocked HTTP
+and provider responses; they require no paid or live model API.

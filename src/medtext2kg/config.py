@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from medtext2kg.ontology.loader import load_ontology
@@ -28,8 +28,9 @@ class Settings(BaseSettings):
     # Teacher LLM Settings (Secrets from env)
     teacher_provider: str = Field(default="openai_compatible", alias="TEACHER_PROVIDER")
     teacher_base_url: str | None = Field(default=None, alias="TEACHER_BASE_URL")
-    teacher_api_key: str | None = Field(default=None, alias="TEACHER_API_KEY")
+    teacher_api_key: SecretStr | None = Field(default=None, alias="TEACHER_API_KEY")
     teacher_model: str | None = Field(default="gpt-4o-mini", alias="TEACHER_MODEL")
+    teacher_timeout: float = Field(default=60.0, gt=0, alias="TEACHER_TIMEOUT")
 
     model_config = SettingsConfigDict(
         env_file=".env",
