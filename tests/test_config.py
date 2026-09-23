@@ -1,5 +1,7 @@
 """Tests for configuration loaders and settings."""
 
+from pydantic import SecretStr
+
 from medtext2kg.config import (
     get_settings,
     load_app_config,
@@ -14,6 +16,7 @@ def test_default_settings():
     assert settings.app_env in {"development", "production", "test"}
     assert settings.neo4j_uri.startswith("bolt://")
     assert settings.teacher_provider == "openai_compatible"
+    assert settings.teacher_timeout > 0
 
 
 def test_load_app_config():
@@ -36,3 +39,9 @@ def test_load_teacher_config():
     teacher_cfg = load_teacher_config()
     assert "defaults" in teacher_cfg
     assert "extraction" in teacher_cfg
+    assert teacher_cfg["extraction"]["prompt_version"] == "medtext2kg-teacher-v1"
+
+
+def test_teacher_api_key_is_masked():
+    settings = get_settings().model_copy(update={"teacher_api_key": SecretStr("secret-value")})
+    assert "secret-value" not in repr(settings)

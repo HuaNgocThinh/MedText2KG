@@ -7,7 +7,5 @@ defaults:
   timeout_seconds: 60.0
 
 extraction:
-  system_prompt: |
-    You are an expert medical knowledge extraction system.
-    Extract entities and relationships from clinical and medical texts conforming strictly to the specified ontology.
-    Your output must be a valid JSON representation matching the Medical Graph Intermediate Representation (IR).
+  prompt_version: "medtext2kg-teacher-v1"
+  # The complete, tested prompt is built from the typed ontology in llm/prompts.py.
