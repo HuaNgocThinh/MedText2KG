@@ -4,27 +4,10 @@ from uuid import uuid4
 
 import pytest
 
-from medtext2kg.graph.client import Neo4jClient
 from medtext2kg.graph.repository import GraphRepository
 from medtext2kg.schemas.graph import GraphIR
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture
-def neo4j_client():
-    client = None
-    try:
-        client = Neo4jClient.from_settings()
-        client.verify_connectivity()
-    except Exception as exc:
-        if client is not None:
-            client.close()
-        pytest.skip(f"Neo4j is unavailable: {exc}")
-    try:
-        yield client
-    finally:
-        client.close()
 
 
 def test_persist_and_read_graph(neo4j_client):

@@ -4,8 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import SecretStr
 
-from medtext2kg.graph.client import Neo4jClient
+from medtext2kg.graph.client import Neo4jClient, Neo4jConfigurationError
 
 
 @pytest.fixture
@@ -124,6 +125,37 @@ def test_from_settings_uses_environment_backed_values(driver):
         auth=("application-user", "environment-secret"),
     )
     assert client.driver is driver
+
+
+def test_from_settings_unwraps_secret_password(driver):
+    settings = SimpleNamespace(
+        neo4j_uri="neo4j://database.internal:7687",
+        neo4j_username="application-user",
+        neo4j_password=SecretStr("environment-secret"),
+    )
+
+    with patch("medtext2kg.graph.client.GraphDatabase.driver", return_value=driver) as factory:
+        Neo4jClient.from_settings(settings)
+
+    factory.assert_called_once_with(
+        "neo4j://database.internal:7687",
+        auth=("application-user", "environment-secret"),
+    )
+
+
+@pytest.mark.parametrize("password", [None, "", "   "])
+def test_from_settings_requires_password(password, driver):
+    settings = SimpleNamespace(
+        neo4j_uri="bolt://localhost:7687",
+        neo4j_username="neo4j",
+        neo4j_password=password,
+    )
+
+    with patch("medtext2kg.graph.client.GraphDatabase.driver") as factory:
+        with pytest.raises(Neo4jConfigurationError, match="NEO4J_PASSWORD"):
+            Neo4jClient.from_settings(settings)
+
+    factory.assert_not_called()
 
 
 def test_close_is_idempotent_and_prevents_further_operations(client, driver):

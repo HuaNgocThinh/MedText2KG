@@ -5,8 +5,13 @@ from types import TracebackType
 from typing import Any, Self
 
 from neo4j import Driver, GraphDatabase, ManagedTransaction
+from pydantic import SecretStr
 
 from medtext2kg.config import Settings, get_settings
+
+
+class Neo4jConfigurationError(ValueError):
+    """Neo4j credentials required for persistence are missing or invalid."""
 
 
 class Neo4jClient:
@@ -33,10 +38,18 @@ class Neo4jClient:
     ) -> Self:
         """Create a client from environment-backed application settings."""
         settings = settings or get_settings()
+        configured_password = settings.neo4j_password
+        password = (
+            configured_password.get_secret_value()
+            if isinstance(configured_password, SecretStr)
+            else configured_password
+        )
+        if not isinstance(password, str) or not password.strip():
+            raise Neo4jConfigurationError("NEO4J_PASSWORD is required")
         return cls(
             uri=settings.neo4j_uri,
             username=settings.neo4j_username,
-            password=settings.neo4j_password,
+            password=password,
             database=database,
         )
 

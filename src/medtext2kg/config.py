@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # Neo4j Database Settings
     neo4j_uri: str = Field(default="bolt://localhost:7687", alias="NEO4J_URI")
     neo4j_username: str = Field(default="neo4j", alias="NEO4J_USERNAME")
-    neo4j_password: str = Field(default="change-me", alias="NEO4J_PASSWORD")
+    neo4j_password: SecretStr | None = Field(default=None, alias="NEO4J_PASSWORD")
 
     # Teacher LLM Settings (Secrets from env)
     teacher_provider: str = Field(default="openai_compatible", alias="TEACHER_PROVIDER")
@@ -37,6 +37,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         populate_by_name=True,
+        frozen=True,
     )
 
 

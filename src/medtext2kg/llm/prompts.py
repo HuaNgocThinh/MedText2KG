@@ -1,13 +1,14 @@
 """Versioned medical extraction prompt built from the typed Release 1 ontology."""
 
 import json
+from collections.abc import Sequence
 
-from medtext2kg.ontology.models import Ontology
+from medtext2kg.ontology.models import Ontology, PropertyDefinition
 
 TEACHER_PROMPT_VERSION = "medtext2kg-teacher-v1"
 
 
-def _property_summary(properties) -> str:
+def _property_summary(properties: Sequence[PropertyDefinition]) -> str:
     parts = []
     for prop in properties:
         requirement = "required" if prop.required else "optional"
