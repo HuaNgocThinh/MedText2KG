@@ -23,6 +23,10 @@ class TeacherConnectionError(TeacherProviderError):
     """The provider could not be reached within the configured network policy."""
 
 
+class TeacherTimeoutError(TeacherConnectionError):
+    """The provider did not respond within the configured timeout."""
+
+
 class TeacherProviderHTTPError(TeacherProviderError):
     """The provider returned a non-success HTTP status without exposing secrets."""
 
@@ -39,8 +43,25 @@ class TeacherOutputError(TeacherError):
     """Provider output is not valid Graph IR JSON."""
 
 
+class TeacherMalformedJSONError(TeacherOutputError):
+    """Provider output could not be decoded as JSON."""
+
+
+class TeacherGraphValidationError(TeacherOutputError):
+    """Decoded provider JSON does not satisfy the Graph IR schema."""
+
+
+class TeacherCypherOutputError(TeacherOutputError):
+    """Provider output contains forbidden Cypher content."""
+
+
 class LLMProvider(ABC):
     """Minimal interface that keeps teacher business logic vendor-neutral."""
+
+    @property
+    def provider_name(self) -> str:
+        """Stable provider label for non-secret operational metadata."""
+        return type(self).__name__
 
     @abstractmethod
     def complete(self, request: CompletionRequest) -> CompletionResponse:

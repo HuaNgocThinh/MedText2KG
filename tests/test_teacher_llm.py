@@ -15,6 +15,7 @@ from medtext2kg.llm.base import (
     TeacherOutputError,
     TeacherProviderError,
     TeacherProviderHTTPError,
+    TeacherTimeoutError,
 )
 from medtext2kg.llm.models import CompletionRequest, CompletionResponse
 from medtext2kg.llm.prompts import (
@@ -252,6 +253,23 @@ def test_connection_error_is_wrapped_without_credentials():
     )
 
     with pytest.raises(TeacherConnectionError) as exc_info:
+        provider.complete(completion_request())
+
+    assert "never-log-this-key" not in str(exc_info.value)
+
+
+def test_timeout_is_wrapped_as_specific_teacher_error():
+    request = httpx.Request("POST", "https://llm.example.test/v1/chat/completions")
+    http_client = MagicMock(spec=httpx.Client)
+    http_client.post.side_effect = httpx.ReadTimeout("request timed out", request=request)
+    provider = OpenAICompatibleProvider(
+        base_url="https://llm.example.test/v1",
+        api_key="never-log-this-key",
+        model="compatible-model",
+        http_client=http_client,
+    )
+
+    with pytest.raises(TeacherTimeoutError) as exc_info:
         provider.complete(completion_request())
 
     assert "never-log-this-key" not in str(exc_info.value)

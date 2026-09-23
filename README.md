@@ -368,3 +368,43 @@ unsupported family-history facts, and forbids inferred diagnoses, invented entit
 invented relationships, commentary, and Cypher. Provider JSON is parsed into `GraphIR`
 before it can enter deterministic validation or persistence. Unit tests use mocked HTTP
 and provider responses; they require no paid or live model API.
+
+## Validated Medical Extraction Service
+
+`MedicalExtractionService` is the application boundary for the complete extraction path.
+It calls the configured Teacher, parses its JSON into Pydantic `GraphIR`, and runs the
+deterministic `OntologyValidator`. A successful result contains `graph`, `validation`,
+and `teacher_metadata`. Metadata is limited to the provider, model, prompt version,
+finish reason, and latency; generated reasoning is neither requested nor retained.
+
+```python
+from medtext2kg.services.extraction import create_extraction_service
+
+with create_extraction_service() as service:
+    result = service.extract(
+        "The patient denies chest pain.",
+        document_id="document-1",
+    )
+
+assert result.validation.is_valid
+print(result.graph.model_dump_json(indent=2))
+```
+
+Known failures raise `ExtractionServiceError` with a serializable `ExtractionFailure`.
+Its stable codes distinguish provider errors, timeouts, malformed JSON, invalid Graph IR,
+forbidden Cypher output, and ontology violations. The original exception remains attached
+as the exception cause, while provider response bodies and secrets are excluded. Parsed
+but ontology-invalid graphs include the complete deterministic validation result for a
+future repair workflow.
+
+Run the manual extraction demo after configuring the Teacher environment variables:
+
+```bash
+uv run python scripts/demo_teacher_extraction.py
+uv run python scripts/demo_teacher_extraction.py \
+  --text "The patient takes amlodipine." \
+  --document-id document-2
+```
+
+The demo prints Graph IR, validation, and Teacher metadata. It does not import Neo4j,
+generate Cypher, or persist data.
