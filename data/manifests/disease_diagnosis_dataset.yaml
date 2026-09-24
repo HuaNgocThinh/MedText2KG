@@ -1,0 +1,132 @@
+name: disease_diagnosis_dataset
+display_name: "Disease Diagnosis Dataset"
+
+source:
+  platform: kaggle
+  owner: s3programmer
+  slug: disease-diagnosis-dataset
+  url: "https://www.kaggle.com/datasets/s3programmer/disease-diagnosis-dataset"
+
+license:
+  name: CC0-1.0
+  display_name: "CC0: Public Domain"
+  status: verified
+  source: kaggle_data_card
+
+data_nature:
+  type: synthetic
+  description: "Simulated medical patient records"
+
+version:
+  downloaded_at: "2026-09-24"
+  kaggle_version: unknown
+
+files:
+  - name: disease_diagnosis.csv
+    format: csv
+    role: raw_source
+    records: 2000
+    sha256: "38b432e553a79a8e9601ab14dc80347d23136aacc15577389689447423a060d4"
+
+schema:
+  id_column: Patient_ID
+  demographic_columns:
+    - Age
+    - Gender
+  symptom_columns:
+    - Symptom_1
+    - Symptom_2
+    - Symptom_3
+  observation_columns:
+    - Heart_Rate_bpm
+    - Body_Temperature_C
+    - Blood_Pressure_mmHg
+    - Oxygen_Saturation_%
+  diagnosis_column: Diagnosis
+  severity_column: Severity
+  treatment_column: Treatment_Plan
+
+statistics:
+  total_records: 2000
+  missing_values: 0
+  duplicate_rows: 0
+  duplicate_patient_ids: 0
+  unique_patients: 2000
+  unique_symptoms: 8
+  unique_diagnosis_labels: 5
+  diagnosis_distribution:
+    Healthy: 1167
+    Bronchitis: 334
+    Flu: 292
+    Cold: 163
+    Pneumonia: 44
+  note: "Diagnosis distribution is imbalanced; Pneumonia has only 44 records."
+
+ontology_mapping:
+  patient:
+    source: Patient_ID
+    graph_type: Patient
+
+  symptoms:
+    source:
+      - Symptom_1
+      - Symptom_2
+      - Symptom_3
+    graph_type: Symptom
+    relation: HAS_SYMPTOM
+
+  diagnosis:
+    source: Diagnosis
+    graph_type: Disease
+    relation: HAS_DISEASE
+    excluded_values:
+      - Healthy
+
+  treatment:
+    source: Treatment_Plan
+    graph_type: null
+    relation: null
+    note: "Do not map generic treatment categories to Drug entities."
+
+unsupported_fields:
+  strategy: preserve_as_source_metadata
+  fields:
+    - Age
+    - Gender
+    - Heart_Rate_bpm
+    - Body_Temperature_C
+    - Blood_Pressure_mmHg
+    - Oxygen_Saturation_%
+    - Severity
+    - Treatment_Plan
+
+text_generation:
+  strategy: deterministic_template
+  version: v1
+  include:
+    - symptoms
+    - explicit_diagnosis_when_not_healthy
+  exclude_from_initial_text:
+    - vital_signs
+    - treatment_plan
+  healthy_rule: "Do not state or create a Disease entity named Healthy."
+
+ground_truth:
+  strategy: deterministic_from_structured_fields
+  graph_ir: true
+  teacher_generated: false
+
+intended_use:
+  - release2_dataset_pipeline
+  - controlled_text_to_graph_training
+  - student_sft
+  - knowledge_distillation
+  - held_out_evaluation
+
+quality_notes:
+  - "The dataset is synthetic and rule-generated."
+  - "All rows contain exactly three distinct symptoms."
+  - "Treatment_Plan contains generic treatment categories, not explicit drug names."
+  - "156/2000 rows have diastolic blood pressure greater than or equal to systolic pressure; vital signs should not be used in the initial ontology/text-generation experiment."
+  - "Healthy is a diagnosis label in the source dataset but must not be modeled as a Disease entity."
+  - "Use a stratified split by Diagnosis because the diagnosis classes are imbalanced."
