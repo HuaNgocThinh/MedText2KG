@@ -18,6 +18,10 @@ Release 1 supports:
 The package and API version for this release is **1.0.0**. The implementation
 report and release checklist are in [RELEASE_1.md](RELEASE_1.md).
 
+Release 2 work is intentionally incremental. Issue R2-01 adds only the dataset
+foundation described below; it does not change the Release 1 runtime pipeline
+or ontology.
+
 ## Release 1 architecture
 
 ```mermaid
@@ -416,3 +420,79 @@ available.
 - Cardinality constraints are not modeled.
 - Neo4j writes use deterministic statements in stable order, but one whole
   GraphIR is not wrapped in a single graph-wide transaction.
+
+## Release 2 R2-01: dataset foundation
+
+R2-01 prepares the synthetic Disease Diagnosis Dataset for later research. It
+uses no Teacher LLM, Student model, retrieval system, or database:
+
+```text
+Disease Diagnosis CSV
+        |
+        v
+DiseaseDiagnosisAdapter
+        |
+        +--------------------------+
+        |                          |
+        v                          v
+deterministic medical text    deterministic Gold GraphIR
+        |                          |
+        +-------------+------------+
+                      |
+                      v
+                 DatasetSample
+                      |
+                      v
+                    JSONL
+```
+
+The canonical `DatasetSample` reuses the Release 1 `GraphIR` and
+`ValidationResult` models. Its `teacher_output` stays null during R2-01. Gold
+graphs contain only the existing `Patient`, `Symptom`, and, when applicable,
+`Disease` entity types.
+
+The source mapping is fixed:
+
+| CSV source | Canonical output |
+| --- | --- |
+| `Patient_ID` | `Patient.properties.patient_id` |
+| `Symptom_1..3` | `Symptom` and `Patient-[HAS_SYMPTOM]->Symptom` |
+| non-Healthy `Diagnosis` | `Disease` and `Patient-[HAS_DISEASE]->Disease` |
+| `Diagnosis=Healthy` | source label only; no Disease or `HAS_DISEASE` |
+| `Treatment_Plan` | `source_metadata.treatment_plan` only |
+| demographics, vital signs, severity | stable `source_metadata` fields only |
+
+Generic treatment descriptions such as “Medication and rest” are not Drug
+names. This adapter never creates `Drug`, `TAKES`, or `TREATS`. It also does
+not reinterpret or medically correct vital signs.
+
+The raw file at
+`data/raw/disease_diagnosis/disease_diagnosis.csv` is immutable and excluded
+from Git. The curated manifest at
+`data/manifests/disease_diagnosis_dataset.yaml` is intended to be committed.
+The manifest loader validates its required structure but never rewrites it.
+
+Run a 20-row smoke conversion:
+
+```bash
+uv run python scripts/prepare_dataset.py \
+  --adapter disease_diagnosis \
+  --input data/raw/disease_diagnosis/disease_diagnosis.csv \
+  --output data/processed/disease_diagnosis/smoke.jsonl \
+  --limit 20
+```
+
+Run the complete 2,000-row conversion:
+
+```bash
+uv run python scripts/prepare_dataset.py \
+  --adapter disease_diagnosis \
+  --input data/raw/disease_diagnosis/disease_diagnosis.csv \
+  --output data/processed/disease_diagnosis/canonical.jsonl
+```
+
+The command creates the output directory, skips invalid source rows while
+reporting their row and field, and prints counts for total, valid, invalid,
+Healthy, and disease rows. Every output line is one validated `DatasetSample`
+JSON object. Dataset splitting, balancing, deduplication, augmentation,
+retrieval, training, and evaluation belong to later Release 2 issues.
