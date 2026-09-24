@@ -494,5 +494,67 @@ uv run python scripts/prepare_dataset.py \
 The command creates the output directory, skips invalid source rows while
 reporting their row and field, and prints counts for total, valid, invalid,
 Healthy, and disease rows. Every output line is one validated `DatasetSample`
-JSON object. Dataset splitting, balancing, deduplication, augmentation,
-retrieval, training, and evaluation belong to later Release 2 issues.
+JSON object. R2-01 itself stops before dataset splitting. Balancing,
+record-removing deduplication, augmentation, retrieval, training, and
+evaluation remain outside R2-01 and R2-02.
+
+## Release 2 R2-02: leakage-safe dataset split
+
+R2-02 consumes the immutable canonical JSONL created by R2-01:
+
+```text
+canonical.jsonl
+      |
+      v
+minimal whitespace cleaning
+      |
+      v
+diagnosis + sorted symptoms semantic signature
+      |
+      v
+exact semantic groups
+      |
+      v
+group-aware approximate stratification
+      |
+      +--> train.jsonl
+      +--> validation.jsonl
+      +--> test.jsonl
+      +--> split_statistics.json
+```
+
+The semantic signature normalizes Unicode, whitespace, and casing for
+comparison only. For example, Flu with Fever, Cough, and Fatigue becomes
+`flu|cough|fatigue|fever` regardless of symptom ordering. `Healthy` remains a
+source label in signatures while its Gold GraphIR remains disease-free.
+
+Row-level random splitting is unsafe because two patients with equivalent
+diagnosis and symptom content could appear in both training and evaluation
+data. R2-02 keeps every exact semantic group in one split. It retains every
+patient in duplicate groups; grouping controls assignment and does not remove
+records.
+
+Groups are assigned independently within each diagnosis. Larger groups are
+handled first, and deterministic SHA-256 keys based on the configured seed
+resolve ties. The greedy assignment minimizes deviation from the requested
+ratio for that diagnosis. Ratios can differ from exactly 80/10/10 when a group
+cannot be divided; preventing semantic leakage has priority.
+
+Run the fixed Release 2 split policy:
+
+```bash
+uv run python scripts/split_dataset.py \
+  --input data/processed/disease_diagnosis/canonical.jsonl \
+  --output-dir data/processed/disease_diagnosis \
+  --train-ratio 0.8 \
+  --validation-ratio 0.1 \
+  --test-ratio 0.1 \
+  --seed 42
+```
+
+The command validates every `DatasetSample`, writes copies with the appropriate
+`split` value, verifies ID exclusivity, completeness, unchanged Gold GraphIR,
+and zero semantic-group leakage, then records dataset, group, split, and
+diagnosis statistics. It hashes the canonical input before and after the run to
+ensure the source file was not overwritten. R2-02 does not perform fuzzy or
+embedding-based deduplication, balancing, augmentation, or model training.
