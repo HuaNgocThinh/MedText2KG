@@ -64,16 +64,20 @@ relationship values use Cypher parameters.
 configs/
   app.yaml                 Application metadata
   ontology.yaml            Release 1 ontology
+  ontology_retrieval.yaml  R2-03 retrieval descriptions and Top-K settings
   teacher.yaml             Non-secret Teacher defaults
 scripts/
+  build_ontology_index.py  Build local entity and relation FAISS indexes
   demo_graph_insert.py     Deterministic GraphIR/Cypher/persistence demo
   demo_teacher_extraction.py
+  retrieve_ontology.py     Retrieve structured ontology candidates
 src/medtext2kg/
   api/                     FastAPI request models and routes
   cypher/                  Deterministic Cypher generator
   graph/                   Neo4j client and graph repository
   llm/                     Teacher abstraction, prompt, and provider
   ontology/                Typed ontology models and YAML loader
+  retrieval/               Ontology documents, embeddings, FAISS, retrieval
   schemas/                 GraphIR Pydantic models
   services/                Extraction and full Text2KG orchestration
   validation/              Deterministic ontology validator
@@ -89,6 +93,9 @@ tests/
 - Docker with Docker Compose for optional Neo4j persistence
 - an OpenAI-compatible Chat Completions endpoint for live Teacher extraction
 
+Sentence Transformers and FAISS are optional and only required for the R2-03
+ontology retrieval commands.
+
 Neo4j is not required for validation, Cypher generation, mocked API tests, or
 `persist=false` requests.
 
@@ -98,6 +105,12 @@ Install the locked dependencies:
 
 ```bash
 uv sync
+```
+
+Install the optional local retrieval stack when needed:
+
+```bash
+uv sync --extra retrieval
 ```
 
 Create a local environment file:
@@ -411,7 +424,8 @@ available.
 - The ontology contains only `Patient`, `Disease`, `Drug`, and `Symptom`.
 - There is no UMLS integration.
 - There is no SNOMED CT integration.
-- There is no ontology retrieval or FAISS retrieval layer.
+- Ontology retrieval currently covers only the four Release 1 entity and four
+  relation schema definitions.
 - There is no Student model.
 - There is no knowledge distillation.
 - There is no frontend.
@@ -558,3 +572,83 @@ and zero semantic-group leakage, then records dataset, group, split, and
 diagnosis statistics. It hashes the canonical input before and after the run to
 ensure the source file was not overwritten. R2-02 does not perform fuzzy or
 embedding-based deduplication, balancing, augmentation, or model training.
+
+## Release 2 R2-03: ontology retrieval
+
+R2-03 adds retrieval of ontology schema candidates without generating medical
+facts:
+
+```text
+Medical text
+    |
+    v
+Sentence Transformer
+    |
+    v
+normalized embedding
+    |
+    v
+separate FAISS entity and relation indexes
+    |
+    v
+structured OntologyContext
+```
+
+The fixed descriptions in `configs/ontology_retrieval.yaml` produce four entity
+documents and four relation documents. Entity and relation Top-K searches are
+independent. Embeddings are L2-normalized and searched with FAISS
+`IndexFlatIP`, so inner product is cosine similarity.
+
+Retrieval returns schema candidates such as `Patient`, `Symptom`, and
+`HAS_SYMPTOM`. It does not create GraphIR entities, patient facts, diagnoses, or
+relationships. For example, retrieval for “The patient takes metformin” may
+return Disease or TREATS as additional schema candidates, but it never creates
+Diabetes or a patient-disease fact.
+
+Relation endpoint completion is mandatory. If `TAKES` is retrieved, `Patient`
+and `Drug` are included even when either entity falls outside the entity Top-K.
+Items added this way have `inclusion_reason: relation_endpoint`; configured
+fallback items use `inclusion_reason: fallback`. Names are deduplicated in the
+final context.
+
+Build the local indexes after installing the optional dependencies:
+
+```bash
+uv run --extra retrieval python scripts/build_ontology_index.py \
+  --config configs/ontology_retrieval.yaml \
+  --output-dir data/processed/ontology_index
+```
+
+This creates `entities.faiss`, `relations.faiss`, their JSON document metadata,
+and `metadata.json`. The generated directory is covered by the existing
+`/data/processed/**` Git ignore rule.
+
+Run a retrieval smoke test:
+
+```bash
+uv run --extra retrieval python scripts/retrieve_ontology.py \
+  --index-dir data/processed/ontology_index \
+  --text "The patient reports cough and fever."
+```
+
+Other development cases are:
+
+```bash
+uv run --extra retrieval python scripts/retrieve_ontology.py \
+  --index-dir data/processed/ontology_index \
+  --text "The patient has been diagnosed with flu."
+
+uv run --extra retrieval python scripts/retrieve_ontology.py \
+  --index-dir data/processed/ontology_index \
+  --text "The patient takes amlodipine."
+
+uv run --extra retrieval python scripts/retrieve_ontology.py \
+  --index-dir data/processed/ontology_index \
+  --text "Amlodipine treats hypertension."
+```
+
+The default model is `sentence-transformers/all-MiniLM-L6-v2`, with entity and
+relation Top-K both set to 3. Unit tests inject deterministic embeddings and a
+test vector backend, so the normal suite requires no model download, network,
+GPU, or retrieval extra. R2-03 retrieves on demand and does not modify the
+R2-01 canonical dataset or R2-02 split files.
