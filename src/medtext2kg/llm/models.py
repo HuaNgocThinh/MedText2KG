@@ -1,5 +1,7 @@
 """Provider-neutral models for Teacher LLM requests and results."""
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from medtext2kg.schemas.graph import GraphIR
@@ -16,6 +18,8 @@ class CompletionRequest(LLMModel):
     user_prompt: str = Field(min_length=1)
     temperature: float = Field(default=0.0, ge=0)
     max_tokens: int = Field(default=4096, gt=0)
+    response_schema: dict[str, Any] | None = None
+    response_schema_name: str = Field(default="graph_ir", min_length=1)
 
 
 class CompletionResponse(LLMModel):
@@ -24,6 +28,9 @@ class CompletionResponse(LLMModel):
     content: str = Field(min_length=1)
     model: str | None = None
     finish_reason: str | None = None
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
+    total_tokens: int | None = Field(default=None, ge=0)
 
 
 class TeacherExtractionRequest(LLMModel):
