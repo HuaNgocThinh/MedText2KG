@@ -95,3 +95,6 @@ data/neo4j/
 
 /data/processed/**
 !/data/processed/.gitkeep
+
+# Generated Teacher distillation records can contain clinical text and cost metadata.
+/data/distillation/**
