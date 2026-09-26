@@ -18,10 +18,10 @@ Release 1 supports:
 The package and API version for this release is **1.0.0**. The implementation
 report and release checklist are in [RELEASE_1.md](RELEASE_1.md).
 
-Release 2 work is intentionally incremental. R2-01 through R2-04 add the
+Release 2 work is intentionally incremental. R2-01 through R2-05 add the
 dataset foundation, leakage-safe splits, ontology retrieval, and Teacher
-distillation record generation without changing the Release 1 runtime pipeline
-or ontology.
+distillation dataset generation and deterministic filtering without changing
+the Release 1 runtime pipeline or ontology.
 
 ## Release 1 architecture
 
@@ -71,12 +71,13 @@ scripts/
   build_ontology_index.py  Build local entity and relation FAISS indexes
   demo_graph_insert.py     Deterministic GraphIR/Cypher/persistence demo
   demo_teacher_extraction.py
+  filter_distillation_dataset.py
   generate_distillation_dataset.py
   retrieve_ontology.py     Retrieve structured ontology candidates
 src/medtext2kg/
   api/                     FastAPI request models and routes
   cypher/                  Deterministic Cypher generator
-  distillation/            R2-04 prompt, records, checkpoints, and generation
+  distillation/            R2-04 generation and R2-05 deterministic filtering
   graph/                   Neo4j client and graph repository
   llm/                     Teacher abstraction, prompt, and provider
   ontology/                Typed ontology models and YAML loader
@@ -698,8 +699,7 @@ Every result is saved, including `valid`, `ontology_invalid`, `parse_error`,
 and `provider_error`. Retrieval failures are also preserved as
 `retrieval_error`. Parsed GraphIR is checked by the existing deterministic
 ontology validator. R2-04 does not repair invalid output and does not compare
-gold and Teacher graphs as an acceptance filter; semantic repair remains
-deferred to R2-05.
+gold and Teacher graphs as an acceptance filter; those checks belong to R2-05.
 
 Records are checkpointed incrementally with one active JSON object per
 `sample_id`. Each update is written to a temporary file, flushed, and atomically
@@ -751,3 +751,89 @@ records and the current statistics with:
 head -n 5 data/distillation/disease_diagnosis/teacher_records.jsonl
 cat data/distillation/disease_diagnosis/generation_statistics.json
 ```
+
+## Release 2 R2-05: distillation quality gate
+
+R2-05 creates the accepted training candidates and an auditable rejection set:
+
+```text
+teacher_records.jsonl
+        |
+        v
+deterministic record and ontology checks
+        |
+        v
+semantic Gold comparison
+        |
+   +----+------------------+
+   |                       |
+ exact match       structural/ontology invalid
+   |                       |
+   v                       v
+accepted.jsonl       optional Repair Teacher
+                           |
+                           v
+                    parse + revalidate
+                           |
+                           v
+                    semantic comparison
+                           |
+                      +----+----+
+                      |         |
+                  accepted   rejected
+```
+
+The semantic comparison is deterministic. Patient identities and patient IDs
+are normalized to `__PATIENT__`. Other entities use their type and normalized
+`canonical_name`, then `surface_form`, without relying on GraphIR-local IDs.
+Whitespace is collapsed and names are case-folded. Relations are exact triples
+of normalized source entity, relation type, and normalized target entity.
+Entity and relation order do not affect the result. R2-05 does not use fuzzy
+matching, embeddings, or an LLM judge.
+
+Gold GraphIR is an evaluation oracle used only for comparison, statistics, and
+the final accept/reject decision. It is never included in a repair request.
+Gold-derived missing or extra entities and relations are retained only in the
+output diagnostics. A schema-valid and ontology-valid semantic mismatch is
+rejected; it is never repaired with Gold feedback.
+
+Repair uses `teacher_repair_v1` and is eligible only for `parse_error` and
+`ontology_invalid` records. The Repair Teacher receives the original medical
+text, retrieved ontology context, previous Teacher output, and deterministic
+schema or ontology errors. Every repaired output passes the existing GraphIR
+parser and `OntologyValidator` before semantic comparison. Repair is disabled
+by default and bounded to two attempts, preventing unexpected API charges and
+infinite loops. Provider and retrieval errors remain rejected for the R2-04
+retry workflow.
+
+Run the deterministic quality gate without Teacher credentials or API calls:
+
+```bash
+uv run --extra retrieval python scripts/filter_distillation_dataset.py \
+  --input data/distillation/disease_diagnosis/teacher_records.jsonl \
+  --accepted-output data/distillation/disease_diagnosis/accepted.jsonl \
+  --rejected-output data/distillation/disease_diagnosis/rejected.jsonl \
+  --statistics-output data/distillation/disease_diagnosis/filtering_statistics.json
+```
+
+Enable bounded repair deliberately when invalid candidates exist:
+
+```bash
+uv run --extra retrieval python scripts/filter_distillation_dataset.py \
+  --input data/distillation/disease_diagnosis/teacher_records.jsonl \
+  --accepted-output data/distillation/disease_diagnosis/accepted.jsonl \
+  --rejected-output data/distillation/disease_diagnosis/rejected.jsonl \
+  --statistics-output data/distillation/disease_diagnosis/filtering_statistics.json \
+  --enable-repair \
+  --max-repair-attempts 2
+```
+
+Every input record appears exactly once in `accepted.jsonl` or `rejected.jsonl`.
+Accepted records retain the final Teacher GraphIR, semantic comparison, original
+status, repair history, ontology context, Gold graph, and generation metadata.
+Rejected records retain an explicit reason and the available safe diagnostics.
+`filtering_statistics.json` reports original status counts, exact entity,
+relation, and full semantic match counts, semantic mismatches, repair
+candidates, attempted generations, successes, failures, acceptance rate, and
+rejection-reason totals. These generated files remain covered by the
+`/data/distillation/**` Git ignore rule.
