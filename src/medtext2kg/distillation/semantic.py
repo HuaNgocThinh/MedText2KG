@@ -64,8 +64,8 @@ def normalize_entity(entity: MedicalEntity) -> SemanticEntity:
 
     property_name = entity.properties.get("name")
     candidates = (
-        entity.canonical_name,
         entity.surface_form,
+        entity.canonical_name,
         property_name if isinstance(property_name, str) else None,
         entity.concept_id,
     )

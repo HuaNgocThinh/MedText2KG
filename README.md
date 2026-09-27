@@ -785,11 +785,14 @@ accepted.jsonl       optional Repair Teacher
 
 The semantic comparison is deterministic. Patient identities and patient IDs
 are normalized to `__PATIENT__`. Other entities use their type and normalized
-`canonical_name`, then `surface_form`, without relying on GraphIR-local IDs.
-Whitespace is collapsed and names are case-folded. Relations are exact triples
-of normalized source entity, relation type, and normalized target entity.
-Entity and relation order do not affect the result. R2-05 does not use fuzzy
-matching, embeddings, or an LLM judge.
+`surface_form`, then `canonical_name`, `properties["name"]`, and `concept_id`,
+without relying on GraphIR-local IDs. `surface_form` has priority because it
+preserves the text-grounded extraction identity when `canonical_name` contains
+a normalized synonym. Whitespace is collapsed and names are case-folded.
+Relations are exact triples of normalized source entity, relation type, and
+normalized target entity. Entity and relation order do not affect the result.
+R2-05 does not declare synonyms and does not use fuzzy matching, embeddings, or
+an LLM judge.
 
 Gold GraphIR is an evaluation oracle used only for comparison, statistics, and
 the final accept/reject decision. It is never included in a repair request.
