@@ -367,9 +367,19 @@ def test_graph_validation_error_reports_expected_type_without_echoing_input():
 
 def test_non_success_response_raises_sanitized_error():
     response = http_response(
-        {"error": {"message": "request failed"}},
+        {
+            "error": {
+                "code": 429,
+                "status": "RESOURCE_EXHAUSTED",
+                "message": (
+                    "request failed for never-log-this-key; Authorization: Bearer another-secret; "
+                    "api_key=third-secret"
+                ),
+                "provider_internal": "not persisted",
+            }
+        },
         status_code=429,
-        headers={"x-request-id": "request-123"},
+        headers={"x-request-id": "request-123", "Retry-After": "6"},
     )
     http_client = MagicMock(spec=httpx.Client)
     http_client.post.return_value = response
@@ -385,8 +395,17 @@ def test_non_success_response_raises_sanitized_error():
 
     assert exc_info.value.status_code == 429
     assert exc_info.value.request_id == "request-123"
+    assert exc_info.value.retry_after_seconds == 6.0
+    assert exc_info.value.response_error == {
+        "code": 429,
+        "status": "RESOURCE_EXHAUSTED",
+        "message": "request failed for [REDACTED]; [REDACTED]; api_key=[REDACTED]",
+    }
     assert "never-log-this-key" not in str(exc_info.value)
     assert "request failed" not in str(exc_info.value)
+    assert "another-secret" not in json.dumps(exc_info.value.response_error)
+    assert "third-secret" not in json.dumps(exc_info.value.response_error)
+    assert "Authorization" not in json.dumps(exc_info.value.response_error)
 
 
 def test_connection_error_is_wrapped_without_credentials():

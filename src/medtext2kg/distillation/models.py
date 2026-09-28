@@ -119,6 +119,9 @@ class GenerationStatistics(DistillationModel):
     total_input_tokens: int | None = Field(default=None, ge=0)
     total_output_tokens: int | None = Field(default=None, ge=0)
     total_tokens: int | None = Field(default=None, ge=0)
+    stopped_early: bool = False
+    stop_reason: str | None = None
+    consecutive_429_failures: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def validate_counts(self) -> Self:
@@ -136,4 +139,8 @@ class GenerationStatistics(DistillationModel):
         expected_rate = self.valid_count / self.processed_samples if self.processed_samples else 0
         if abs(self.valid_rate - expected_rate) > 1e-12:
             raise ValueError("valid_rate does not match valid_count / processed_samples")
+        if self.stopped_early and not self.stop_reason:
+            raise ValueError("stopped_early statistics require stop_reason")
+        if not self.stopped_early and self.stop_reason is not None:
+            raise ValueError("stop_reason requires stopped_early=true")
         return self

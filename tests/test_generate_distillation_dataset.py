@@ -3,6 +3,7 @@
 import json
 
 from medtext2kg.datasets.loader import load_dataset_jsonl, write_dataset_jsonl
+from medtext2kg.distillation.generator import DEFAULT_CONSECUTIVE_429_THRESHOLD
 from medtext2kg.llm.teacher import TeacherLLM
 from scripts.generate_distillation_dataset import DEFAULT_INPUT, main, parse_args
 from tests.dataset_sample_factory import make_dataset_sample
@@ -26,6 +27,22 @@ def test_default_input_is_only_the_training_split():
     assert args.input == DEFAULT_INPUT
     assert args.input.name == "train.jsonl"
     assert args.input.name not in {"validation.jsonl", "test.jsonl"}
+    assert args.request_interval_seconds == 0.0
+    assert args.consecutive_429_threshold == DEFAULT_CONSECUTIVE_429_THRESHOLD
+
+
+def test_cli_accepts_provider_pacing_and_circuit_breaker_configuration():
+    args = parse_args(
+        [
+            "--request-interval-seconds",
+            "6",
+            "--consecutive-429-threshold",
+            "4",
+        ]
+    )
+
+    assert args.request_interval_seconds == 6.0
+    assert args.consecutive_429_threshold == 4
 
 
 def test_train_dataset_sample_can_be_loaded_without_mutation(tmp_path):

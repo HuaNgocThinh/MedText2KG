@@ -30,13 +30,22 @@ class TeacherTimeoutError(TeacherConnectionError):
 class TeacherProviderHTTPError(TeacherProviderError):
     """The provider returned a non-success HTTP status without exposing secrets."""
 
-    def __init__(self, status_code: int, request_id: str | None = None) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        request_id: str | None = None,
+        *,
+        retry_after_seconds: float | None = None,
+        response_error: dict[str, str | int | float | bool] | None = None,
+    ) -> None:
         message = f"Teacher provider returned HTTP {status_code}"
         if request_id:
             message = f"{message} (request_id={request_id})"
         super().__init__(message)
         self.status_code = status_code
         self.request_id = request_id
+        self.retry_after_seconds = retry_after_seconds
+        self.response_error = response_error
 
 
 class TeacherOutputError(TeacherError):
