@@ -1,8 +1,10 @@
 """Reproducible retrieval-grounded Teacher distillation generation."""
 
+import math
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from itertools import islice
 from typing import Protocol
@@ -45,6 +47,21 @@ class OntologyContextRetriever(Protocol):
     def retrieve(self, text: str) -> OntologyContext: ...
 
 
+@dataclass(frozen=True)
+class ProviderCallOutcome:
+    completion: CompletionResponse | None
+    error: TeacherProviderError | None
+    attempts: int
+    latency_ms: float
+    retry_delays_seconds: tuple[float, ...] = ()
+    retry_delay_sources: tuple[str, ...] = ()
+
+
+MAX_RETRY_BACKOFF_SECONDS = 60.0
+DEFAULT_CONSECUTIVE_429_THRESHOLD = 10
+CIRCUIT_BREAKER_STOP_REASON = "consecutive_http_429_limit"
+
+
 class DistillationDatasetGenerator:
     """Retrieve schema, call the existing Teacher, parse, validate, and checkpoint."""
 
@@ -56,6 +73,8 @@ class DistillationDatasetGenerator:
         validator: OntologyValidator | None = None,
         max_provider_retries: int = 2,
         retry_backoff_seconds: float = 1.0,
+        request_interval_seconds: float = 0.0,
+        consecutive_429_threshold: int = DEFAULT_CONSECUTIVE_429_THRESHOLD,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.perf_counter,
         timestamp: Callable[[], datetime] | None = None,
@@ -63,8 +82,12 @@ class DistillationDatasetGenerator:
     ) -> None:
         if max_provider_retries < 0:
             raise ValueError("max_provider_retries must be non-negative")
-        if retry_backoff_seconds < 0:
-            raise ValueError("retry_backoff_seconds must be non-negative")
+        if not math.isfinite(retry_backoff_seconds) or retry_backoff_seconds < 0:
+            raise ValueError("retry_backoff_seconds must be finite and non-negative")
+        if not math.isfinite(request_interval_seconds) or request_interval_seconds < 0:
+            raise ValueError("request_interval_seconds must be finite and non-negative")
+        if consecutive_429_threshold <= 0:
+            raise ValueError("consecutive_429_threshold must be positive")
 
         inferred_model = getattr(getattr(retriever, "config", None), "embedding_model", None)
         embedding_model = retrieval_embedding_model or inferred_model
@@ -76,8 +99,11 @@ class DistillationDatasetGenerator:
         self.validator = validator or OntologyValidator(teacher.ontology)
         self.max_provider_retries = max_provider_retries
         self.retry_backoff_seconds = retry_backoff_seconds
+        self.request_interval_seconds = request_interval_seconds
+        self.consecutive_429_threshold = consecutive_429_threshold
         self._sleep = sleep
         self._clock = clock
+        self._last_request_started_at: float | None = None
         self._timestamp = timestamp or (lambda: datetime.now(timezone.utc))
         self.retrieval_embedding_model = embedding_model
 
@@ -105,11 +131,13 @@ class DistillationDatasetGenerator:
 
         system_prompt = build_distillation_system_prompt(context)
         user_prompt = build_distillation_user_prompt(sample.text)
-        completion, provider_error, attempts, latency_ms = self._complete_with_retries(
+        provider_outcome = self._complete_with_retries(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
         )
-        attempt_count = previous_attempt_count + attempts
+        completion = provider_outcome.completion
+        provider_error = provider_outcome.error
+        attempt_count = previous_attempt_count + provider_outcome.attempts
 
         if provider_error is not None:
             details = {}
@@ -117,6 +145,15 @@ class DistillationDatasetGenerator:
                 details["status_code"] = provider_error.status_code
                 if provider_error.request_id is not None:
                     details["request_id"] = provider_error.request_id
+                if provider_error.retry_after_seconds is not None:
+                    details["retry_after_seconds"] = provider_error.retry_after_seconds
+                if provider_error.response_error is not None:
+                    details["response_error"] = provider_error.response_error
+            if provider_outcome.retry_delays_seconds:
+                details["retry_delays_seconds"] = list(provider_outcome.retry_delays_seconds)
+                details["retry_delay_sources"] = list(provider_outcome.retry_delay_sources)
+            if self.request_interval_seconds:
+                details["request_interval_seconds"] = self.request_interval_seconds
             return self._failure_record(
                 sample,
                 status=DistillationStatus.PROVIDER_ERROR,
@@ -124,7 +161,7 @@ class DistillationDatasetGenerator:
                 code=type(provider_error).__name__,
                 message=str(provider_error),
                 attempt_count=attempt_count,
-                latency_ms=latency_ms,
+                latency_ms=provider_outcome.latency_ms,
                 details=details,
             )
 
@@ -146,7 +183,7 @@ class DistillationDatasetGenerator:
                 code=type(exc).__name__,
                 message=str(exc),
                 attempt_count=attempt_count,
-                latency_ms=latency_ms,
+                latency_ms=provider_outcome.latency_ms,
                 completion=completion,
                 raw_teacher_response=completion.content,
             )
@@ -175,7 +212,7 @@ class DistillationDatasetGenerator:
             teacher_metadata=self._metadata(
                 context=context,
                 attempt_count=attempt_count,
-                latency_ms=latency_ms,
+                latency_ms=provider_outcome.latency_ms,
                 completion=completion,
             ),
             error=error,
@@ -213,7 +250,8 @@ class DistillationDatasetGenerator:
         statistics = self._statistics(selected, store)
         write_generation_statistics(statistics, output_statistics)
 
-        for sample in selected:
+        consecutive_final_429_failures = 0
+        for sample_index, sample in enumerate(selected):
             existing = store.get(sample.id)
             if existing is not None:
                 should_retry = retry_failed and existing.status is DistillationStatus.PROVIDER_ERROR
@@ -231,6 +269,28 @@ class DistillationDatasetGenerator:
             statistics = self._statistics(selected, store)
             write_generation_statistics(statistics, output_statistics)
 
+            if self._is_final_429(record):
+                consecutive_final_429_failures += 1
+            else:
+                consecutive_final_429_failures = 0
+            if consecutive_final_429_failures >= self.consecutive_429_threshold:
+                remaining_samples = selected[sample_index + 1 :]
+                has_pending_work = any(
+                    (existing := store.get(remaining.id)) is None
+                    or (retry_failed and existing.status is DistillationStatus.PROVIDER_ERROR)
+                    for remaining in remaining_samples
+                )
+                if has_pending_work:
+                    statistics = statistics.model_copy(
+                        update={
+                            "stopped_early": True,
+                            "stop_reason": CIRCUIT_BREAKER_STOP_REASON,
+                            "consecutive_429_failures": consecutive_final_429_failures,
+                        }
+                    )
+                    write_generation_statistics(statistics, output_statistics)
+                break
+
         return statistics
 
     def _complete_with_retries(
@@ -238,12 +298,14 @@ class DistillationDatasetGenerator:
         *,
         system_prompt: str,
         user_prompt: str,
-    ) -> tuple[CompletionResponse | None, TeacherProviderError | None, int, float]:
+    ) -> ProviderCallOutcome:
         attempts = 0
         latency_seconds = 0.0
+        retry_delays: list[float] = []
+        retry_sources: list[str] = []
         while True:
             attempts += 1
-            started_at = self._clock()
+            started_at = self._wait_for_request_slot()
             try:
                 completion = self.teacher.complete_prompt(
                     system_prompt=system_prompt,
@@ -255,12 +317,61 @@ class DistillationDatasetGenerator:
                 latency_seconds += max(0.0, self._clock() - started_at)
                 can_retry = attempts <= self.max_provider_retries and self._is_transient(exc)
                 if not can_retry:
-                    return None, exc, attempts, latency_seconds * 1000
-                delay = self.retry_backoff_seconds * (2 ** (attempts - 1))
+                    return ProviderCallOutcome(
+                        completion=None,
+                        error=exc,
+                        attempts=attempts,
+                        latency_ms=latency_seconds * 1000,
+                        retry_delays_seconds=tuple(retry_delays),
+                        retry_delay_sources=tuple(retry_sources),
+                    )
+                delay, source = self._retry_delay(exc, attempts)
+                retry_delays.append(delay)
+                retry_sources.append(source)
                 self._sleep(delay)
                 continue
             latency_seconds += max(0.0, self._clock() - started_at)
-            return completion, None, attempts, latency_seconds * 1000
+            return ProviderCallOutcome(
+                completion=completion,
+                error=None,
+                attempts=attempts,
+                latency_ms=latency_seconds * 1000,
+                retry_delays_seconds=tuple(retry_delays),
+                retry_delay_sources=tuple(retry_sources),
+            )
+
+    def _wait_for_request_slot(self) -> float:
+        """Enforce minimum spacing between provider request start times."""
+        now = self._clock()
+        if self._last_request_started_at is not None and self.request_interval_seconds:
+            next_start_at = self._last_request_started_at + self.request_interval_seconds
+            while now < next_start_at:
+                self._sleep(next_start_at - now)
+                now = self._clock()
+        self._last_request_started_at = now
+        return now
+
+    def _retry_delay(
+        self,
+        error: TeacherProviderError,
+        attempts: int,
+    ) -> tuple[float, str]:
+        if (
+            isinstance(error, TeacherProviderHTTPError)
+            and error.status_code == 429
+            and error.retry_after_seconds is not None
+        ):
+            return error.retry_after_seconds, "retry_after"
+        if self.retry_backoff_seconds == 0:
+            return 0.0, "exponential_backoff"
+        try:
+            exponential_delay = math.ldexp(
+                self.retry_backoff_seconds,
+                attempts - 1,
+            )
+        except OverflowError:
+            exponential_delay = MAX_RETRY_BACKOFF_SECONDS
+        return min(exponential_delay, MAX_RETRY_BACKOFF_SECONDS), "exponential_backoff"
 
     @staticmethod
     def _is_transient(error: TeacherProviderError) -> bool:
@@ -269,6 +380,14 @@ class DistillationDatasetGenerator:
         if isinstance(error, TeacherConnectionError):
             return True
         return True
+
+    @staticmethod
+    def _is_final_429(record: DistillationRecord) -> bool:
+        return (
+            record.status is DistillationStatus.PROVIDER_ERROR
+            and record.error is not None
+            and record.error.details.get("status_code") == 429
+        )
 
     def _failure_record(
         self,

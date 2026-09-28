@@ -6,7 +6,7 @@ from medtext2kg.distillation.semantic import (
     normalize_entity,
 )
 from medtext2kg.schemas.entity import MedicalEntity
-from tests.filtering_fakes import medical_graph
+from tests.filtering_fakes import graph_with_target_identity, medical_graph
 
 
 def test_patient_identity_is_always_normalized_to_one_placeholder():
@@ -20,6 +20,136 @@ def test_patient_identity_is_always_normalized_to_one_placeholder():
 
     assert normalize_entity(first).name == PATIENT_PLACEHOLDER
     assert normalize_entity(first) == normalize_entity(second)
+
+
+def test_surface_form_prevents_flu_influenza_false_negative_for_entity_and_relation():
+    teacher = graph_with_target_identity(surface_form="flu", canonical_name="Influenza")
+    gold = graph_with_target_identity(
+        surface_form="Flu",
+        canonical_name="Flu",
+        patient_id="patient:244",
+        target_id="disease:flu",
+    )
+
+    comparison = compare_graphs(teacher, gold)
+
+    assert comparison.entity_exact_match
+    assert comparison.relation_exact_match
+    assert comparison.semantic_exact_match
+
+
+def test_surface_form_normalization_handles_case_and_surrounding_whitespace():
+    teacher = graph_with_target_identity(surface_form="FLU", canonical_name="Influenza")
+    gold = graph_with_target_identity(surface_form=" flu ", canonical_name="Flu")
+
+    assert compare_graphs(teacher, gold).semantic_exact_match
+
+
+def test_canonical_name_is_used_when_surface_form_is_missing():
+    teacher = graph_with_target_identity(surface_form=None, canonical_name="Flu")
+    gold = graph_with_target_identity(surface_form=None, canonical_name="flu")
+
+    assert compare_graphs(teacher, gold).semantic_exact_match
+
+
+def test_properties_name_and_concept_id_remain_deterministic_fallbacks():
+    property_teacher = graph_with_target_identity(
+        surface_form=None,
+        canonical_name=None,
+        properties={"name": " Sore   Throat "},
+        target_type="Symptom",
+        relation="HAS_SYMPTOM",
+    )
+    property_gold = graph_with_target_identity(
+        surface_form=None,
+        canonical_name=None,
+        properties={"name": "sore throat"},
+        target_type="Symptom",
+        relation="HAS_SYMPTOM",
+    )
+    concept_teacher = graph_with_target_identity(
+        surface_form=None,
+        canonical_name=None,
+        concept_id=" RX-123 ",
+    )
+    concept_gold = graph_with_target_identity(
+        surface_form=None,
+        canonical_name=None,
+        concept_id="rx-123",
+    )
+
+    assert compare_graphs(property_teacher, property_gold).semantic_exact_match
+    assert compare_graphs(concept_teacher, concept_gold).semantic_exact_match
+
+
+def test_different_surface_forms_remain_semantic_mismatches():
+    teacher = graph_with_target_identity(
+        surface_form="pneumonia",
+        canonical_name="Pneumonia",
+    )
+    gold = graph_with_target_identity(surface_form="flu", canonical_name="Flu")
+
+    comparison = compare_graphs(teacher, gold)
+
+    assert not comparison.entity_exact_match
+    assert not comparison.relation_exact_match
+    assert not comparison.semantic_exact_match
+
+
+def test_surface_form_has_priority_even_when_canonical_names_match():
+    teacher = graph_with_target_identity(surface_form="cough", canonical_name="Symptom")
+    gold = graph_with_target_identity(surface_form="fever", canonical_name="Symptom")
+
+    assert not compare_graphs(teacher, gold).semantic_exact_match
+
+
+def test_symptom_surface_form_keeps_existing_whitespace_normalization():
+    teacher = graph_with_target_identity(
+        surface_form=" sore   throat ",
+        canonical_name=None,
+        target_type="Symptom",
+        relation="HAS_SYMPTOM",
+    )
+    gold = graph_with_target_identity(
+        surface_form="Sore throat",
+        canonical_name=None,
+        target_type="Symptom",
+        relation="HAS_SYMPTOM",
+    )
+
+    assert compare_graphs(teacher, gold).semantic_exact_match
+
+
+def test_surface_grounding_is_generic_and_requires_no_synonym_dictionary():
+    teacher = graph_with_target_identity(
+        surface_form="text grounded phrase",
+        canonical_name="Different Canonical Label",
+    )
+    gold = graph_with_target_identity(
+        surface_form="Text Grounded Phrase",
+        canonical_name="Gold Label",
+    )
+
+    assert compare_graphs(teacher, gold).semantic_exact_match
+
+
+def test_extra_or_missing_entities_remain_semantic_mismatches():
+    gold = medical_graph(patient_id="patient:1", target_id="disease:flu")
+    extra_disease = MedicalEntity(
+        id="disease:pneumonia",
+        type="Disease",
+        surface_form="pneumonia",
+        canonical_name="Pneumonia",
+    )
+    teacher_with_extra = medical_graph().model_copy(
+        update={"entities": [*medical_graph().entities, extra_disease]}
+    )
+    teacher_missing_disease = medical_graph().model_copy(
+        update={"entities": [medical_graph().entities[0]], "relations": []}
+    )
+
+    assert not compare_graphs(teacher_with_extra, gold).semantic_exact_match
+    assert not compare_graphs(teacher_missing_disease, gold).semantic_exact_match
 
 
 def test_teacher_local_patient_id_and_gold_source_patient_id_compare_equal():

@@ -707,7 +707,21 @@ replaced, so interruption preserves the preceding checkpoint. `--resume` skips
 IDs already present. With `--resume --retry-failed`, only `provider_error`
 records are regenerated and atomically replaced; `parse_error` and
 `ontology_invalid` are not retried or repaired. Provider transport retries are
-bounded and record the total attempt count.
+bounded and record the total attempt count. HTTP 429 retries honor the
+provider's `Retry-After` header when present; otherwise they use exponential
+backoff capped at 60 seconds. Safe error metadata includes the HTTP status,
+request ID, allowlisted response error fields, and applied retry delays. API
+keys and authorization headers are never written to the records.
+
+Provider pacing is disabled by default, preserving the original behavior.
+`--request-interval-seconds` enforces a minimum interval between the start
+times of every provider request, including retry attempts. A value of `6`
+targets about 10 requests per minute and leaves margin below a 15 RPM quota.
+After 10 consecutive samples still end in HTTP 429 after their bounded retries,
+the default circuit breaker stops the run. The final failed record and
+`generation_statistics.json` are atomically checkpointed first, and the
+statistics report `stopped_early`, `stop_reason`, and the consecutive failure
+count. The threshold can be changed with `--consecutive-429-threshold`.
 
 Teacher credentials remain in the environment variables documented above.
 Generation can incur provider charges, so start with the five-sample smoke run
@@ -718,7 +732,8 @@ uv run --extra retrieval python scripts/generate_distillation_dataset.py \
   --input data/processed/disease_diagnosis/train.jsonl \
   --output data/distillation/disease_diagnosis/teacher_records.jsonl \
   --retrieval-index data/processed/ontology_index \
-  --limit 5
+  --limit 5 \
+  --request-interval-seconds 6
 ```
 
 Resume a larger prefix without regenerating the first five IDs:
@@ -729,7 +744,8 @@ uv run --extra retrieval python scripts/generate_distillation_dataset.py \
   --output data/distillation/disease_diagnosis/teacher_records.jsonl \
   --retrieval-index data/processed/ontology_index \
   --limit 20 \
-  --resume
+  --resume \
+  --request-interval-seconds 6
 ```
 
 Retry only recorded provider failures:
@@ -741,7 +757,8 @@ uv run --extra retrieval python scripts/generate_distillation_dataset.py \
   --retrieval-index data/processed/ontology_index \
   --limit 20 \
   --resume \
-  --retry-failed
+  --retry-failed \
+  --request-interval-seconds 6
 ```
 
 Generated records are ignored by Git. Inspect the first five complete JSONL
@@ -785,11 +802,14 @@ accepted.jsonl       optional Repair Teacher
 
 The semantic comparison is deterministic. Patient identities and patient IDs
 are normalized to `__PATIENT__`. Other entities use their type and normalized
-`canonical_name`, then `surface_form`, without relying on GraphIR-local IDs.
-Whitespace is collapsed and names are case-folded. Relations are exact triples
-of normalized source entity, relation type, and normalized target entity.
-Entity and relation order do not affect the result. R2-05 does not use fuzzy
-matching, embeddings, or an LLM judge.
+`surface_form`, then `canonical_name`, `properties["name"]`, and `concept_id`,
+without relying on GraphIR-local IDs. `surface_form` has priority because it
+preserves the text-grounded extraction identity when `canonical_name` contains
+a normalized synonym. Whitespace is collapsed and names are case-folded.
+Relations are exact triples of normalized source entity, relation type, and
+normalized target entity. Entity and relation order do not affect the result.
+R2-05 does not declare synonyms and does not use fuzzy matching, embeddings, or
+an LLM judge.
 
 Gold GraphIR is an evaluation oracle used only for comparison, statistics, and
 the final accept/reject decision. It is never included in a repair request.

@@ -22,6 +22,7 @@ from medtext2kg.validation.ontology_validator import OntologyValidator
 from tests.distillation_fakes import SequencedProvider
 from tests.filtering_fakes import (
     distillation_record,
+    graph_with_target_identity,
     invalid_ontology_graph,
     medical_graph,
     repair_json,
@@ -64,6 +65,36 @@ def test_valid_semantic_match_is_accepted_without_teacher_call():
     assert len(result.accepted) == 1
     assert result.rejected == []
     assert result.accepted[0].final_teacher_output.entities[0].id == "patient_1"
+    assert provider.requests == []
+
+
+def test_text_grounded_surface_match_is_accepted_without_repair_call():
+    teacher_graph = graph_with_target_identity(
+        surface_form="flu",
+        canonical_name="Influenza",
+    )
+    gold_graph = graph_with_target_identity(
+        surface_form="Flu",
+        canonical_name="Flu",
+        patient_id="patient:244",
+        target_id="disease:flu",
+    )
+    provider = SequencedProvider([])
+    gate = DistillationQualityGate(
+        teacher=TeacherLLM(provider, ontology=load_ontology()),
+        enable_repair=True,
+    )
+
+    decision = gate.filter_record(
+        distillation_record(
+            teacher_graph=teacher_graph,
+            gold_graph=gold_graph,
+            text="The patient has been diagnosed with flu.",
+        )
+    )
+
+    assert isinstance(decision, AcceptedRecord)
+    assert decision.semantic_comparison.semantic_exact_match
     assert provider.requests == []
 
 

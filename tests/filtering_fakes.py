@@ -2,6 +2,8 @@
 
 from datetime import datetime, timezone
 
+from pydantic import JsonValue
+
 from medtext2kg.distillation.models import (
     DistillationError,
     DistillationRecord,
@@ -49,6 +51,35 @@ def medical_graph(
             )
         ],
     )
+
+
+def graph_with_target_identity(
+    *,
+    surface_form: str | None,
+    canonical_name: str | None,
+    target_type: str = "Disease",
+    relation: str = "HAS_DISEASE",
+    patient_id: str = "patient_1",
+    target_id: str = "target_1",
+    properties: dict[str, JsonValue] | None = None,
+    concept_id: str | None = None,
+) -> GraphIR:
+    graph = medical_graph(
+        patient_id=patient_id,
+        target_id=target_id,
+        target_type=target_type,
+        target_name="placeholder",
+        relation=relation,
+    )
+    target = graph.entities[1].model_copy(
+        update={
+            "surface_form": surface_form,
+            "canonical_name": canonical_name,
+            "properties": properties or {},
+            "concept_id": concept_id,
+        }
+    )
+    return graph.model_copy(update={"entities": [graph.entities[0], target]})
 
 
 def metadata() -> TeacherGenerationMetadata:

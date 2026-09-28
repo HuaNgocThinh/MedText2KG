@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import math
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -10,7 +11,10 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from medtext2kg.datasets.loader import load_dataset_jsonl  # noqa: E402
-from medtext2kg.distillation.generator import DistillationDatasetGenerator  # noqa: E402
+from medtext2kg.distillation.generator import (  # noqa: E402
+    DEFAULT_CONSECUTIVE_429_THRESHOLD,
+    DistillationDatasetGenerator,
+)
 from medtext2kg.distillation.storage import DistillationRecordStore  # noqa: E402
 from medtext2kg.llm.teacher import create_teacher  # noqa: E402
 from medtext2kg.retrieval.retriever import OntologyRetriever  # noqa: E402
@@ -43,8 +47,8 @@ def non_negative_integer(value: str) -> int:
 
 def non_negative_float(value: str) -> float:
     parsed = float(value)
-    if parsed < 0:
-        raise argparse.ArgumentTypeError("must be non-negative")
+    if not math.isfinite(parsed) or parsed < 0:
+        raise argparse.ArgumentTypeError("must be finite and non-negative")
     return parsed
 
 
@@ -70,6 +74,21 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--retry-backoff-seconds",
         type=non_negative_float,
         default=1.0,
+    )
+    parser.add_argument(
+        "--request-interval-seconds",
+        type=non_negative_float,
+        default=0.0,
+        help=(
+            "Minimum interval between provider request start times; 0 disables pacing. "
+            "Use 6 for about 10 requests/minute."
+        ),
+    )
+    parser.add_argument(
+        "--consecutive-429-threshold",
+        type=positive_integer,
+        default=DEFAULT_CONSECUTIVE_429_THRESHOLD,
+        help="Stop safely after this many consecutive samples end in HTTP 429.",
     )
     return parser.parse_args(argv)
 
@@ -110,6 +129,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 retriever=retriever,
                 max_provider_retries=args.provider_retries,
                 retry_backoff_seconds=args.retry_backoff_seconds,
+                request_interval_seconds=args.request_interval_seconds,
+                consecutive_429_threshold=args.consecutive_429_threshold,
             )
             statistics = generator.generate(
                 load_dataset_jsonl(args.input),
