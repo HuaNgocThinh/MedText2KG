@@ -98,3 +98,7 @@ data/neo4j/
 
 # Generated Teacher distillation records can contain clinical text and cost metadata.
 /data/distillation/**
+
+# Generated R2-06 datasets, predictions, manifests, checkpoints, and adapters.
+/data/student/**
+/outputs/**
