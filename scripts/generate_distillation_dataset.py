@@ -90,6 +90,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_CONSECUTIVE_429_THRESHOLD,
         help="Stop safely after this many consecutive samples end in HTTP 429.",
     )
+    parser.add_argument(
+        "--max-provider-attempts",
+        type=positive_integer,
+        help="Stop safely after this many actual provider calls, including retries.",
+    )
     return parser.parse_args(argv)
 
 
@@ -131,6 +136,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 retry_backoff_seconds=args.retry_backoff_seconds,
                 request_interval_seconds=args.request_interval_seconds,
                 consecutive_429_threshold=args.consecutive_429_threshold,
+                max_provider_attempts=args.max_provider_attempts,
             )
             statistics = generator.generate(
                 load_dataset_jsonl(args.input),

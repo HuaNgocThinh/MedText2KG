@@ -1,6 +1,7 @@
 """Reproducible retrieval-grounded Teacher distillation generation."""
 
 import math
+import random
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -58,8 +59,12 @@ class ProviderCallOutcome:
 
 
 MAX_RETRY_BACKOFF_SECONDS = 60.0
+DEFAULT_HTTP_503_RETRIES = 1
+DEFAULT_HTTP_503_RETRY_DELAY_SECONDS = 10.0
+DEFAULT_HTTP_503_JITTER_SECONDS = 1.0
 DEFAULT_CONSECUTIVE_429_THRESHOLD = 10
 CIRCUIT_BREAKER_STOP_REASON = "consecutive_http_429_limit"
+PROVIDER_ATTEMPT_BUDGET_STOP_REASON = "provider_attempt_budget"
 
 
 class DistillationDatasetGenerator:
@@ -75,6 +80,11 @@ class DistillationDatasetGenerator:
         retry_backoff_seconds: float = 1.0,
         request_interval_seconds: float = 0.0,
         consecutive_429_threshold: int = DEFAULT_CONSECUTIVE_429_THRESHOLD,
+        max_provider_attempts: int | None = None,
+        max_http_503_retries: int = DEFAULT_HTTP_503_RETRIES,
+        http_503_retry_delay_seconds: float = DEFAULT_HTTP_503_RETRY_DELAY_SECONDS,
+        http_503_jitter_seconds: float = DEFAULT_HTTP_503_JITTER_SECONDS,
+        jitter: Callable[[], float] = random.random,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.perf_counter,
         timestamp: Callable[[], datetime] | None = None,
@@ -88,6 +98,14 @@ class DistillationDatasetGenerator:
             raise ValueError("request_interval_seconds must be finite and non-negative")
         if consecutive_429_threshold <= 0:
             raise ValueError("consecutive_429_threshold must be positive")
+        if max_provider_attempts is not None and max_provider_attempts <= 0:
+            raise ValueError("max_provider_attempts must be positive when provided")
+        if max_http_503_retries < 0:
+            raise ValueError("max_http_503_retries must be non-negative")
+        if not math.isfinite(http_503_retry_delay_seconds) or http_503_retry_delay_seconds < 0:
+            raise ValueError("http_503_retry_delay_seconds must be finite and non-negative")
+        if not math.isfinite(http_503_jitter_seconds) or http_503_jitter_seconds < 0:
+            raise ValueError("http_503_jitter_seconds must be finite and non-negative")
 
         inferred_model = getattr(getattr(retriever, "config", None), "embedding_model", None)
         embedding_model = retrieval_embedding_model or inferred_model
@@ -101,9 +119,17 @@ class DistillationDatasetGenerator:
         self.retry_backoff_seconds = retry_backoff_seconds
         self.request_interval_seconds = request_interval_seconds
         self.consecutive_429_threshold = consecutive_429_threshold
+        self.max_provider_attempts = max_provider_attempts
+        self.max_http_503_retries = max_http_503_retries
+        self.http_503_retry_delay_seconds = http_503_retry_delay_seconds
+        self.http_503_jitter_seconds = http_503_jitter_seconds
+        self._jitter = jitter
         self._sleep = sleep
         self._clock = clock
         self._last_request_started_at: float | None = None
+        self._provider_attempt_count = 0
+        self._retry_attempt_count = 0
+        self._http_status_counts: Counter[int] = Counter()
         self._timestamp = timestamp or (lambda: datetime.now(timezone.utc))
         self.retrieval_embedding_model = embedding_model
 
@@ -247,6 +273,7 @@ class DistillationDatasetGenerator:
                 )
 
         output_statistics = statistics_path or str(store.path.parent / "generation_statistics.json")
+        self._reset_run_counters()
         statistics = self._statistics(selected, store)
         write_generation_statistics(statistics, output_statistics)
 
@@ -266,29 +293,39 @@ class DistillationDatasetGenerator:
                 previous_attempt_count=previous_attempt_count,
             )
             store.upsert(record)
-            statistics = self._statistics(selected, store)
-            write_generation_statistics(statistics, output_statistics)
 
             if self._is_final_429(record):
                 consecutive_final_429_failures += 1
             else:
                 consecutive_final_429_failures = 0
-            if consecutive_final_429_failures >= self.consecutive_429_threshold:
-                remaining_samples = selected[sample_index + 1 :]
-                has_pending_work = any(
-                    (existing := store.get(remaining.id)) is None
-                    or (retry_failed and existing.status is DistillationStatus.PROVIDER_ERROR)
-                    for remaining in remaining_samples
+
+            statistics = self._statistics(
+                selected,
+                store,
+                consecutive_429_failures=consecutive_final_429_failures,
+            )
+            has_pending_work = self._has_pending_work(
+                selected[sample_index + 1 :],
+                store,
+                retry_failed=retry_failed,
+            )
+            stop_reason = None
+            if self._provider_attempt_budget_reached() and has_pending_work:
+                stop_reason = PROVIDER_ATTEMPT_BUDGET_STOP_REASON
+            elif (
+                consecutive_final_429_failures >= self.consecutive_429_threshold
+                and has_pending_work
+            ):
+                stop_reason = CIRCUIT_BREAKER_STOP_REASON
+            if stop_reason is not None:
+                statistics = statistics.model_copy(
+                    update={
+                        "stopped_early": True,
+                        "stop_reason": stop_reason,
+                    }
                 )
-                if has_pending_work:
-                    statistics = statistics.model_copy(
-                        update={
-                            "stopped_early": True,
-                            "stop_reason": CIRCUIT_BREAKER_STOP_REASON,
-                            "consecutive_429_failures": consecutive_final_429_failures,
-                        }
-                    )
-                    write_generation_statistics(statistics, output_statistics)
+            write_generation_statistics(statistics, output_statistics)
+            if stop_reason is not None:
                 break
 
         return statistics
@@ -303,9 +340,13 @@ class DistillationDatasetGenerator:
         latency_seconds = 0.0
         retry_delays: list[float] = []
         retry_sources: list[str] = []
+        http_503_retry_count = 0
         while True:
             attempts += 1
             started_at = self._wait_for_request_slot()
+            self._provider_attempt_count += 1
+            if attempts > 1:
+                self._retry_attempt_count += 1
             try:
                 completion = self.teacher.complete_prompt(
                     system_prompt=system_prompt,
@@ -315,7 +356,15 @@ class DistillationDatasetGenerator:
                 )
             except TeacherProviderError as exc:
                 latency_seconds += max(0.0, self._clock() - started_at)
-                can_retry = attempts <= self.max_provider_retries and self._is_transient(exc)
+                if isinstance(exc, TeacherProviderHTTPError):
+                    self._http_status_counts[exc.status_code] += 1
+                can_retry = (
+                    attempts <= self.max_provider_retries
+                    and self._is_transient(exc)
+                    and not self._provider_attempt_budget_reached()
+                )
+                if isinstance(exc, TeacherProviderHTTPError) and exc.status_code == 503:
+                    can_retry = can_retry and http_503_retry_count < self.max_http_503_retries
                 if not can_retry:
                     return ProviderCallOutcome(
                         completion=None,
@@ -326,6 +375,8 @@ class DistillationDatasetGenerator:
                         retry_delay_sources=tuple(retry_sources),
                     )
                 delay, source = self._retry_delay(exc, attempts)
+                if isinstance(exc, TeacherProviderHTTPError) and exc.status_code == 503:
+                    http_503_retry_count += 1
                 retry_delays.append(delay)
                 retry_sources.append(source)
                 self._sleep(delay)
@@ -362,6 +413,12 @@ class DistillationDatasetGenerator:
             and error.retry_after_seconds is not None
         ):
             return error.retry_after_seconds, "retry_after"
+        if isinstance(error, TeacherProviderHTTPError) and error.status_code == 503:
+            jitter_fraction = min(1.0, max(0.0, self._jitter()))
+            return (
+                self.http_503_retry_delay_seconds + jitter_fraction * self.http_503_jitter_seconds,
+                "http_503_backoff",
+            )
         if self.retry_backoff_seconds == 0:
             return 0.0, "exponential_backoff"
         try:
@@ -372,6 +429,30 @@ class DistillationDatasetGenerator:
         except OverflowError:
             exponential_delay = MAX_RETRY_BACKOFF_SECONDS
         return min(exponential_delay, MAX_RETRY_BACKOFF_SECONDS), "exponential_backoff"
+
+    def _provider_attempt_budget_reached(self) -> bool:
+        return (
+            self.max_provider_attempts is not None
+            and self._provider_attempt_count >= self.max_provider_attempts
+        )
+
+    def _reset_run_counters(self) -> None:
+        self._provider_attempt_count = 0
+        self._retry_attempt_count = 0
+        self._http_status_counts.clear()
+
+    @staticmethod
+    def _has_pending_work(
+        samples: list[DatasetSample],
+        store: DistillationRecordStore,
+        *,
+        retry_failed: bool,
+    ) -> bool:
+        return any(
+            (existing := store.get(sample.id)) is None
+            or (retry_failed and existing.status is DistillationStatus.PROVIDER_ERROR)
+            for sample in samples
+        )
 
     @staticmethod
     def _is_transient(error: TeacherProviderError) -> bool:
@@ -455,6 +536,8 @@ class DistillationDatasetGenerator:
         self,
         selected: list[DatasetSample],
         store: DistillationRecordStore,
+        *,
+        consecutive_429_failures: int = 0,
     ) -> GenerationStatistics:
         records = [record for sample in selected if (record := store.get(sample.id)) is not None]
         counts = Counter(record.status for record in records)
@@ -500,4 +583,8 @@ class DistillationDatasetGenerator:
             total_input_tokens=token_total("input_tokens"),
             total_output_tokens=token_total("output_tokens"),
             total_tokens=token_total("total_tokens"),
+            provider_attempt_count=self._provider_attempt_count,
+            retry_attempt_count=self._retry_attempt_count,
+            http_status_counts=dict(sorted(self._http_status_counts.items())),
+            consecutive_429_failures=consecutive_429_failures,
         )

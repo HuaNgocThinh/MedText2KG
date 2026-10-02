@@ -119,6 +119,9 @@ class GenerationStatistics(DistillationModel):
     total_input_tokens: int | None = Field(default=None, ge=0)
     total_output_tokens: int | None = Field(default=None, ge=0)
     total_tokens: int | None = Field(default=None, ge=0)
+    provider_attempt_count: int = Field(default=0, ge=0)
+    retry_attempt_count: int = Field(default=0, ge=0)
+    http_status_counts: dict[int, int] = Field(default_factory=dict)
     stopped_early: bool = False
     stop_reason: str | None = None
     consecutive_429_failures: int = Field(default=0, ge=0)
@@ -139,6 +142,14 @@ class GenerationStatistics(DistillationModel):
         expected_rate = self.valid_count / self.processed_samples if self.processed_samples else 0
         if abs(self.valid_rate - expected_rate) > 1e-12:
             raise ValueError("valid_rate does not match valid_count / processed_samples")
+        if self.retry_attempt_count > self.provider_attempt_count:
+            raise ValueError("retry_attempt_count cannot exceed provider_attempt_count")
+        if any(status < 100 or status > 599 for status in self.http_status_counts):
+            raise ValueError("http_status_counts keys must be valid HTTP status codes")
+        if any(count <= 0 for count in self.http_status_counts.values()):
+            raise ValueError("http_status_counts values must be positive")
+        if sum(self.http_status_counts.values()) > self.provider_attempt_count:
+            raise ValueError("HTTP status counts cannot exceed provider_attempt_count")
         if self.stopped_early and not self.stop_reason:
             raise ValueError("stopped_early statistics require stop_reason")
         if not self.stopped_early and self.stop_reason is not None:

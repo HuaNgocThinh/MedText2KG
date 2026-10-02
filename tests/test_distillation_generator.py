@@ -86,6 +86,11 @@ def build_generator(
     retry_backoff_seconds=0.25,
     request_interval_seconds=0.0,
     consecutive_429_threshold=10,
+    max_provider_attempts=None,
+    max_http_503_retries=1,
+    http_503_retry_delay_seconds=10.0,
+    http_503_jitter_seconds=1.0,
+    jitter=None,
 ):
     provider = SequencedProvider(outcomes)
     teacher = TeacherLLM(provider, ontology=load_ontology(), temperature=0)
@@ -99,9 +104,15 @@ def build_generator(
         "retry_backoff_seconds": retry_backoff_seconds,
         "request_interval_seconds": request_interval_seconds,
         "consecutive_429_threshold": consecutive_429_threshold,
+        "max_provider_attempts": max_provider_attempts,
+        "max_http_503_retries": max_http_503_retries,
+        "http_503_retry_delay_seconds": http_503_retry_delay_seconds,
+        "http_503_jitter_seconds": http_503_jitter_seconds,
         "sleep": sleep or sleep_calls.append,
         "timestamp": lambda: FIXED_TIME,
     }
+    if jitter is not None:
+        generator_arguments["jitter"] = jitter
     if clock is not None:
         generator_arguments["clock"] = clock
     generator = DistillationDatasetGenerator(
@@ -393,10 +404,13 @@ def test_non_retryable_provider_http_error_is_not_retried():
     assert len(provider.requests) == 1
 
 
-def test_http_503_remains_provider_error_after_bounded_transient_retries():
+def test_http_503_retries_once_with_long_jittered_delay_then_remains_provider_error():
+    sleeps = []
     generator, provider, _ = build_generator(
         [TeacherProviderHTTPError(503) for _ in range(3)],
         max_provider_retries=2,
+        sleeps=sleeps,
+        jitter=lambda: 0.5,
     )
 
     record = generator.generate_record(sample())
@@ -404,11 +418,61 @@ def test_http_503_remains_provider_error_after_bounded_transient_retries():
     assert record.status is DistillationStatus.PROVIDER_ERROR
     assert record.error.details == {
         "status_code": 503,
-        "retry_delays_seconds": [0.25, 0.5],
-        "retry_delay_sources": ["exponential_backoff", "exponential_backoff"],
+        "retry_delays_seconds": [10.5],
+        "retry_delay_sources": ["http_503_backoff"],
     }
+    assert record.teacher_metadata.attempt_count == 2
+    assert len(provider.requests) == 2
+    assert sleeps == [10.5]
+
+
+def test_http_503_gets_one_retry_after_a_different_transient_failure():
+    sleeps = []
+    generator, provider, _ = build_generator(
+        [
+            TeacherProviderHTTPError(429),
+            TeacherProviderHTTPError(503),
+            completion(),
+        ],
+        max_provider_retries=2,
+        sleeps=sleeps,
+        jitter=lambda: 0.0,
+    )
+
+    record = generator.generate_record(sample())
+
+    assert record.status is DistillationStatus.VALID
     assert record.teacher_metadata.attempt_count == 3
     assert len(provider.requests) == 3
+    assert sleeps == [0.25, 10.0]
+
+
+def test_final_http_503_is_checkpointed_and_generation_continues(tmp_path):
+    generator, provider, _ = build_generator(
+        [
+            TeacherProviderHTTPError(503),
+            TeacherProviderHTTPError(503),
+            completion(),
+        ],
+        max_provider_retries=2,
+        consecutive_429_threshold=1,
+        jitter=lambda: 0.0,
+    )
+    store = DistillationRecordStore(tmp_path / "teacher_records.jsonl")
+
+    statistics = generator.generate(
+        [sample("sample-1"), sample("sample-2")],
+        store=store,
+    )
+
+    assert len(provider.requests) == 3
+    assert store.get("sample-1").status is DistillationStatus.PROVIDER_ERROR
+    assert store.get("sample-2").status is DistillationStatus.VALID
+    assert statistics.stopped_early is False
+    assert statistics.stop_reason is None
+    assert statistics.provider_attempt_count == 3
+    assert statistics.retry_attempt_count == 1
+    assert statistics.http_status_counts == {503: 2}
 
 
 def test_retrieval_failure_is_preserved_without_calling_teacher():
@@ -508,6 +572,9 @@ def test_consecutive_429_circuit_breaker_checkpoints_and_resume_is_safe(tmp_path
     assert statistics.stopped_early is True
     assert statistics.stop_reason == "consecutive_http_429_limit"
     assert statistics.consecutive_429_failures == 2
+    assert statistics.provider_attempt_count == 2
+    assert statistics.retry_attempt_count == 0
+    assert statistics.http_status_counts == {429: 2}
     assert [record.sample_id for record in DistillationRecordStore(path).records()] == [
         "sample-0",
         "sample-1",
@@ -528,11 +595,59 @@ def test_consecutive_429_circuit_breaker_checkpoints_and_resume_is_safe(tmp_path
     assert len(resumed_provider.requests) == 1
     assert resumed_statistics.processed_samples == 3
     assert resumed_statistics.stopped_early is False
+    assert resumed_statistics.provider_attempt_count == 1
     assert {record.sample_id for record in DistillationRecordStore(path).records()} == {
         "sample-0",
         "sample-1",
         "sample-2",
     }
+
+
+def test_provider_attempt_budget_checkpoints_and_resume_is_safe(tmp_path):
+    samples = [sample(f"sample-{index}") for index in range(3)]
+    path = tmp_path / "teacher_records.jsonl"
+    statistics_path = tmp_path / "generation_statistics.json"
+    store = DistillationRecordStore(path)
+    budgeted, provider, _ = build_generator(
+        [
+            TeacherProviderHTTPError(503),
+            TeacherProviderHTTPError(503),
+            completion(),
+        ],
+        max_provider_retries=2,
+        max_provider_attempts=3,
+        jitter=lambda: 0.0,
+    )
+
+    statistics = budgeted.generate(
+        samples,
+        store=store,
+        statistics_path=str(statistics_path),
+    )
+
+    assert len(provider.requests) == 3
+    assert statistics.processed_samples == 2
+    assert statistics.provider_attempt_count == 3
+    assert statistics.retry_attempt_count == 1
+    assert statistics.http_status_counts == {503: 2}
+    assert statistics.stopped_early is True
+    assert statistics.stop_reason == "provider_attempt_budget"
+    assert {record.sample_id for record in DistillationRecordStore(path).records()} == {
+        "sample-0",
+        "sample-1",
+    }
+    assert (
+        GenerationStatistics.model_validate_json(statistics_path.read_text(encoding="utf-8"))
+        == statistics
+    )
+
+    resumed, resumed_provider, _ = build_generator([completion()])
+    resumed_statistics = resumed.generate(samples, store=store, resume=True)
+
+    assert len(resumed_provider.requests) == 1
+    assert resumed_statistics.processed_samples == 3
+    assert resumed_statistics.provider_attempt_count == 1
+    assert resumed_statistics.stop_reason is None
 
 
 def test_interrupted_generation_can_resume_from_the_last_atomic_checkpoint(tmp_path):

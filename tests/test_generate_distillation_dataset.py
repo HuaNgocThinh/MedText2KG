@@ -29,6 +29,7 @@ def test_default_input_is_only_the_training_split():
     assert args.input.name not in {"validation.jsonl", "test.jsonl"}
     assert args.request_interval_seconds == 0.0
     assert args.consecutive_429_threshold == DEFAULT_CONSECUTIVE_429_THRESHOLD
+    assert args.max_provider_attempts is None
 
 
 def test_cli_accepts_provider_pacing_and_circuit_breaker_configuration():
@@ -38,11 +39,14 @@ def test_cli_accepts_provider_pacing_and_circuit_breaker_configuration():
             "6",
             "--consecutive-429-threshold",
             "4",
+            "--max-provider-attempts",
+            "450",
         ]
     )
 
     assert args.request_interval_seconds == 6.0
     assert args.consecutive_429_threshold == 4
+    assert args.max_provider_attempts == 450
 
 
 def test_train_dataset_sample_can_be_loaded_without_mutation(tmp_path):
