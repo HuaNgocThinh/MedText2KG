@@ -108,6 +108,23 @@ def test_statistics_reject_inconsistent_status_totals():
         )
 
 
+def test_statistics_reject_attempt_counts_that_cannot_describe_provider_calls():
+    with pytest.raises(ValidationError, match="retry_attempt_count"):
+        GenerationStatistics(
+            total_input_samples=0,
+            processed_samples=0,
+            valid_count=0,
+            ontology_invalid_count=0,
+            parse_error_count=0,
+            provider_error_count=0,
+            valid_rate=0,
+            prompt_version="teacher_distillation_v2",
+            teacher_provider="fake",
+            provider_attempt_count=1,
+            retry_attempt_count=2,
+        )
+
+
 def test_generation_timestamp_must_be_timezone_aware():
     values = metadata().model_dump()
     values["generation_timestamp"] = datetime(2026, 1, 1)

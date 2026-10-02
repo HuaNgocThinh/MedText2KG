@@ -713,6 +713,12 @@ backoff capped at 60 seconds. Safe error metadata includes the HTTP status,
 request ID, allowlisted response error fields, and applied retry delays. API
 keys and authorization headers are never written to the records.
 
+HTTP 503 has a separate Free Tier policy: at most one immediate retry by
+default, after a 10-second delay plus bounded jitter. If that retry also ends
+in 503, the generator checkpoints the `provider_error` record and continues to
+the next sample. HTTP 503 responses do not increment the consecutive-429
+circuit breaker.
+
 Provider pacing is disabled by default, preserving the original behavior.
 `--request-interval-seconds` enforces a minimum interval between the start
 times of every provider request, including retry attempts. A value of `6`
@@ -722,6 +728,11 @@ the default circuit breaker stops the run. The final failed record and
 `generation_statistics.json` are atomically checkpointed first, and the
 statistics report `stopped_early`, `stop_reason`, and the consecutive failure
 count. The threshold can be changed with `--consecutive-429-threshold`.
+`--max-provider-attempts` optionally caps every actual provider call in the
+current run, including retries. Reaching the cap checkpoints completed records
+and statistics with `stop_reason: provider_attempt_budget`, then exits cleanly.
+Statistics also report `provider_attempt_count`, `retry_attempt_count`, and
+HTTP error response counts in `http_status_counts`.
 
 Teacher credentials remain in the environment variables documented above.
 Generation can incur provider charges, so start with the five-sample smoke run
@@ -733,7 +744,8 @@ uv run --extra retrieval python scripts/generate_distillation_dataset.py \
   --output data/distillation/disease_diagnosis/teacher_records.jsonl \
   --retrieval-index data/processed/ontology_index \
   --limit 5 \
-  --request-interval-seconds 6
+  --request-interval-seconds 6 \
+  --max-provider-attempts 450
 ```
 
 Resume a larger prefix without regenerating the first five IDs:
@@ -745,7 +757,8 @@ uv run --extra retrieval python scripts/generate_distillation_dataset.py \
   --retrieval-index data/processed/ontology_index \
   --limit 20 \
   --resume \
-  --request-interval-seconds 6
+  --request-interval-seconds 6 \
+  --max-provider-attempts 450
 ```
 
 Retry only recorded provider failures:
@@ -758,7 +771,8 @@ uv run --extra retrieval python scripts/generate_distillation_dataset.py \
   --limit 20 \
   --resume \
   --retry-failed \
-  --request-interval-seconds 6
+  --request-interval-seconds 6 \
+  --max-provider-attempts 450
 ```
 
 Generated records are ignored by Git. Inspect the first five complete JSONL
