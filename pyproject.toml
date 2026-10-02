@@ -21,6 +21,15 @@ retrieval = [
     "faiss-cpu>=1.8.0",
     "torch==2.2.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
+student = [
+    "numpy>=1.26,<2",
+    "torch==2.2.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "torch>=2.2.2; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "transformers>=4.51,<5",
+    "accelerate>=1.0,<2",
+    "peft>=0.14,<1",
+    "bitsandbytes>=0.43; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 
 [dependency-groups]
 dev = [
@@ -66,4 +75,6 @@ pythonpath = ["src"]
 markers = [
     "integration: requires a live Neo4j instance and skips when it is unavailable",
     "retrieval: requires optional local retrieval dependencies",
+    "student: requires optional Student model dependencies",
+    "gpu: requires CUDA GPU integration and is skipped locally",
 ]

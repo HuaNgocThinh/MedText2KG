@@ -430,7 +430,8 @@ available.
 - There is no SNOMED CT integration.
 - Ontology retrieval currently covers only the four Release 1 entity and four
   relation schema definitions.
-- There is no Student model or knowledge-distillation training pipeline.
+- R2-06 provides the direct Student SFT baseline; ontology-aware distillation is deferred
+  to R2-07.
 - There is no frontend.
 - Release 1 implements one OpenAI-compatible Teacher provider.
 - There is no automated repair loop for rejected Teacher output.
@@ -871,3 +872,156 @@ relation, and full semantic match counts, semantic mismatches, repair
 candidates, attempted generations, successes, failures, acceptance rate, and
 rejection-reason totals. These generated files remain covered by the
 `/data/distillation/**` Git ignore rule.
+
+## Release 2 R2-06: Student zero-shot baseline and direct SFT
+
+R2-06 compares the same `Qwen/Qwen3-1.7B` checkpoint before and after direct
+supervised fine-tuning on the frozen R2-05 Teacher outputs. Both conditions use
+the immutable `student_sft_v1` prompt, deterministic generation, the strict
+GraphIR parser, `OntologyValidator`, and the R2-05 exact semantic comparator.
+The only post-SFT model difference is the saved R2-06 adapter.
+
+The frozen accepted dataset contains 1,588 train records and has SHA-256
+`2b8af6c592ee2fd1ccfff09e43d8d3d3e0df2c65cf06fb6fcbb1ff8cd6c1ab10`.
+Preparation validates this checksum against
+`data/manifests/disease_diagnosis_distillation_v1.yaml` and fails closed on a
+mismatch. It joins accepted records to the authoritative train split by ID and
+uses train-file order. Validation and test IDs must be disjoint from all SFT
+IDs.
+
+The Student receives `DatasetSample.text` as its entire user message. R2-06
+does not render ontology retrieval context, source metadata, Gold GraphIR,
+Teacher metadata, semantic comparison results, IDs, or hidden source labels.
+The static system prompt describes the four Release 1 entity types, the four
+allowed relation signatures, and the exact GraphIR field contract. Those
+constraints define the output schema and never provide source facts.
+
+Each assistant target comes only from `final_teacher_output`. Dataset
+construction sets `document_id` to `null` because the source ID cannot be
+inferred from medical text, and sets `metadata` to `{}` to remove provenance.
+Entities and relations remain unchanged. The generated JSONL retains
+`sample_id` only as non-rendered trace metadata and is ignored by Git.
+
+Prepare or audit the dataset locally without model dependencies:
+
+```bash
+uv run python scripts/prepare_student_sft_dataset.py \
+  --train data/processed/disease_diagnosis/train.jsonl \
+  --accepted data/distillation/disease_diagnosis/accepted.jsonl \
+  --freeze-manifest data/manifests/disease_diagnosis_distillation_v1.yaml \
+  --output data/student/disease_diagnosis/student_sft_v1/train.jsonl \
+  --manifest-output data/student/disease_diagnosis/student_sft_v1/manifest.json
+
+uv run python scripts/prepare_student_sft_dataset.py --verify-only
+```
+
+The derived dataset contains 1,588 records. For the frozen v1 inputs its
+deterministic SHA-256 is
+`c5506daf4cb9770f2a6012b18f4cfd354d4240ce99c18c198712a167f9bbe3e8`.
+The audit parses and ontology-validates every target, requires all 1,588
+targets to have a null document ID and empty metadata, and verifies zero
+validation or test ID overlap.
+
+Install optional Student dependencies and analyze lengths using the exact Qwen
+chat template used for training:
+
+```bash
+uv sync --extra student
+
+uv run --extra student python scripts/analyze_student_dataset.py \
+  --dataset data/student/disease_diagnosis/student_sft_v1/train.jsonl \
+  --manifest data/student/disease_diagnosis/student_sft_v1/manifest.json \
+  --model Qwen/Qwen3-1.7B \
+  --output data/student/disease_diagnosis/student_sft_v1/token_lengths.json
+```
+
+The report includes full-sequence, prompt, and assistant-target min, mean,
+median, p90, p95, p99, maximum, and counts above 512, 768, 1024, 1536, and
+2048 tokens. Training fails when any sequence exceeds the configured length;
+assistant targets are never silently truncated.
+
+Run the required zero-shot validation baseline before evaluating an adapter:
+
+```bash
+uv run --extra student python scripts/run_student_inference.py \
+  --model Qwen/Qwen3-1.7B \
+  --split validation \
+  --output data/student/experiments/r2_06/zero_shot_validation_predictions.jsonl \
+  --manifest-output data/student/experiments/r2_06/zero_shot_experiment_manifest.json
+
+uv run python scripts/evaluate_student_predictions.py \
+  --predictions data/student/experiments/r2_06/zero_shot_validation_predictions.jsonl \
+  --split validation \
+  --output data/student/experiments/r2_06/zero_shot_validation_metrics.json
+```
+
+R2-06 inference and evaluation accept the validation split only. The test split
+remains sealed for R2-08. Metrics are deterministic counts and rates for
+generation success, parse success, ontology validity, exact entities, exact
+relations, and exact graph semantics. Evaluation uses no LLM judge, embeddings,
+or fuzzy matching.
+
+The tracked experiment config is
+`configs/experiments/student_sft_qwen3_1_7b_v1.yaml`. It uses seed 42, three
+epochs, maximum sequence length 1024, gradient checkpointing, and PEFT LoRA
+with rank 16, alpha 32, dropout 0.05, and these validated Qwen modules:
+`q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, and
+`down_proj`. The default is NF4 double-quantized 4-bit QLoRA. CUDA devices use
+BF16 when supported and FP16 otherwise, including Kaggle P100. A configured
+QLoRA run fails with an actionable error when CUDA or bitsandbytes is missing;
+it never silently changes to another experiment type. Set
+`quantization.enabled: false` explicitly for non-quantized LoRA.
+
+Training loss covers assistant tokens only. System, user, and padding labels
+are `-100`; the prompt token sequence must be an exact prefix of the full chat
+sequence. The default output saves the PEFT adapter and tokenizer metadata,
+without merging it into the base checkpoint.
+
+Follow the staged Kaggle GPU workflow:
+
+1. Prepare and audit the frozen dataset locally.
+2. Upload the repository and generated Student JSONL/manifest to Kaggle.
+3. Run the 10-record smoke test and verify model/tokenizer load, 4-bit setup,
+   attached LoRA modules, a finite training loss, and saved adapter.
+4. Run the 100-record smoke test and verify completion, adapter reload, and
+   strict GraphIR parsing from adapter inference.
+5. Run the full frozen 1,588-record configuration only after both smoke tests.
+
+```bash
+python scripts/train_student_sft.py \
+  --config configs/experiments/student_sft_qwen3_1_7b_v1.yaml \
+  --max-train-samples 10 \
+  --output-dir outputs/r2_06/smoke_10
+
+python scripts/train_student_sft.py \
+  --config configs/experiments/student_sft_qwen3_1_7b_v1.yaml \
+  --max-train-samples 100 \
+  --output-dir outputs/r2_06/smoke_100
+
+python scripts/train_student_sft.py \
+  --config configs/experiments/student_sft_qwen3_1_7b_v1.yaml \
+  --output-dir outputs/r2_06/qwen3_1_7b_sft_v1
+```
+
+Run post-SFT validation with the same base checkpoint and prompt:
+
+```bash
+uv run --extra student python scripts/run_student_inference.py \
+  --model Qwen/Qwen3-1.7B \
+  --adapter outputs/r2_06/qwen3_1_7b_sft_v1/adapter \
+  --split validation \
+  --output data/student/experiments/r2_06/sft_validation_predictions.jsonl \
+  --manifest-output data/student/experiments/r2_06/sft_experiment_manifest.json
+
+uv run python scripts/evaluate_student_predictions.py \
+  --predictions data/student/experiments/r2_06/sft_validation_predictions.jsonl \
+  --split validation \
+  --output data/student/experiments/r2_06/sft_validation_metrics.json
+```
+
+Generated Student datasets, token reports, predictions, metrics, model
+checkpoints, adapters, logs, and experiment manifests live under
+`data/student/` or `outputs/` and remain ignored by Git. Seeds cover Python,
+NumPy, PyTorch, and CUDA. Exact GPU training bits can still vary across
+hardware and kernels, so the manifests record software, hardware, revisions,
+settings, hashes, and the exact ordered sample IDs used.
