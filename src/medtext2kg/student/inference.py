@@ -6,11 +6,13 @@ import random
 import subprocess
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from medtext2kg.datasets.models import DatasetSample
+from medtext2kg.hardware import cuda_has_native_bf16
 from medtext2kg.ontology.loader import load_ontology
 from medtext2kg.student.io import atomic_write_bytes, atomic_write_json, file_sha256, jsonl_bytes
 from medtext2kg.student.models import (
@@ -23,12 +25,46 @@ from medtext2kg.student.prompts import STUDENT_SFT_PROMPT_VERSION, build_student
 from medtext2kg.validation.ontology_validator import OntologyValidator
 
 DEFAULT_STUDENT_MODEL = "Qwen/Qwen3-1.7B"
-DEFAULT_MAX_NEW_TOKENS = 2048
+DEFAULT_MAX_NEW_TOKENS = 1536
 DEFAULT_SEED = 42
 
 
 class StudentInferenceError(RuntimeError):
     """Student inference cannot proceed safely on the requested environment or data."""
+
+
+@dataclass(frozen=True)
+class StudentInferenceRuntime:
+    """Explicit dtype and placement for one-device R2-06 inference."""
+
+    device: str
+    dtype_name: str
+    dtype: Any
+    device_map: str | dict[str, int]
+
+
+def select_inference_runtime(torch_module: Any) -> StudentInferenceRuntime:
+    """Keep Qwen3-1.7B on CPU or CUDA device 0 with a native dtype."""
+    if not torch_module.cuda.is_available():
+        return StudentInferenceRuntime(
+            device="cpu",
+            dtype_name="float32",
+            dtype=torch_module.float32,
+            device_map="cpu",
+        )
+    if cuda_has_native_bf16(torch_module):
+        return StudentInferenceRuntime(
+            device="cuda:0",
+            dtype_name="bfloat16",
+            dtype=torch_module.bfloat16,
+            device_map={"": 0},
+        )
+    return StudentInferenceRuntime(
+        device="cuda:0",
+        dtype_name="float16",
+        dtype=torch_module.float16,
+        device_map={"": 0},
+    )
 
 
 class StudentInferenceEngine:
@@ -61,18 +97,19 @@ class StudentInferenceEngine:
         max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
     ) -> "StudentInferenceEngine":
         try:
+            import torch
             from transformers import AutoModelForCausalLM, AutoTokenizer
         except ImportError as exc:
             raise StudentInferenceError(
                 "Student inference dependencies are unavailable; install the student extra"
             ) from exc
-
+        runtime = select_inference_runtime(torch)
         tokenizer = AutoTokenizer.from_pretrained(model_name, revision=revision)
         model = AutoModelForCausalLM.from_pretrained(
             model_name,
             revision=revision,
-            device_map="auto",
-            torch_dtype="auto",
+            device_map=runtime.device_map,
+            dtype=runtime.dtype,
         )
         if adapter_path is not None:
             try:

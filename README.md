@@ -961,15 +961,28 @@ generation success, parse success, ontology validity, exact entities, exact
 relations, and exact graph semantics. Evaluation uses no LLM judge, embeddings,
 or fuzzy matching.
 
+Both zero-shot and post-SFT inference use `max_new_tokens=1536`. Qwen3-1.7B is
+placed entirely on one device for R2-06: CPU uses FP32, CUDA device 0 uses BF16
+only when the GPU has native BF16 execution, and other CUDA GPUs use FP16. A
+Tesla T4 is SM75 and therefore uses FP16 even when PyTorch reports emulated BF16
+support. The model is never automatically sharded across two visible T4 GPUs.
+
+This placement policy follows the five-sample Kaggle measurements: automatic
+BF16 with two T4 GPUs took 4m36.758s, automatic BF16 on one T4 took 3m45.459s,
+and FP16 on one T4 took 2m41.061s. These timings are operational evidence for
+device placement and dtype selection; they are not model-quality metrics.
+
 The tracked experiment config is
 `configs/experiments/student_sft_qwen3_1_7b_v1.yaml`. It uses seed 42, three
-epochs, maximum sequence length 1024, gradient checkpointing, and PEFT LoRA
+epochs, maximum sequence length 1152, gradient checkpointing, and PEFT LoRA
 with rank 16, alpha 32, dropout 0.05, and these validated Qwen modules:
 `q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, and
 `down_proj`. The default is NF4 double-quantized 4-bit QLoRA. CUDA devices use
-BF16 when supported and FP16 otherwise, including Kaggle P100. A configured
-QLoRA run fails with an actionable error when CUDA or bitsandbytes is missing;
-it never silently changes to another experiment type. Set
+BF16 only with native hardware support and FP16 otherwise, including Kaggle T4
+and P100. CPU uses FP32. The 1152-token limit covers the observed maximum of
+1089 across all 1,588 frozen SFT records; three records exceeded 1024. A
+configured QLoRA run fails with an actionable error when CUDA or bitsandbytes
+is missing; it never silently changes to another experiment type. Set
 `quantization.enabled: false` explicitly for non-quantized LoRA.
 
 Training loss covers assistant tokens only. System, user, and padding labels

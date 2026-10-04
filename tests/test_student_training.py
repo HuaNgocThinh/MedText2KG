@@ -82,6 +82,18 @@ class FakeModel:
         )
 
 
+class FakeCuda:
+    def __init__(self, *, available, native_bf16):
+        self.available = available
+        self.native_bf16 = native_bf16
+
+    def is_available(self):
+        return self.available
+
+    def is_bf16_supported(self, including_emulation=True):
+        return True if including_emulation else self.native_bf16
+
+
 def test_configured_lora_modules_must_exist():
     matches = validate_lora_target_modules(FakeModel(), ["q_proj", "k_proj", "gate_proj"])
     assert matches == {"q_proj": 1, "k_proj": 1, "gate_proj": 1}
@@ -91,18 +103,15 @@ def test_configured_lora_modules_must_exist():
 
 
 @pytest.mark.parametrize(
-    ("cuda_available", "bf16_supported", "expected"),
+    ("cuda_available", "native_bf16", "expected"),
     [
         (True, True, ("cuda", "bfloat16", True, False)),
         (True, False, ("cuda", "float16", False, True)),
         (False, False, ("cpu", "float32", False, False)),
     ],
 )
-def test_dtype_selection(cuda_available, bf16_supported, expected):
-    cuda = SimpleNamespace(
-        is_available=lambda: cuda_available,
-        is_bf16_supported=lambda: bf16_supported,
-    )
+def test_dtype_selection(cuda_available, native_bf16, expected):
+    cuda = FakeCuda(available=cuda_available, native_bf16=native_bf16)
 
     selected = select_training_dtype(SimpleNamespace(cuda=cuda))
 
@@ -114,11 +123,21 @@ def test_dtype_selection(cuda_available, bf16_supported, expected):
     ) == expected
 
 
-def test_explicit_bf16_policy_fails_on_unsupported_cuda():
-    cuda = SimpleNamespace(is_available=lambda: True, is_bf16_supported=lambda: False)
+def test_explicit_bf16_policy_fails_on_t4_emulation():
+    cuda = FakeCuda(available=True, native_bf16=False)
 
-    with pytest.raises(StudentTrainingEnvironmentError, match="lacks support"):
+    with pytest.raises(StudentTrainingEnvironmentError, match="lacks native BF16 support"):
         resolve_training_dtype(SimpleNamespace(cuda=cuda), "bf16")
+
+
+def test_explicit_fp16_policy_is_accepted_on_cuda():
+    cuda = FakeCuda(available=True, native_bf16=False)
+
+    selected = resolve_training_dtype(SimpleNamespace(cuda=cuda), "fp16")
+
+    assert selected.dtype_name == "float16"
+    assert selected.use_fp16
+    assert not selected.use_bf16
 
 
 def test_training_modules_import_without_bitsandbytes():
@@ -137,9 +156,7 @@ def test_training_config_and_experiment_manifest_generation(tmp_path):
     dataset_path.write_text("fixture\n", encoding="utf-8")
     config = load_student_sft_config(config_path)
     dtype = select_training_dtype(
-        SimpleNamespace(
-            cuda=SimpleNamespace(is_available=lambda: False, is_bf16_supported=lambda: False)
-        )
+        SimpleNamespace(cuda=FakeCuda(available=False, native_bf16=False))
     )
 
     manifest = build_training_manifest(
@@ -155,7 +172,7 @@ def test_training_config_and_experiment_manifest_generation(tmp_path):
 
     assert config.model.name_or_path == "Qwen/Qwen3-1.7B"
     assert config.seed == 42
-    assert config.training.max_seq_length == 1024
+    assert config.training.max_seq_length == 1152
     assert manifest.sample_ids == ["sample-0", "sample-1"]
     assert manifest.prompt_version == "student_sft_v1"
     assert manifest.lora_module_matches == {"q_proj": 12}

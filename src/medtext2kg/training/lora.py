@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
+from medtext2kg.hardware import cuda_has_native_bf16
 from medtext2kg.training.config import StudentSFTExperimentConfig
 
 
@@ -26,7 +27,7 @@ def select_training_dtype(torch_module: Any) -> DTypeSelection:
             use_bf16=False,
             use_fp16=False,
         )
-    if torch_module.cuda.is_bf16_supported():
+    if cuda_has_native_bf16(torch_module):
         return DTypeSelection(
             device="cuda",
             dtype_name="bfloat16",
@@ -50,9 +51,9 @@ def resolve_training_dtype(torch_module: Any, policy: str) -> DTypeSelection:
             f"Requested {policy} compute dtype requires CUDA; current device is CPU"
         )
     if policy == "bf16":
-        if not torch_module.cuda.is_bf16_supported():
+        if not cuda_has_native_bf16(torch_module):
             raise StudentTrainingEnvironmentError(
-                "BF16 was requested but this CUDA GPU lacks support"
+                "BF16 was requested but this CUDA GPU lacks native BF16 support"
             )
         return DTypeSelection("cuda", "bfloat16", True, False)
     if policy == "fp16":
