@@ -251,3 +251,5 @@ def test_strict_student_parser_rejects_invalid_json_fences_and_alias_schema():
         parse_student_graph(
             '{"document_id":null,"entities":[{"id":"x","type":"Disease","name":"Flu"}],"relations":[],"metadata":{}}'
         )
+    with pytest.raises(StudentGraphValidationError, match="one JSON object"):
+        parse_student_graph('[{"document_id":null,"entities":[],"relations":[],"metadata":{}}]')
