@@ -11,16 +11,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from medtext2kg.datasets.models import DatasetSample
 from medtext2kg.hardware import cuda_has_native_bf16
 from medtext2kg.ontology.loader import load_ontology
-from medtext2kg.student.io import atomic_write_bytes, atomic_write_json, file_sha256, jsonl_bytes
+from medtext2kg.student.io import atomic_write_json, file_sha256
 from medtext2kg.student.models import (
     StudentExperimentManifest,
     StudentPrediction,
     StudentPredictionStatus,
 )
 from medtext2kg.student.parser import StudentOutputError, parse_student_graph
+from medtext2kg.student.prediction_storage import StudentPredictionStore
 from medtext2kg.student.prompts import STUDENT_SFT_PROMPT_VERSION, build_student_messages
 from medtext2kg.validation.ontology_validator import OntologyValidator
 
@@ -223,28 +226,109 @@ def run_validation_inference(
     manifest_path: str | Path,
     experiment_id: str,
     adapter_path: str | Path | None = None,
+    requested_model_revision: str | None = None,
     max_samples: int | None = None,
     seed: int = DEFAULT_SEED,
+    resume: bool = False,
+    progress: Callable[[str], None] | None = None,
     timestamp: Callable[[], datetime] | None = None,
 ) -> tuple[list[StudentPrediction], StudentExperimentManifest]:
+    """Run validation inference with one durable, ordered checkpoint per sample."""
     source_samples = list(samples)
     if any(sample.split != "validation" for sample in source_samples):
         raise StudentInferenceError("R2-06 inference input must contain validation samples only")
     selected = source_samples[:max_samples] if max_samples is not None else source_samples
-    predictions = [engine.predict(sample) for sample in selected]
-    atomic_write_bytes(output_path, jsonl_bytes(predictions))
-
+    output = Path(output_path)
+    manifest_output = Path(manifest_path)
+    output_existed = output.exists()
+    store = StudentPredictionStore(
+        output,
+        (sample.id for sample in selected),
+        resume=resume,
+    )
+    skipped_existing_count = len(store)
     now = timestamp or (lambda: datetime.now(timezone.utc))
-    manifest = StudentExperimentManifest(
+    created_at = now()
+    manifest = _build_experiment_manifest(
+        engine=engine,
+        experiment_id=experiment_id,
+        model_name=model_name,
+        requested_model_revision=requested_model_revision,
+        adapter_path=adapter_path,
+        dataset_path=dataset_path,
+        output_path=output,
+        seed=seed,
+        total_input_samples=len(selected),
+        completed_count=len(store),
+        resumed=resume,
+        skipped_existing_count=skipped_existing_count,
+        created_at=created_at,
+    )
+    if resume and output_existed:
+        existing_manifest = _load_experiment_manifest(manifest_output)
+        _validate_resume_compatibility(existing_manifest, manifest)
+        created_at = existing_manifest.created_at
+    else:
+        store.reset()
+
+    manifest = manifest.model_copy(update={"created_at": created_at})
+    atomic_write_json(manifest_output, manifest)
+    if resume and progress is not None:
+        progress(
+            f"Resume: existing={skipped_existing_count} "
+            f"remaining={len(selected) - skipped_existing_count} total={len(selected)}"
+        )
+
+    for sample in selected:
+        if store.contains(sample.id):
+            continue
+        prediction = engine.predict(sample)
+        if prediction.sample_id != sample.id:
+            raise StudentInferenceError(
+                f"Inference returned sample_id {prediction.sample_id!r} for input {sample.id!r}"
+            )
+        store.checkpoint(prediction)
+        manifest = manifest.model_copy(
+            update={
+                "completed_count": len(store),
+                "remaining_count": len(selected) - len(store),
+            }
+        )
+        atomic_write_json(manifest_output, manifest)
+        if progress is not None:
+            progress(
+                f"[{len(store)}/{len(selected)}] {sample.id} {prediction.status.value} checkpointed"
+            )
+
+    return store.ordered_predictions(), manifest
+
+
+def _build_experiment_manifest(
+    *,
+    engine: StudentInferenceEngine,
+    experiment_id: str,
+    model_name: str,
+    requested_model_revision: str | None,
+    adapter_path: str | Path | None,
+    dataset_path: str | Path,
+    output_path: str | Path,
+    seed: int,
+    total_input_samples: int,
+    completed_count: int,
+    resumed: bool,
+    skipped_existing_count: int,
+    created_at: datetime,
+) -> StudentExperimentManifest:
+    return StudentExperimentManifest(
         experiment_id=experiment_id,
         git_commit=_git_commit(),
         model_name=model_name,
         model_revision=_revision(getattr(engine.model, "config", None)),
         tokenizer_revision=_revision(engine.tokenizer),
-        adapter_path=str(adapter_path) if adapter_path is not None else None,
+        adapter_path=_normalized_path(adapter_path),
         prompt_version=STUDENT_SFT_PROMPT_VERSION,
         dataset_split="validation",
-        sample_count=len(selected),
+        sample_count=total_input_samples,
         generation_settings={
             "do_sample": False,
             "max_new_tokens": engine.max_new_tokens,
@@ -254,10 +338,66 @@ def run_validation_inference(
         hardware=_hardware_metadata(),
         versions=_version_metadata(),
         dataset_hashes={"validation": file_sha256(dataset_path)},
-        created_at=now(),
+        created_at=created_at,
+        requested_model_revision=requested_model_revision,
+        prediction_output_path=str(Path(output_path).resolve()),
+        total_input_samples=total_input_samples,
+        completed_count=completed_count,
+        remaining_count=total_input_samples - completed_count,
+        resumed=resumed,
+        skipped_existing_count=skipped_existing_count,
     )
-    atomic_write_json(manifest_path, manifest)
-    return predictions, manifest
+
+
+def _load_experiment_manifest(path: Path) -> StudentExperimentManifest:
+    if not path.exists():
+        raise StudentInferenceError(f"Resume requires the existing experiment manifest: {path}")
+    try:
+        return StudentExperimentManifest.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValidationError) as exc:
+        raise StudentInferenceError(f"Unable to load resume manifest {path}: {exc}") from exc
+
+
+def _validate_resume_compatibility(
+    existing: StudentExperimentManifest,
+    requested: StudentExperimentManifest,
+) -> None:
+    mismatches: list[str] = []
+
+    def compare(field: str) -> None:
+        if getattr(existing, field) != getattr(requested, field):
+            mismatches.append(field)
+
+    for field in (
+        "experiment_id",
+        "model_name",
+        "model_revision",
+        "tokenizer_revision",
+        "requested_model_revision",
+        "prompt_version",
+        "dataset_split",
+        "sample_count",
+        "generation_settings",
+        "seed",
+        "dataset_hashes",
+    ):
+        compare(field)
+    if _normalized_path(existing.adapter_path) != _normalized_path(requested.adapter_path):
+        mismatches.append("adapter_path")
+    if existing.prediction_output_path is not None and (
+        str(Path(existing.prediction_output_path).resolve())
+        != str(Path(requested.prediction_output_path or "").resolve())
+    ):
+        mismatches.append("prediction_output_path")
+    if mismatches:
+        raise StudentInferenceError(
+            "Resume configuration is incompatible with the existing manifest: "
+            + ", ".join(mismatches)
+        )
+
+
+def _normalized_path(path: str | Path | None) -> str | None:
+    return str(Path(path).expanduser().resolve()) if path is not None else None
 
 
 def _revision(value: Any) -> str | None:
