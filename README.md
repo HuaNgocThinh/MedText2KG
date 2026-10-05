@@ -955,6 +955,36 @@ uv run python scripts/evaluate_student_predictions.py \
   --output data/student/experiments/r2_06/zero_shot_validation_metrics.json
 ```
 
+Long validation runs checkpoint the complete prediction JSONL atomically after
+every sample. If a Kaggle notebook or session stops, rerun the same command with
+`--resume`:
+
+```bash
+uv run --extra student python scripts/run_student_inference.py \
+  --model Qwen/Qwen3-1.7B \
+  --split validation \
+  --max-new-tokens 1536 \
+  --output data/student/experiments/r2_06/zero_shot_validation_predictions.jsonl \
+  --manifest-output data/student/experiments/r2_06/zero_shot_experiment_manifest.json \
+  --resume
+```
+
+Resume validates the existing JSONL and experiment manifest, skips every
+checkpointed `sample_id`, and processes only the remaining samples. All recorded
+statuses count as complete, including `parse_error`, `ontology_invalid`, and
+`generation_error`; resume is operational recovery and does not retry, repair,
+or reinterpret model-quality failures. Duplicate, malformed, unknown-sample, or
+configuration-incompatible checkpoints fail closed. Compatibility covers model
+and resolved revision, adapter path, prompt and split, deterministic generation
+settings, seed, dataset hash, and output destination. Snapshots always follow
+canonical validation order and use a same-directory temporary file with flush,
+`fsync`, and atomic replacement.
+
+The same `--resume` behavior applies to post-SFT adapter validation. After a
+completed Kaggle run, persist the prediction JSONL and experiment manifest with
+Kaggle **Save Version** or publish them as a Kaggle dataset; notebook-local files
+can otherwise disappear when the Draft Session resets.
+
 R2-06 inference and evaluation accept the validation split only. The test split
 remains sealed for R2-08. Metrics are deterministic counts and rates for
 generation success, parse success, ontology validity, exact entities, exact

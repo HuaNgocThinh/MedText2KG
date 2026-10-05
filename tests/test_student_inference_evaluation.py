@@ -228,6 +228,8 @@ def test_evaluation_reuses_patient_and_order_invariant_semantic_comparator():
 
 def test_r2_06_inference_and_evaluation_reject_test_split():
     assert parse_inference_args([]).max_new_tokens == 1536
+    assert parse_inference_args([]).resume is False
+    assert parse_inference_args(["--resume"]).resume is True
     assert parse_inference_args(["--adapter", "adapter"]).max_new_tokens == 1536
     with pytest.raises(SystemExit):
         parse_inference_args(["--split", "test"])

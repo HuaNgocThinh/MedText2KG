@@ -160,6 +160,32 @@ class StudentExperimentManifest(StudentModel):
     versions: dict[str, Any]
     dataset_hashes: dict[str, str]
     created_at: datetime
+    requested_model_revision: str | None = None
+    prediction_output_path: str | None = None
+    total_input_samples: int | None = Field(default=None, ge=0)
+    completed_count: int | None = Field(default=None, ge=0)
+    remaining_count: int | None = Field(default=None, ge=0)
+    resumed: bool = False
+    skipped_existing_count: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def validate_progress(self) -> Self:
+        progress = (
+            self.total_input_samples,
+            self.completed_count,
+            self.remaining_count,
+        )
+        if any(value is not None for value in progress):
+            if any(value is None for value in progress):
+                raise ValueError("all Student inference progress counts must be provided together")
+            total, completed, remaining = progress
+            if completed + remaining != total:
+                raise ValueError("completed_count + remaining_count must equal total_input_samples")
+            if self.sample_count != total:
+                raise ValueError("sample_count must equal total_input_samples")
+            if self.skipped_existing_count > completed:
+                raise ValueError("skipped_existing_count cannot exceed completed_count")
+        return self
 
 
 class StudentTrainingManifest(StudentModel):

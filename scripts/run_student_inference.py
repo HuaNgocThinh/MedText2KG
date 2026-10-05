@@ -45,6 +45,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-samples", type=positive_integer)
     parser.add_argument("--max-new-tokens", type=positive_integer, default=DEFAULT_MAX_NEW_TOKENS)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help=(
+            "Resume from an existing prediction JSONL by sample_id and skip already "
+            "completed samples."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -79,8 +87,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             manifest_path=manifest_path,
             experiment_id=experiment_id,
             adapter_path=args.adapter,
+            requested_model_revision=args.revision,
             max_samples=args.max_samples,
             seed=args.seed,
+            resume=args.resume,
+            progress=print,
         )
     except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
         print(f"Student inference failed: {exc}", file=sys.stderr)
