@@ -209,6 +209,11 @@ class StudentTrainingManifest(StudentModel):
     versions: dict[str, Any]
     adapter_path: str = Field(min_length=1)
     created_at: datetime
+    resumed: bool = False
+    resumed_from_checkpoint: str | None = None
+    resumed_from_global_step: int | None = Field(default=None, ge=0)
+    checkpoint_save_steps: int | None = Field(default=None, gt=0)
+    checkpoint_save_total_limit: int | None = Field(default=None, ge=2)
 
     @model_validator(mode="after")
     def validate_sample_ids(self) -> Self:
@@ -216,6 +221,11 @@ class StudentTrainingManifest(StudentModel):
             raise ValueError("sample_ids length must equal sample_count")
         if len(self.sample_ids) != len(set(self.sample_ids)):
             raise ValueError("training sample_ids must be unique")
+        resume_values = (self.resumed_from_checkpoint, self.resumed_from_global_step)
+        if self.resumed and any(value is None for value in resume_values):
+            raise ValueError("resumed training requires checkpoint path and global step")
+        if not self.resumed and any(value is not None for value in resume_values):
+            raise ValueError("fresh training cannot record a resume checkpoint")
         return self
 
 
