@@ -1015,10 +1015,76 @@ configured QLoRA run fails with an actionable error when CUDA or bitsandbytes
 is missing; it never silently changes to another experiment type. Set
 `quantization.enabled: false` explicitly for non-quantized LoRA.
 
+The full training run saves a native Hugging Face Trainer checkpoint every 10
+optimizer steps and retains the three newest complete checkpoints. An optimizer
+step happens after eight configured gradient-accumulation micro-batches, so
+`save_steps: 10` does not mean every 10 individual micro-batches. Each resumable
+checkpoint under `<output-dir>/checkpoints/checkpoint-N/` contains the PEFT
+adapter weights and config, Trainer state, optimizer and scheduler state, RNG
+state, training arguments, and FP16 scaler state when the runtime uses FP16. A
+final adapter directory by itself is not treated as a training checkpoint.
+
 Training loss covers assistant tokens only. System, user, and padding labels
 are `-100`; the prompt token sequence must be an exact prefix of the full chat
 sequence. The default output saves the PEFT adapter and tokenizer metadata,
 without merging it into the base checkpoint.
+
+For a long Kaggle run, set **Persistence = Files only** and write under
+`/kaggle/working/`. Start the full run with one intentionally visible GPU and
+unbuffered output:
+
+```bash
+export PYTHONUNBUFFERED=1
+export CUDA_VISIBLE_DEVICES=0
+
+time uv run --extra student python -u \
+  scripts/train_student_sft.py \
+  --config configs/experiments/student_sft_qwen3_1_7b_v1.yaml \
+  --output-dir /kaggle/working/r2_06_training/sft_full
+```
+
+After an ordinary Kaggle session restart, restore the persisted Files output
+and rerun against the same directory with `--resume`:
+
+```bash
+export PYTHONUNBUFFERED=1
+export CUDA_VISIBLE_DEVICES=0
+
+time uv run --extra student python -u \
+  scripts/train_student_sft.py \
+  --config configs/experiments/student_sft_qwen3_1_7b_v1.yaml \
+  --output-dir /kaggle/working/r2_06_training/sft_full \
+  --resume
+```
+
+Resume checks the atomic `training_run_manifest.json`, ignores any newest
+checkpoint that was only partly written, selects the latest complete checkpoint
+by numeric global step, and delegates model, optimizer, scheduler, scaler, RNG,
+epoch, and data-position restoration to `Trainer.train(resume_from_checkpoint=...)`.
+It fails closed if the dataset, model/revisions, prompt, seed, selected sample
+count, sequence length, training settings, LoRA/QLoRA settings, runtime dtype,
+config hash, or output identity differs. If no prior files exist, `--resume`
+reports that it is starting fresh. A non-empty prior run with missing, malformed,
+or wholly incomplete state is never silently restarted from step zero.
+
+List persisted checkpoint directories and inspect a chosen Trainer global step
+without loading model or optimizer files:
+
+```bash
+find /kaggle/working/r2_06_training/sft_full/checkpoints \
+  -maxdepth 1 \
+  -type d \
+  -name 'checkpoint-*' \
+  -print
+
+python -c 'import json,sys; print(json.load(open(sys.argv[1]))["global_step"])' \
+  /kaggle/working/r2_06_training/sft_full/checkpoints/checkpoint-20/trainer_state.json
+```
+
+Replace `checkpoint-20` with the checkpoint being inspected. Files-only
+persistence protects `/kaggle/working` files across ordinary session restarts,
+but it is not an absolute storage guarantee. Export or download the final
+adapter, statistics, resolved config, and experiment manifests after training.
 
 Follow the staged Kaggle GPU workflow:
 

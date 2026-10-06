@@ -45,6 +45,9 @@ class TrainerSettings(BaseModel):
     max_seq_length: int = Field(gt=0)
     gradient_checkpointing: bool
     max_grad_norm: float = Field(gt=0)
+    save_strategy: Literal["steps"]
+    save_steps: int = Field(gt=0)
+    save_total_limit: int = Field(ge=2)
 
 
 class LoRASettings(BaseModel):

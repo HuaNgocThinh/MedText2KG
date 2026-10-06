@@ -28,6 +28,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--max-train-samples", type=positive_integer)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume from the latest complete, compatible Trainer checkpoint",
+    )
     return parser.parse_args(argv)
 
 
@@ -40,6 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             config_path=args.config,
             output_dir=args.output_dir,
             max_train_samples=args.max_train_samples,
+            resume=args.resume,
         )
     except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
         print(f"Student SFT failed: {exc}", file=sys.stderr)
