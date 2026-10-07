@@ -95,7 +95,7 @@ def analyze_student_kd_token_lengths(
     return StudentKDTokenLengthAnalysis(
         sample_count=len(rows),
         model_name=model_name,
-        tokenizer=_tokenizer_identity(tokenizer, requested_model_name=model_name),
+        tokenizer=build_kd_tokenizer_identity(tokenizer, requested_model_name=model_name),
         system=_summarize(system_lengths),
         user=_summarize(user_lengths),
         generation_marker=_summarize(generation_marker_lengths),
@@ -122,7 +122,10 @@ def _split_user_content(content: str) -> tuple[str, str]:
     return medical_text, ontology_context
 
 
-def _tokenizer_identity(tokenizer: Any, *, requested_model_name: str) -> StudentKDTokenizerIdentity:
+def build_kd_tokenizer_identity(
+    tokenizer: Any, *, requested_model_name: str
+) -> StudentKDTokenizerIdentity:
+    """Return a safe tokenizer/chat-template identity without prompt contents."""
     init_kwargs = getattr(tokenizer, "init_kwargs", {})
     if not isinstance(init_kwargs, dict):
         init_kwargs = {}

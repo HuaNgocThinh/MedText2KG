@@ -1198,3 +1198,141 @@ or any higher audited threshold. The measured result supports keeping
 unchanged. Sequence-length risk relative to the completed R2-06 experiment is
 low, but the R2-07 QLoRA path must still pass a single-T4 smoke10 before
 smoke100 or full training.
+
+### R2-07-03 ontology-aware KD training path
+
+R2-07 training has a dedicated entry point and never changes the frozen R2-06
+path. It reads only the canonical `student_kd_v1` train JSONL and verifies its
+SHA-256 before loading the model. The tokenizer renders the system and user
+messages with `add_generation_prompt=True` and the complete conversation with
+`add_generation_prompt=False`, both with `enable_thinking=False`. Training is
+allowed only when the first token sequence is an exact prefix of the second.
+
+Labels for the complete system, medical text, ontology context, and assistant
+opening header are `-100`. The entire assistant suffix is supervised, including
+the GraphIR JSON and the tokenizer's closing/end control token. This is the same
+assistant-suffix policy as R2-06. Batch padding labels are also `-100`. An empty
+assistant suffix, malformed labels, a non-null target `document_id`, an
+overlength sequence, or any silent truncation fails the run.
+
+The CPU-only preprocessing audit loads the tokenizer but no model weights:
+
+```bash
+uv run --extra student python scripts/audit_student_kd_preprocessing.py \
+  --local-files-only \
+  --output data/student/disease_diagnosis/student_kd_v1/preprocessing_audit.json
+```
+
+The completed 1,588-record audit found zero truncated, zero zero-supervision,
+and zero malformed-label records. Maximum sequence length was 1,003. Supervised
+token counts were 327 minimum, 373.27 mean, and 640 maximum; supervised
+fractions were 0.48105 minimum, 0.50968 mean, and 0.63809 maximum. The safe
+artifact contains aggregate data and the first ten sample IDs/counts, without
+medical text or target JSON.
+
+The R2-07 loader requires one visible CUDA device, uses `device_map={"": 0}`
+and a concrete runtime dtype, and keeps 4-bit NF4 double quantization. It reuses
+the native-BF16 hardware helper, so a Tesla T4 resolves to FP16 even when a
+PyTorch build reports emulated BF16 support. All seven configured LoRA module
+suffixes must match before Trainer creation. The manifest records those match
+counts plus trainable and total parameter counts.
+
+For a fresh Kaggle environment, use this bootstrap cell. It removes only the
+reconstructable virtual environment, not data, artifacts, or training outputs:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+export UV_LINK_MODE=copy
+export CUDA_VISIBLE_DEVICES=0
+export PYTHONUNBUFFERED=1
+
+rm -rf .venv
+uv sync --extra student
+uv pip install --python .venv/bin/python wrapt
+```
+
+Run the first deterministic ten records on a single Kaggle T4 with:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+export CUDA_VISIBLE_DEVICES=0
+export PYTHONUNBUFFERED=1
+
+time uv run --extra student python -u scripts/train_student_kd.py \
+  --config configs/experiments/student_kd_qwen3_1_7b_v1.yaml \
+  --output-dir /kaggle/working/r2_07_training/smoke10 \
+  --max-train-samples 10
+```
+
+Ten samples produce five dataloader batches per epoch. With accumulation 8,
+Trainer performs one optimizer update per epoch and three updates over three
+epochs. Therefore smoke10 cannot reach the unchanged save interval of 10 and
+cannot produce `checkpoint-10`. It validates the full training/adapter path,
+while real checkpoint restoration is deferred to the later smoke100 gate.
+
+Inspect smoke10 without printing training examples:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+OUT=/kaggle/working/r2_07_training/smoke10
+test -s "$OUT/adapter/adapter_config.json"
+test -s "$OUT/adapter/adapter_model.safetensors"
+test -s "$OUT/training_statistics.json"
+test -s "$OUT/experiment_manifest.json"
+test -s "$OUT/training_run_manifest.json"
+find "$OUT/checkpoints" -maxdepth 1 -type d -name 'checkpoint-*' -print 2>/dev/null || true
+uv run --extra student python - "$OUT" <<'PY'
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+stats = json.loads((root / "training_statistics.json").read_text())
+run = json.loads((root / "training_run_manifest.json").read_text())
+final = json.loads((root / "experiment_manifest.json").read_text())
+print(json.dumps({
+    "global_step": stats["global_step"],
+    "expected_optimizer_steps": stats["expected_optimizer_steps"],
+    "epoch": stats["epoch"],
+    "train_loss": stats["train_loss"],
+    "dtype": final["dtype"],
+    "dataset_sha256": run["dataset_sha256"],
+    "max_train_samples": run["max_train_samples"],
+    "max_seq_length": run["max_seq_length"],
+    "masking_policy": run["masking_policy"],
+    "target_only_supervision": run["target_only_supervision"],
+    "truncation_count": run["preprocessing"]["truncation_count"],
+}, indent=2, sort_keys=True))
+PY
+du -sh "$OUT"
+```
+
+Do not pass `--resume` to smoke10 after it completes because no checkpoint can
+exist. Once smoke100 is authorized and has written a complete checkpoint, its
+native Trainer resume command will be:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+export CUDA_VISIBLE_DEVICES=0
+export PYTHONUNBUFFERED=1
+
+time uv run --extra student python -u scripts/train_student_kd.py \
+  --config configs/experiments/student_kd_qwen3_1_7b_v1.yaml \
+  --output-dir /kaggle/working/r2_07_training/smoke100 \
+  --max-train-samples 100 \
+  --resume
+```
+
+Resume compares the dataset/config hashes, ordered sample digest, maximum sample
+limit, model and tokenizer/chat-template identity, prompt/masking policy,
+training and LoRA/QLoRA settings, dtype, checkpoint policy, and resolved output
+directory. It then calls `trainer.train(resume_from_checkpoint=...)` without
+disabling Trainer's deterministic data skipping.

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 
@@ -171,3 +171,184 @@ class StudentKDIntegrityAudit(StudentModel):
     entity_candidates: StudentKDCandidateCountSummary
     relation_candidates: StudentKDCandidateCountSummary
     leakage: StudentKDLeakageAudit
+
+
+class StudentKDMaskingSampleAudit(StudentModel):
+    """Privacy-safe target-mask measurements for one training example."""
+
+    sample_id: str = Field(min_length=1)
+    sequence_length: int = Field(gt=0)
+    prompt_token_count: int = Field(gt=0)
+    masked_token_count: int = Field(gt=0)
+    supervised_token_count: int = Field(gt=0)
+    supervised_fraction: float = Field(gt=0, le=1, allow_inf_nan=False)
+    first_supervised_index: int = Field(ge=0)
+    last_supervised_index: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_mask_partition(self) -> Self:
+        if self.masked_token_count + self.supervised_token_count != self.sequence_length:
+            raise ValueError("masked and supervised counts must equal sequence_length")
+        if self.prompt_token_count != self.first_supervised_index:
+            raise ValueError("first supervised token must immediately follow the prompt")
+        if self.last_supervised_index != self.sequence_length - 1:
+            raise ValueError("target-only supervision must cover the complete assistant suffix")
+        expected_fraction = self.supervised_token_count / self.sequence_length
+        if abs(self.supervised_fraction - expected_fraction) > 1e-12:
+            raise ValueError("supervised_fraction does not match supervised token count")
+        return self
+
+
+class StudentKDNumericSummary(StudentModel):
+    minimum: float = Field(ge=0, allow_inf_nan=False)
+    mean: float = Field(ge=0, allow_inf_nan=False)
+    maximum: float = Field(ge=0, allow_inf_nan=False)
+
+
+class StudentKDPreprocessingAudit(StudentModel):
+    """Full-dataset proof of target-only masking, without training content."""
+
+    schema_version: Literal[1] = 1
+    dataset_version: Literal["student_kd_v1"] = "student_kd_v1"
+    prompt_version: Literal["student_kd_v1"] = "student_kd_v1"
+    masking_policy: Literal["assistant_target_only_v1"] = "assistant_target_only_v1"
+    target_only_supervision: Literal[True] = True
+    assistant_structural_token_policy: Literal["supervise_assistant_suffix"] = (
+        "supervise_assistant_suffix"
+    )
+    enable_thinking: Literal[False] = False
+    tokenizer: StudentKDTokenizerIdentity
+    sample_count: int = Field(gt=0)
+    max_seq_length: Literal[1152] = 1152
+    maximum_sequence_length: int = Field(gt=0, le=1152)
+    truncation_count: Literal[0] = 0
+    zero_supervision_count: Literal[0] = 0
+    malformed_label_count: Literal[0] = 0
+    supervised_tokens: StudentKDNumericSummary
+    supervised_fraction: StudentKDNumericSummary
+    smoke_samples: list[StudentKDMaskingSampleAudit] = Field(max_length=10)
+
+
+class StudentKDParameterAudit(StudentModel):
+    trainable_parameter_count: int = Field(gt=0)
+    total_parameter_count: int = Field(gt=0)
+    trainable_percentage: float = Field(gt=0, le=100, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_parameter_counts(self) -> Self:
+        if self.trainable_parameter_count > self.total_parameter_count:
+            raise ValueError("trainable parameter count cannot exceed total parameter count")
+        expected = self.trainable_parameter_count / self.total_parameter_count * 100
+        if abs(self.trainable_percentage - expected) > 1e-9:
+            raise ValueError("trainable_percentage does not match parameter counts")
+        return self
+
+
+class StudentKDTrainingRunManifest(StudentModel):
+    """Immutable R2-07 identity written before the first optimizer step."""
+
+    schema_version: Literal[1] = 1
+    phase: Literal["r2_07_03"] = "r2_07_03"
+    experiment_id: str = Field(min_length=1)
+    dataset_version: Literal["student_kd_v1"] = "student_kd_v1"
+    source_split: Literal["train"] = "train"
+    dataset_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    config_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    prompt_version: Literal["student_kd_v1"] = "student_kd_v1"
+    masking_policy: Literal["assistant_target_only_v1"] = "assistant_target_only_v1"
+    target_only_supervision: Literal[True] = True
+    assistant_structural_token_policy: Literal["supervise_assistant_suffix"] = (
+        "supervise_assistant_suffix"
+    )
+    enable_thinking: Literal[False] = False
+    model_name: str = Field(min_length=1)
+    requested_model_revision: str | None = None
+    resolved_model_revision: str | None = None
+    tokenizer: StudentKDTokenizerIdentity
+    seed: int
+    sample_count: int = Field(gt=0)
+    max_train_samples: int | None = Field(default=None, gt=0)
+    selected_sample_ids_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    max_seq_length: Literal[1152] = 1152
+    training: dict[str, Any]
+    lora: dict[str, Any]
+    quantization: dict[str, Any]
+    optimizer: str = Field(min_length=1)
+    resolved_runtime_dtype: str = Field(min_length=1)
+    lora_module_matches: dict[str, int]
+    parameters: StudentKDParameterAudit
+    checkpoint_policy: dict[str, Any]
+    expected_optimizer_steps: int = Field(gt=0)
+    output_directory: str = Field(min_length=1)
+    preprocessing: StudentKDPreprocessingAudit
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def require_run_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("created_at must be timezone-aware")
+        return value
+
+
+class StudentKDTrainingStatistics(StudentModel):
+    train_runtime: float = Field(ge=0, allow_inf_nan=False)
+    train_loss: float = Field(allow_inf_nan=False)
+    epoch: float = Field(ge=0, allow_inf_nan=False)
+    global_step: int = Field(ge=0)
+    sample_count: int = Field(gt=0)
+    expected_optimizer_steps: int = Field(gt=0)
+    supervised_tokens: StudentKDNumericSummary
+    supervised_fraction: StudentKDNumericSummary
+    truncation_count: Literal[0] = 0
+    zero_supervision_count: Literal[0] = 0
+    malformed_label_count: Literal[0] = 0
+    resumed: bool = False
+    resumed_from_checkpoint: str | None = None
+
+
+class StudentKDTrainingManifest(StudentModel):
+    """Final adapter provenance for an R2-07 training run."""
+
+    schema_version: Literal[1] = 1
+    phase: Literal["r2_07_03"] = "r2_07_03"
+    experiment_id: str = Field(min_length=1)
+    git_commit: str | None = None
+    dataset_version: Literal["student_kd_v1"] = "student_kd_v1"
+    dataset_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    config_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    prompt_version: Literal["student_kd_v1"] = "student_kd_v1"
+    masking_policy: Literal["assistant_target_only_v1"] = "assistant_target_only_v1"
+    target_only_supervision: Literal[True] = True
+    tokenizer: StudentKDTokenizerIdentity
+    model_name: str = Field(min_length=1)
+    model_revision: str | None = None
+    seed: int
+    max_seq_length: Literal[1152] = 1152
+    sample_count: int = Field(gt=0)
+    selected_sample_ids_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    dtype: str = Field(min_length=1)
+    quantization: dict[str, Any]
+    lora: dict[str, Any]
+    lora_module_matches: dict[str, int]
+    parameters: StudentKDParameterAudit
+    expected_optimizer_steps: int = Field(gt=0)
+    checkpoint_save_steps: Literal[10] = 10
+    checkpoint_save_total_limit: Literal[3] = 3
+    hardware: dict[str, Any]
+    versions: dict[str, Any]
+    adapter_path: str = Field(min_length=1)
+    run_manifest_path: str = Field(min_length=1)
+    resumed: bool = False
+    resumed_from_checkpoint: str | None = None
+    resumed_from_global_step: int | None = Field(default=None, ge=0)
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def require_manifest_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("created_at must be timezone-aware")
+        return value
