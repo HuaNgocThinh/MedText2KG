@@ -1336,3 +1336,117 @@ limit, model and tokenizer/chat-template identity, prompt/masking policy,
 training and LoRA/QLoRA settings, dtype, checkpoint policy, and resolved output
 directory. It then calls `trainer.train(resume_from_checkpoint=...)` without
 disabling Trainer's deterministic data skipping.
+
+### R2-07-04 ontology-aware validation inference
+
+R2-07 inference has a dedicated validation-only entry point. For each canonical
+sample it passes exactly `sample.text` to the frozen R2-03 retriever, then calls
+`build_student_kd_messages(sample.text, ontology_context)`. The existing
+`student_kd_v1` renderer supplies medical text plus schema guidance; retrieval
+scores and trace metadata are not rendered. Gold, source metadata, sample ID,
+Teacher output, semantic comparisons, and evaluation results never enter the
+model prompt. The sample ID remains prediction trace metadata only.
+
+The Qwen chat template receives the two system/user messages with
+`add_generation_prompt=True` and `enable_thinking=False`. Generation is frozen
+at `do_sample=False` and `max_new_tokens=1536`, without temperature, top-p, or
+top-k settings. Output must pass the existing strict Student GraphIR parser as
+exactly one JSON object. Arrays, Markdown fences, surrounding prose, reasoning,
+aliases, and malformed GraphIR are recorded as `parse_error`; no repair or
+normalization is attempted.
+
+The inference manifest records the validation SHA, ordered sample digest,
+prompt and ontology-rendering versions, retrieval-config SHA, all five R2-03
+index checksums, model/tokenizer revision, adapter config/weight checksums,
+runtime dtype, and generation settings. These values participate in resume
+compatibility. Every completed status, including `parse_error`, is atomically
+checkpointed and skipped on resume.
+
+The local CPU-only prompt audit uses real SentenceTransformer/FAISS retrieval
+without loading Qwen weights:
+
+```bash
+uv run --extra retrieval --extra student python \
+  scripts/audit_student_kd_inference_inputs.py --limit 5
+```
+
+It verified the first five canonical validation IDs as
+`disease_diagnosis:2`, `disease_diagnosis:7`, `disease_diagnosis:20`,
+`disease_diagnosis:24`, and `disease_diagnosis:41`. All five retrievals and
+prompt constructions succeeded with no duplicate or sample-ID leakage.
+
+Run smoke100-adapter inference on those five samples in Kaggle:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+export CUDA_VISIBLE_DEVICES=0
+export PYTHONUNBUFFERED=1
+
+uv run --extra retrieval --extra student python -u \
+  scripts/run_student_kd_inference.py \
+  --model Qwen/Qwen3-1.7B \
+  --adapter /kaggle/working/r2_07_training/smoke100/adapter \
+  --split validation \
+  --limit 5 \
+  --max-new-tokens 1536 \
+  --output data/student/experiments/r2_07/smoke100_validation5_predictions.jsonl \
+  --manifest-output data/student/experiments/r2_07/smoke100_validation5_manifest.json
+```
+
+The first run must not use `--resume`. Inspect trace IDs, statuses, and actual
+output token counts without printing clinical text or raw model output:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+PRED=data/student/experiments/r2_07/smoke100_validation5_predictions.jsonl
+
+uv run --extra retrieval --extra student python - "$PRED" <<'PY'
+from collections import Counter
+import sys
+
+from medtext2kg.student.evaluation import load_predictions_jsonl
+
+rows = list(load_predictions_jsonl(sys.argv[1]))
+ids = [row.sample_id for row in rows]
+counts = Counter(ids)
+tokens = [row.output_token_count for row in rows if row.output_token_count is not None]
+print({
+    "records": len(rows),
+    "unique_ids": len(counts),
+    "duplicates": sum(count - 1 for count in counts.values() if count > 1),
+    "statuses": dict(sorted(Counter(row.status.value for row in rows).items())),
+    "min_output_tokens": min(tokens) if tokens else None,
+    "max_output_tokens": max(tokens) if tokens else None,
+    "output_tokens_gte_1536": sum(count >= 1536 for count in tokens),
+    "sample_ids": ids,
+})
+PY
+```
+
+Create an exact byte-preserving five-row evaluator dataset and use the existing
+validation evaluator only after generation finishes:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+
+uv run --extra student python scripts/create_validation_subset.py \
+  --input data/processed/disease_diagnosis/validation.jsonl \
+  --output /kaggle/working/r2_07_validation5.jsonl \
+  --limit 5
+
+uv run --extra student python scripts/evaluate_student_predictions.py \
+  --split validation \
+  --dataset /kaggle/working/r2_07_validation5.jsonl \
+  --predictions data/student/experiments/r2_07/smoke100_validation5_predictions.jsonl \
+  --output data/student/experiments/r2_07/smoke100_validation5_metrics.json
+```
+
+If inference is interrupted, rerun the identical inference command with
+`--resume`. The validation5 sanity run does not establish final model quality;
+full 208-sample validation and the sealed test split remain outside R2-07-04.

@@ -352,3 +352,90 @@ class StudentKDTrainingManifest(StudentModel):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("created_at must be timezone-aware")
         return value
+
+
+class StudentKDAdapterIdentity(StudentModel):
+    path: str = Field(min_length=1)
+    adapter_config_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    adapter_model_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    adapter_model_filename: Literal["adapter_model.safetensors"] = "adapter_model.safetensors"
+
+
+class StudentKDInferenceManifest(StudentModel):
+    """Crash-safe identity and progress for R2-07 validation inference."""
+
+    schema_version: Literal[1] = 1
+    phase: Literal["r2_07_04"] = "r2_07_04"
+    experiment_id: str = Field(min_length=1)
+    git_commit: str | None = None
+    model_name: str = Field(min_length=1)
+    model_revision: str | None = None
+    requested_model_revision: str | None = None
+    tokenizer_revision: str | None = None
+    adapter: StudentKDAdapterIdentity
+    runtime_dtype: str = Field(min_length=1)
+    prompt_version: Literal["student_kd_v1"] = "student_kd_v1"
+    ontology_context_rendering_version: Literal["student_kd_formatter_v1"] = (
+        "student_kd_formatter_v1"
+    )
+    dataset_split: Literal["validation"] = "validation"
+    sample_count: int = Field(gt=0)
+    selected_sample_ids_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    generation_settings: dict[str, Any]
+    seed: int
+    retrieval_config_path: str = Field(min_length=1)
+    retrieval_config_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    ontology_index: OntologyIndexReference
+    hardware: dict[str, Any]
+    versions: dict[str, Any]
+    dataset_hashes: dict[str, str]
+    prediction_output_path: str = Field(min_length=1)
+    total_input_samples: int = Field(gt=0)
+    completed_count: int = Field(ge=0)
+    remaining_count: int = Field(ge=0)
+    resumed: bool = False
+    skipped_existing_count: int = Field(default=0, ge=0)
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def require_inference_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("created_at must be timezone-aware")
+        return value
+
+    @model_validator(mode="after")
+    def validate_inference_progress(self) -> Self:
+        if self.sample_count != self.total_input_samples:
+            raise ValueError("sample_count must equal total_input_samples")
+        if self.completed_count + self.remaining_count != self.total_input_samples:
+            raise ValueError("completed_count + remaining_count must equal total_input_samples")
+        if self.skipped_existing_count > self.completed_count:
+            raise ValueError("skipped_existing_count cannot exceed completed_count")
+        return self
+
+
+class StudentKDInferenceInputAudit(StudentModel):
+    sample_count: int = Field(gt=0)
+    unique_sample_id_count: int = Field(gt=0)
+    duplicate_sample_id_count: Literal[0] = 0
+    retrieval_success_count: int = Field(gt=0)
+    text_present_count: int = Field(gt=0)
+    ontology_context_present_count: int = Field(gt=0)
+    sample_id_leak_count: Literal[0] = 0
+    sample_ids: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_input_audit_counts(self) -> Self:
+        expected = self.sample_count
+        for field in (
+            "unique_sample_id_count",
+            "retrieval_success_count",
+            "text_present_count",
+            "ontology_context_present_count",
+        ):
+            if getattr(self, field) != expected:
+                raise ValueError(f"{field} must equal sample_count")
+        if len(self.sample_ids) != expected:
+            raise ValueError("sample_ids length must equal sample_count")
+        return self
