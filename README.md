@@ -1134,3 +1134,52 @@ checkpoints, adapters, logs, and experiment manifests live under
 NumPy, PyTorch, and CUDA. Exact GPU training bits can still vary across
 hardware and kernels, so the manifests record software, hardware, revisions,
 settings, hashes, and the exact ordered sample IDs used.
+
+## Release 2 R2-07: ontology-aware Student KD foundation
+
+R2-07 keeps the R2-06 text-only experiment frozen and introduces the immutable
+`student_kd_v1` contract. Its Student input is the medical text plus an
+`OntologyContext` retrieved only from that same text. The context contains
+deterministically ordered entity types and directed relation signatures; it is
+schema guidance and is never medical evidence. Retrieval scores and retrieval
+metadata are excluded from the rendered prompt.
+
+The assistant target is the R2-05 accepted Teacher `final_teacher_output`.
+Preparation sets only `document_id` to `null`; entities, relations, properties,
+provenance, confidence values, and graph metadata remain unchanged. Gold
+GraphIR, source metadata, sample IDs, patient identifiers, hidden labels,
+Teacher metadata, semantic comparisons, and validation details are never
+rendered into the Student input. The builder reads the train split only and
+fails closed on duplicate or unknown IDs, malformed targets, text mismatch,
+non-train records, or retrieval failure. The validation and test splits are not
+inputs to KD dataset preparation, and the test split remains sealed for R2-08.
+
+Prepare a ten-record CPU smoke dataset with the existing R2-03 index:
+
+```bash
+uv run --extra retrieval --extra student python \
+  scripts/prepare_student_kd_dataset.py \
+  --limit 10
+```
+
+The defaults write
+`data/student/disease_diagnosis/student_kd_v1/train.jsonl` and
+`data/student/disease_diagnosis/student_kd_v1/manifest.json`. The manifest
+records source, retrieval configuration, and index checksums; counts; the
+planned model and seed; formatter versions; target sanitization; and the output
+SHA-256. Generated Student data remains ignored by Git.
+
+The planned fair comparison uses `Qwen/Qwen3-1.7B`, seed 42, and the same
+training, LoRA, QLoRA, checkpoint, and resume settings as R2-06. These settings
+are tracked in
+`configs/experiments/student_kd_qwen3_1_7b_v1.yaml`. No R2-07 training has been
+run. The configured `max_seq_length: 1152` is provisional because ontology
+context makes inputs longer. Measure the real Qwen chat-template lengths before
+GPU training:
+
+```bash
+uv run --extra student python scripts/analyze_student_kd_dataset.py \
+  --dataset data/student/disease_diagnosis/student_kd_v1/train.jsonl \
+  --manifest data/student/disease_diagnosis/student_kd_v1/manifest.json \
+  --output data/student/disease_diagnosis/student_kd_v1/token_lengths.json
+```
