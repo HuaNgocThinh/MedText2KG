@@ -10,11 +10,19 @@ from medtext2kg.datasets.loader import write_dataset_jsonl
 from medtext2kg.datasets.models import DatasetSample
 from medtext2kg.distillation.filtering import DistillationQualityGate
 from medtext2kg.distillation.semantic import SemanticEntity
+from medtext2kg.ontology.loader import load_ontology
 from medtext2kg.retrieval.config import load_ontology_retrieval_config
+from medtext2kg.retrieval.document_builder import build_ontology_documents
+from medtext2kg.retrieval.models import (
+    OntologyContext,
+    RetrievalMetadata,
+    RetrievedOntologyItem,
+)
 from medtext2kg.student.io import file_sha256
 from medtext2kg.student.kd_prompts import STUDENT_KD_PROMPT_VERSION
 from medtext2kg.student.parser import parse_student_graph
 from medtext2kg.training.kd_analysis import analyze_student_kd_token_lengths
+from medtext2kg.training.kd_audit import audit_student_kd_records
 from medtext2kg.training.kd_config import load_student_kd_config
 from medtext2kg.training.kd_dataset import (
     StudentKDDatasetError,
@@ -349,6 +357,13 @@ def test_preparation_rejects_same_dataset_and_manifest_output(tmp_path):
 
 
 class PrefixKDTokenizer:
+    name_or_path = "fake-qwen-resolved"
+    chat_template = "fake-chat-template"
+    init_kwargs = {"_commit_hash": "fake-revision"}
+
+    def __len__(self):
+        return 42
+
     def apply_chat_template(self, messages, *, add_generation_prompt, **_kwargs):
         if len(messages) == 1 and not add_generation_prompt:
             return [1, 2]
@@ -377,10 +392,67 @@ def test_kd_token_analyzer_measures_system_user_target_and_total_without_downloa
     assert analysis.prompt_version == STUDENT_KD_PROMPT_VERSION
     assert analysis.system.maximum == 2
     assert analysis.user.maximum == 3
-    assert analysis.generation_prompt.maximum == 1
+    assert analysis.generation_marker.maximum == 1
+    assert analysis.prompt.maximum == 6
     assert analysis.assistant_target.maximum == 2
     assert analysis.full_sequence.maximum == 8
     assert analysis.full_sequence.exceeding[1152] == 0
+    assert analysis.tokenizer.resolved_name_or_path == "fake-qwen-resolved"
+    assert analysis.tokenizer.tokenizer_revision == "fake-revision"
+    assert analysis.tokenizer.vocabulary_size == 42
+    assert analysis.tokenizer.enable_thinking is False
+    assert analysis.longest_sequences[0].sample_id == "sample-1"
+    assert analysis.longest_sequences[0].prompt_token_count == 6
+    assert analysis.longest_sequences[0].target_token_count == 2
+
+
+def _actual_schema_context() -> OntologyContext:
+    config = load_ontology_retrieval_config()
+    documents = build_ontology_documents(load_ontology(), config)
+    return OntologyContext(
+        entities=[
+            RetrievedOntologyItem.from_document(document, inclusion_reason="retrieved")
+            for document in documents.entities
+        ],
+        relations=[
+            RetrievedOntologyItem.from_document(document, inclusion_reason="retrieved")
+            for document in documents.relations
+        ],
+        retrieval_metadata=RetrievalMetadata(
+            model=config.embedding_model,
+            entity_top_k=config.entity_top_k,
+            relation_top_k=config.relation_top_k,
+        ),
+    )
+
+
+def test_full_integrity_audit_proves_input_target_and_hidden_value_contracts():
+    source = sample()
+    teacher = accepted(text=source.text)
+    records, _statistics = build_student_kd_records(
+        [source],
+        [teacher],
+        retriever=RecordingKDRetriever(outcome=_actual_schema_context()),
+    )
+
+    audit = audit_student_kd_records(
+        [source],
+        [teacher],
+        records,
+        retrieval_config=load_ontology_retrieval_config(),
+        ontology=load_ontology(),
+    )
+
+    assert audit.output_record_count == 1
+    assert audit.unique_sample_id_count == 1
+    assert audit.accepted_teacher_target_match_count == 1
+    assert audit.ontology_valid_count == 1
+    assert audit.input_contract_match_count == 1
+    assert audit.leakage.compared_hidden_value_count > 0
+    assert audit.leakage.unexpected_leak_count == 0
+    assert audit.leakage.assistant_target_copied_to_user_count == 0
+    assert audit.entity_candidates.minimum == 4
+    assert audit.relation_candidates.minimum == 4
 
 
 def test_kd_experiment_config_and_cli_defaults_are_explicit():

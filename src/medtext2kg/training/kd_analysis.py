@@ -1,15 +1,22 @@
 """Actual-chat-template token length analysis for R2-07 ontology-aware records."""
 
+import hashlib
 import math
 import statistics
 from collections.abc import Iterable
 from typing import Any
 
-from medtext2kg.student.kd_models import StudentKDTokenLengthAnalysis
+from medtext2kg.student.kd_models import (
+    StudentKDLongestSequence,
+    StudentKDTokenizerIdentity,
+    StudentKDTokenLengthAnalysis,
+)
 from medtext2kg.student.kd_prompts import STUDENT_KD_PROMPT_VERSION
 from medtext2kg.student.models import StudentSFTRecord, TokenLengthSummary
 
-KD_TOKEN_THRESHOLDS = (512, 768, 1024, 1152, 1536, 2048)
+KD_TOKEN_THRESHOLDS = (1024, 1152, 1280, 1536, 1792, 2048)
+_MEDICAL_TEXT_PREFIX = "Medical text:\n"
+_ONTOLOGY_CONTEXT_SEPARATOR = "\n\nOntology schema context"
 
 
 class StudentKDTokenAnalysisError(ValueError):
@@ -27,9 +34,11 @@ def analyze_student_kd_token_lengths(
         raise StudentKDTokenAnalysisError("At least one Student KD record is required")
     system_lengths: list[int] = []
     user_lengths: list[int] = []
-    generation_prompt_lengths: list[int] = []
+    generation_marker_lengths: list[int] = []
+    prompt_lengths: list[int] = []
     target_lengths: list[int] = []
     total_lengths: list[int] = []
+    longest_candidates: list[StudentKDLongestSequence] = []
 
     for row in rows:
         if row.prompt_version != STUDENT_KD_PROMPT_VERSION:
@@ -49,18 +58,95 @@ def analyze_student_kd_token_lengths(
             raise StudentKDTokenAnalysisError("KD prompt tokens are not a full-sequence prefix")
         system_lengths.append(len(system_ids))
         user_lengths.append(len(system_user_ids) - len(system_ids))
-        generation_prompt_lengths.append(len(prompt_ids) - len(system_user_ids))
-        target_lengths.append(len(full_ids) - len(prompt_ids))
+        generation_marker_lengths.append(len(prompt_ids) - len(system_user_ids))
+        prompt_lengths.append(len(prompt_ids))
+        target_length = len(full_ids) - len(prompt_ids)
+        target_lengths.append(target_length)
         total_lengths.append(len(full_ids))
+        medical_text, ontology_context = _split_user_content(messages[1]["content"])
+        component_char_counts = {
+            "medical_text": len(medical_text),
+            "ontology_context": len(ontology_context),
+            "assistant_target": len(messages[2]["content"]),
+        }
+        dominant_component = max(component_char_counts, key=component_char_counts.get)
+        longest_candidates.append(
+            StudentKDLongestSequence(
+                rank=1,
+                sample_id=row.sample_id,
+                prompt_token_count=len(prompt_ids),
+                target_token_count=target_length,
+                total_token_count=len(full_ids),
+                medical_text_char_count=component_char_counts["medical_text"],
+                ontology_context_char_count=component_char_counts["ontology_context"],
+                target_json_char_count=component_char_counts["assistant_target"],
+                dominant_content_component=dominant_component,
+            )
+        )
+
+    longest = sorted(
+        longest_candidates,
+        key=lambda item: (-item.total_token_count, item.sample_id),
+    )[:10]
+    ranked_longest = [
+        item.model_copy(update={"rank": rank}) for rank, item in enumerate(longest, 1)
+    ]
 
     return StudentKDTokenLengthAnalysis(
         sample_count=len(rows),
         model_name=model_name,
+        tokenizer=_tokenizer_identity(tokenizer, requested_model_name=model_name),
         system=_summarize(system_lengths),
         user=_summarize(user_lengths),
-        generation_prompt=_summarize(generation_prompt_lengths),
+        generation_marker=_summarize(generation_marker_lengths),
+        prompt=_summarize(prompt_lengths),
         assistant_target=_summarize(target_lengths),
         full_sequence=_summarize(total_lengths),
+        longest_sequences=ranked_longest,
+    )
+
+
+def _split_user_content(content: str) -> tuple[str, str]:
+    if not content.startswith(_MEDICAL_TEXT_PREFIX):
+        raise StudentKDTokenAnalysisError("KD user content is missing the medical text prefix")
+    payload = content[len(_MEDICAL_TEXT_PREFIX) :]
+    try:
+        medical_text, context_suffix = payload.split(_ONTOLOGY_CONTEXT_SEPARATOR, maxsplit=1)
+    except ValueError as exc:
+        raise StudentKDTokenAnalysisError(
+            "KD user content is missing the ontology context section"
+        ) from exc
+    ontology_context = f"Ontology schema context{context_suffix}"
+    if not medical_text or not ontology_context:
+        raise StudentKDTokenAnalysisError("KD user content contains an empty input component")
+    return medical_text, ontology_context
+
+
+def _tokenizer_identity(tokenizer: Any, *, requested_model_name: str) -> StudentKDTokenizerIdentity:
+    init_kwargs = getattr(tokenizer, "init_kwargs", {})
+    if not isinstance(init_kwargs, dict):
+        init_kwargs = {}
+    revision = init_kwargs.get("_commit_hash")
+    if not isinstance(revision, str) or not revision:
+        revision = None
+    chat_template = getattr(tokenizer, "chat_template", None)
+    chat_template_sha256 = None
+    if isinstance(chat_template, str) and chat_template:
+        chat_template_sha256 = hashlib.sha256(chat_template.encode("utf-8")).hexdigest()
+    try:
+        vocabulary_size = len(tokenizer)
+    except TypeError:
+        vocabulary_size = None
+    resolved_name = getattr(tokenizer, "name_or_path", requested_model_name)
+    if not isinstance(resolved_name, str) or not resolved_name:
+        resolved_name = requested_model_name
+    return StudentKDTokenizerIdentity(
+        requested_model_name=requested_model_name,
+        resolved_name_or_path=resolved_name,
+        tokenizer_class=type(tokenizer).__name__,
+        tokenizer_revision=revision,
+        vocabulary_size=vocabulary_size,
+        chat_template_sha256=chat_template_sha256,
     )
 
 

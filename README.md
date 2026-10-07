@@ -1173,13 +1173,28 @@ The planned fair comparison uses `Qwen/Qwen3-1.7B`, seed 42, and the same
 training, LoRA, QLoRA, checkpoint, and resume settings as R2-06. These settings
 are tracked in
 `configs/experiments/student_kd_qwen3_1_7b_v1.yaml`. No R2-07 training has been
-run. The configured `max_seq_length: 1152` is provisional because ontology
-context makes inputs longer. Measure the real Qwen chat-template lengths before
-GPU training:
+run.
 
 ```bash
 uv run --extra student python scripts/analyze_student_kd_dataset.py \
   --dataset data/student/disease_diagnosis/student_kd_v1/train.jsonl \
   --manifest data/student/disease_diagnosis/student_kd_v1/manifest.json \
-  --output data/student/disease_diagnosis/student_kd_v1/token_lengths.json
+  --output data/student/disease_diagnosis/student_kd_v1/token_length_statistics.json
 ```
+
+R2-07-02 generated and audited all 1,588 train records using the real R2-03
+SentenceTransformer and FAISS index. The resulting deterministic JSONL has
+SHA-256
+`656da837aa7b768714ac67e2ad1f7ce94bb0160bbaabad287bbb2644cc4dbce2`;
+a second full build was byte-identical. Every record matched its accepted
+Teacher target after only `document_id` sanitization, parsed as GraphIR, passed
+ontology validation, and passed the metadata leakage audit.
+
+Real `Qwen/Qwen3-1.7B` tokenizer analysis with the training chat template and
+`enable_thinking=False` measured 677 minimum, 729.47 mean, 691 median, 790.65
+p95, 822 p99, and 1003 maximum full-sequence tokens. No sequence exceeded 1024
+or any higher audited threshold. The measured result supports keeping
+`max_seq_length: 1152`; targets require no truncation and the config remains
+unchanged. Sequence-length risk relative to the completed R2-06 experiment is
+low, but the R2-07 QLoRA path must still pass a single-T4 smoke10 before
+smoke100 or full training.
