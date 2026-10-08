@@ -1,0 +1,138 @@
+protocol_id: r2_08_final_evaluation_v1
+status: frozen
+frozen_at: 2026-10-08T00:00:00+07:00
+
+models:
+  - label: A
+    terminology: Direct SFT
+    release_identity: r2_06_direct_sft_frozen_adapter
+    base_model: Qwen/Qwen3-1.7B
+    adapter:
+      identifier: r2_06_direct_sft_frozen_adapter
+      status: frozen_checksums_pending
+      adapter_config_sha256: null
+      adapter_model_sha256: null
+    training_dataset_version: student_sft_v1
+    training_dataset_sha256: c5506daf4cb9770f2a6012b18f4cfd354d4240ce99c18c198712a167f9bbe3e8
+    prompt_version: student_sft_v1
+    input_contract: medical_text_only
+    training_target: frozen_r2_06_target_contract
+    ontology_context_visible: false
+    generation:
+      enable_thinking: false
+      do_sample: false
+      max_new_tokens: 1536
+      parser: strict_graph_ir
+      repair: false
+
+  - label: B
+    terminology: Text-only response-level KD
+    release_identity: r2_08_text_only_kd_ablation_pending_training
+    base_model: Qwen/Qwen3-1.7B
+    adapter:
+      identifier: r2_08_text_only_kd_ablation_pending_training
+      status: pending_training
+      adapter_config_sha256: null
+      adapter_model_sha256: null
+    training_dataset_version: student_kd_text_only_v1
+    training_dataset_sha256: 8a9d110fb63044fa54cfb34349e20001c6a07c6909dcac7d0d2740bb6cee0560
+    prompt_version: student_kd_text_only_v1
+    input_contract: medical_text_only
+    training_target: accepted_teacher_final_output_document_id_null
+    ontology_context_visible: false
+    generation:
+      enable_thinking: false
+      do_sample: false
+      max_new_tokens: 1536
+      parser: strict_graph_ir
+      repair: false
+
+  - label: C
+    terminology: Ontology-aware response-level KD
+    release_identity: r2_07_ontology_aware_kd_frozen_adapter
+    base_model: Qwen/Qwen3-1.7B
+    adapter:
+      identifier: r2_07_ontology_aware_kd_frozen_adapter
+      status: frozen
+      adapter_config_sha256: aba4c4130b7c0f83ca26fc288ccee592b99379807e19270f73a9cb1aed92b87a
+      adapter_model_sha256: a0f32bccd240eb1e0ba45087ec19dffaa2ed5e7048bd06d32e4a308d8f136ded
+    training_dataset_version: student_kd_v1
+    training_dataset_sha256: 656da837aa7b768714ac67e2ad1f7ce94bb0160bbaabad287bbb2644cc4dbce2
+    prompt_version: student_kd_v1
+    input_contract: medical_text_plus_ontology_context
+    training_target: accepted_teacher_final_output_document_id_null
+    ontology_context_visible: true
+    generation:
+      enable_thinking: false
+      do_sample: false
+      max_new_tokens: 1536
+      parser: strict_graph_ir
+      repair: false
+
+evaluator:
+  implementation: medtext2kg.student.evaluation.evaluate_validation_predictions
+  semantic_comparator: medtext2kg.distillation.semantic.compare_graphs
+  fuzzy_matching: false
+  llm_judge: false
+
+ontology_validator:
+  implementation: medtext2kg.validation.ontology_validator.OntologyValidator
+  ontology_path: configs/ontology.yaml
+  invalid_output_is_correct: false
+
+metrics:
+  - name: generation_success
+    definition: Provider/model generation completed without a generation error.
+  - name: parse_success
+    definition: Strict Pydantic GraphIR parsing succeeded.
+  - name: ontology_valid
+    definition: Existing deterministic OntologyValidator accepted parsed GraphIR.
+  - name: entity_exact_match
+    definition: Normalized entity multisets exactly match Gold GraphIR.
+  - name: relation_exact_match
+    definition: Normalized directed relation multisets exactly match Gold GraphIR.
+  - name: semantic_exact_match
+    definition: Entity and relation exact-match conditions both hold.
+
+paired_metrics:
+  - parse_success
+  - ontology_valid
+  - entity_exact_match
+  - relation_exact_match
+  - semantic_exact_match
+
+ontology_index:
+  retrieval_input: dataset_sample_text_only
+  metadata_sha256: 5451a5e739672755127e940274fd4d16591d0b87aa63dd2a97be473b7b3ead59
+  entities_index_sha256: 5854b3630b34d4cb36e5df56f3175ab479c2d9b90ed07ce3c61a3414778169fb
+  entities_document_sha256: 52c3fb96a4fbb287c61e1d007bb79de3d19269396aef3bd95ffa2d266c26c244
+  relations_index_sha256: cdd2b8e67aadd9f0586f4024a9f44b336718e4ccb9c9235aa2767909ce10b073
+  relations_document_sha256: 7ac0482da03f0d7594d3cf23b39805c40b86ffddf4ad002a76acdcdd7282b550
+
+test_split_policy:
+  split: test
+  allow_test_default: false
+  requires_explicit_allow_test: true
+  required_protocol_id: r2_08_final_evaluation_v1
+  model_selection_allowed: false
+  hyperparameter_tuning_allowed: false
+  prompt_modification_allowed: false
+  retraining_from_test_observations_allowed: false
+  output_repair_allowed: false
+
+resume_policy:
+  checkpoint_per_sample: true
+  preserve_canonical_order: true
+  completed_statuses_are_terminal: true
+  retry_model_quality_failures: false
+
+ablations:
+  - comparison: A_vs_B
+    interpretation: Estimates the contribution associated with response-level KD targets.
+    causal_claim: false
+  - comparison: B_vs_C
+    interpretation: Estimates the contribution associated with ontology-aware conditioning.
+    causal_claim: false
+  - comparison: A_vs_C
+    interpretation: Compares the frozen Direct SFT baseline with the proposed full method.
+    causal_claim: false
