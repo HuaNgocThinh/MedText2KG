@@ -1450,3 +1450,104 @@ uv run --extra student python scripts/evaluate_student_predictions.py \
 If inference is interrupted, rerun the identical inference command with
 `--resume`. The validation5 sanity run does not establish final model quality;
 full 208-sample validation and the sealed test split remain outside R2-07-04.
+
+## Release 2 R2-08-01: frozen final evaluation and text-only KD ablation
+
+R2-08 freezes this three-model comparison before the test split is unsealed:
+
+| Label | Model | Model-visible input | Training target |
+| --- | --- | --- | --- |
+| A | Direct SFT | medical text | frozen R2-06 target contract |
+| B | Text-only response-level KD | medical text | exact accepted Teacher target used by R2-07 |
+| C | Ontology-aware response-level KD | medical text plus retrieved OntologyContext | exact accepted Teacher target used by R2-07 |
+
+R2-07 and model B use response-level distillation. They do not use Teacher
+logits, hidden states, or token distributions. A vs B estimates the contribution
+associated with response-level KD targets, B vs C estimates the contribution
+associated with ontology-aware conditioning, and A vs C compares the frozen
+Direct SFT baseline with the full method. These are controlled comparisons and
+do not establish causal isolation beyond the frozen design.
+
+The immutable `student_kd_text_only_v1` prompt preserves the strict GraphIR
+JSON contract while rendering `DatasetSample.text` as the complete user
+message. It does not render OntologyContext, sample IDs, source metadata, Gold,
+Teacher metadata, retrieval results, or semantic diffs. The derived dataset
+preserves all 1,588 R2-07 IDs in the same order and preserves every assistant
+target byte for byte; only the ontology-context input is removed. Its source
+R2-07 SHA-256 is
+`656da837aa7b768714ac67e2ad1f7ce94bb0160bbaabad287bbb2644cc4dbce2`.
+
+The full real-tokenizer audit found sequence lengths min 487, mean 539.691,
+p50 501, p95 600.65, p99 632, and max 813. No record exceeds 1,024 or 1,152
+tokens. Truncation, zero-supervision, and malformed-label counts are all zero,
+so `max_seq_length=1152` remains frozen. The optimization objective remains
+`assistant_target_only_v1`: system/user/generation-marker tokens are masked,
+and the same assistant suffix policy as R2-07 is supervised.
+
+The machine-readable protocol is
+`configs/experiments/r2_08_final_evaluation_v1.yaml`. It freezes model and
+adapter identities where known, prompt versions, deterministic generation
+(`enable_thinking=false`, `do_sample=false`, `max_new_tokens=1536`), strict
+parsing, no repair, ontology validation, the existing exact semantic comparator,
+the five R2-03 index checksums, resume behavior, and these metrics:
+generation success, parse success, ontology validity, entity exact match,
+relation exact match, and semantic exact match.
+
+Test loading is default-closed in code. It requires both `allow_test=True` and
+the exact frozen protocol ID `r2_08_final_evaluation_v1` before the requested
+data path is read. Test results cannot be used for model selection,
+hyperparameter tuning, prompt modification, retraining, or output repair. The
+test split remains sealed until this protocol is reviewed. R2-08-01 does not
+open, count, hash, inspect, or run inference on it.
+
+Paired utilities join models by `sample_id` and report both-correct,
+first-wrong/second-correct (`n01`), first-correct/second-wrong (`n10`), and
+both-wrong counts for parse success, ontology validity, entity EM, relation EM,
+and semantic EM. They include absolute accuracy difference and a dependency-free
+two-sided exact binomial McNemar p-value. Error analysis reuses exact semantic
+diffs and categorizes missing/extra entities, wrong entity types,
+missing/extra relations, wrong relation types, wrong endpoints, parse failures,
+ontology-invalid output, and semantic mismatches. No final test result is
+claimed here.
+
+Run the next-stage dataset creation and real-tokenizer audit:
+
+```bash
+uv run --extra retrieval --extra student python \
+  scripts/prepare_student_kd_text_only_dataset.py
+
+uv run --extra retrieval --extra student python \
+  scripts/audit_student_kd_text_only.py
+```
+
+Run smoke10 on one visible Kaggle GPU; the expected optimizer-step count is 3:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run --extra student python -u \
+  scripts/train_student_kd_text_only.py \
+  --config configs/experiments/student_kd_text_only_qwen3_1_7b_v1.yaml \
+  --output-dir /kaggle/working/r2_08_text_only_kd/smoke10 \
+  --max-train-samples 10
+```
+
+Run smoke100; the expected optimizer-step count is 21:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run --extra student python -u \
+  scripts/train_student_kd_text_only.py \
+  --config configs/experiments/student_kd_text_only_qwen3_1_7b_v1.yaml \
+  --output-dir /kaggle/working/r2_08_text_only_kd/smoke100 \
+  --max-train-samples 100
+```
+
+Run the full 1,588-record ablation; the expected optimizer-step count is 300:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run --extra student python -u \
+  scripts/train_student_kd_text_only.py \
+  --config configs/experiments/student_kd_text_only_qwen3_1_7b_v1.yaml \
+  --output-dir /kaggle/working/r2_08_text_only_kd/full1588
+```
+
+These commands stop before final test access. Test-opening commands remain
+blocked until R2-08-01 is reviewed and the protocol freeze is accepted.
