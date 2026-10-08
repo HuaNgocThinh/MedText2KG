@@ -1134,3 +1134,319 @@ checkpoints, adapters, logs, and experiment manifests live under
 NumPy, PyTorch, and CUDA. Exact GPU training bits can still vary across
 hardware and kernels, so the manifests record software, hardware, revisions,
 settings, hashes, and the exact ordered sample IDs used.
+
+## Release 2 R2-07: ontology-aware Student KD foundation
+
+R2-07 keeps the R2-06 text-only experiment frozen and introduces the immutable
+`student_kd_v1` contract. Its Student input is the medical text plus an
+`OntologyContext` retrieved only from that same text. The context contains
+deterministically ordered entity types and directed relation signatures; it is
+schema guidance and is never medical evidence. Retrieval scores and retrieval
+metadata are excluded from the rendered prompt.
+
+The assistant target is the R2-05 accepted Teacher `final_teacher_output`.
+Preparation sets only `document_id` to `null`; entities, relations, properties,
+provenance, confidence values, and graph metadata remain unchanged. Gold
+GraphIR, source metadata, sample IDs, patient identifiers, hidden labels,
+Teacher metadata, semantic comparisons, and validation details are never
+rendered into the Student input. The builder reads the train split only and
+fails closed on duplicate or unknown IDs, malformed targets, text mismatch,
+non-train records, or retrieval failure. The validation and test splits are not
+inputs to KD dataset preparation, and the test split remains sealed for R2-08.
+
+Prepare a ten-record CPU smoke dataset with the existing R2-03 index:
+
+```bash
+uv run --extra retrieval --extra student python \
+  scripts/prepare_student_kd_dataset.py \
+  --limit 10
+```
+
+The defaults write
+`data/student/disease_diagnosis/student_kd_v1/train.jsonl` and
+`data/student/disease_diagnosis/student_kd_v1/manifest.json`. The manifest
+records source, retrieval configuration, and index checksums; counts; the
+planned model and seed; formatter versions; target sanitization; and the output
+SHA-256. Generated Student data remains ignored by Git.
+
+The planned fair comparison uses `Qwen/Qwen3-1.7B`, seed 42, and the same
+training, LoRA, QLoRA, checkpoint, and resume settings as R2-06. These settings
+are tracked in
+`configs/experiments/student_kd_qwen3_1_7b_v1.yaml`. No R2-07 training has been
+run.
+
+```bash
+uv run --extra student python scripts/analyze_student_kd_dataset.py \
+  --dataset data/student/disease_diagnosis/student_kd_v1/train.jsonl \
+  --manifest data/student/disease_diagnosis/student_kd_v1/manifest.json \
+  --output data/student/disease_diagnosis/student_kd_v1/token_length_statistics.json
+```
+
+R2-07-02 generated and audited all 1,588 train records using the real R2-03
+SentenceTransformer and FAISS index. The resulting deterministic JSONL has
+SHA-256
+`656da837aa7b768714ac67e2ad1f7ce94bb0160bbaabad287bbb2644cc4dbce2`;
+a second full build was byte-identical. Every record matched its accepted
+Teacher target after only `document_id` sanitization, parsed as GraphIR, passed
+ontology validation, and passed the metadata leakage audit.
+
+Real `Qwen/Qwen3-1.7B` tokenizer analysis with the training chat template and
+`enable_thinking=False` measured 677 minimum, 729.47 mean, 691 median, 790.65
+p95, 822 p99, and 1003 maximum full-sequence tokens. No sequence exceeded 1024
+or any higher audited threshold. The measured result supports keeping
+`max_seq_length: 1152`; targets require no truncation and the config remains
+unchanged. Sequence-length risk relative to the completed R2-06 experiment is
+low, but the R2-07 QLoRA path must still pass a single-T4 smoke10 before
+smoke100 or full training.
+
+### R2-07-03 ontology-aware KD training path
+
+R2-07 training has a dedicated entry point and never changes the frozen R2-06
+path. It reads only the canonical `student_kd_v1` train JSONL and verifies its
+SHA-256 before loading the model. The tokenizer renders the system and user
+messages with `add_generation_prompt=True` and the complete conversation with
+`add_generation_prompt=False`, both with `enable_thinking=False`. Training is
+allowed only when the first token sequence is an exact prefix of the second.
+
+Labels for the complete system, medical text, ontology context, and assistant
+opening header are `-100`. The entire assistant suffix is supervised, including
+the GraphIR JSON and the tokenizer's closing/end control token. This is the same
+assistant-suffix policy as R2-06. Batch padding labels are also `-100`. An empty
+assistant suffix, malformed labels, a non-null target `document_id`, an
+overlength sequence, or any silent truncation fails the run.
+
+The CPU-only preprocessing audit loads the tokenizer but no model weights:
+
+```bash
+uv run --extra student python scripts/audit_student_kd_preprocessing.py \
+  --local-files-only \
+  --output data/student/disease_diagnosis/student_kd_v1/preprocessing_audit.json
+```
+
+The completed 1,588-record audit found zero truncated, zero zero-supervision,
+and zero malformed-label records. Maximum sequence length was 1,003. Supervised
+token counts were 327 minimum, 373.27 mean, and 640 maximum; supervised
+fractions were 0.48105 minimum, 0.50968 mean, and 0.63809 maximum. The safe
+artifact contains aggregate data and the first ten sample IDs/counts, without
+medical text or target JSON.
+
+The R2-07 loader requires one visible CUDA device, uses `device_map={"": 0}`
+and a concrete runtime dtype, and keeps 4-bit NF4 double quantization. It reuses
+the native-BF16 hardware helper, so a Tesla T4 resolves to FP16 even when a
+PyTorch build reports emulated BF16 support. All seven configured LoRA module
+suffixes must match before Trainer creation. The manifest records those match
+counts plus trainable and total parameter counts.
+
+For a fresh Kaggle environment, use this bootstrap cell. It removes only the
+reconstructable virtual environment, not data, artifacts, or training outputs:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+export UV_LINK_MODE=copy
+export CUDA_VISIBLE_DEVICES=0
+export PYTHONUNBUFFERED=1
+
+rm -rf .venv
+uv sync --extra student
+uv pip install --python .venv/bin/python wrapt
+```
+
+Run the first deterministic ten records on a single Kaggle T4 with:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+export CUDA_VISIBLE_DEVICES=0
+export PYTHONUNBUFFERED=1
+
+time uv run --extra student python -u scripts/train_student_kd.py \
+  --config configs/experiments/student_kd_qwen3_1_7b_v1.yaml \
+  --output-dir /kaggle/working/r2_07_training/smoke10 \
+  --max-train-samples 10
+```
+
+Ten samples produce five dataloader batches per epoch. With accumulation 8,
+Trainer performs one optimizer update per epoch and three updates over three
+epochs. Therefore smoke10 cannot reach the unchanged save interval of 10 and
+cannot produce `checkpoint-10`. It validates the full training/adapter path,
+while real checkpoint restoration is deferred to the later smoke100 gate.
+
+Inspect smoke10 without printing training examples:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+OUT=/kaggle/working/r2_07_training/smoke10
+test -s "$OUT/adapter/adapter_config.json"
+test -s "$OUT/adapter/adapter_model.safetensors"
+test -s "$OUT/training_statistics.json"
+test -s "$OUT/experiment_manifest.json"
+test -s "$OUT/training_run_manifest.json"
+find "$OUT/checkpoints" -maxdepth 1 -type d -name 'checkpoint-*' -print 2>/dev/null || true
+uv run --extra student python - "$OUT" <<'PY'
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+stats = json.loads((root / "training_statistics.json").read_text())
+run = json.loads((root / "training_run_manifest.json").read_text())
+final = json.loads((root / "experiment_manifest.json").read_text())
+print(json.dumps({
+    "global_step": stats["global_step"],
+    "expected_optimizer_steps": stats["expected_optimizer_steps"],
+    "epoch": stats["epoch"],
+    "train_loss": stats["train_loss"],
+    "dtype": final["dtype"],
+    "dataset_sha256": run["dataset_sha256"],
+    "max_train_samples": run["max_train_samples"],
+    "max_seq_length": run["max_seq_length"],
+    "masking_policy": run["masking_policy"],
+    "target_only_supervision": run["target_only_supervision"],
+    "truncation_count": run["preprocessing"]["truncation_count"],
+}, indent=2, sort_keys=True))
+PY
+du -sh "$OUT"
+```
+
+Do not pass `--resume` to smoke10 after it completes because no checkpoint can
+exist. Once smoke100 is authorized and has written a complete checkpoint, its
+native Trainer resume command will be:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+export CUDA_VISIBLE_DEVICES=0
+export PYTHONUNBUFFERED=1
+
+time uv run --extra student python -u scripts/train_student_kd.py \
+  --config configs/experiments/student_kd_qwen3_1_7b_v1.yaml \
+  --output-dir /kaggle/working/r2_07_training/smoke100 \
+  --max-train-samples 100 \
+  --resume
+```
+
+Resume compares the dataset/config hashes, ordered sample digest, maximum sample
+limit, model and tokenizer/chat-template identity, prompt/masking policy,
+training and LoRA/QLoRA settings, dtype, checkpoint policy, and resolved output
+directory. It then calls `trainer.train(resume_from_checkpoint=...)` without
+disabling Trainer's deterministic data skipping.
+
+### R2-07-04 ontology-aware validation inference
+
+R2-07 inference has a dedicated validation-only entry point. For each canonical
+sample it passes exactly `sample.text` to the frozen R2-03 retriever, then calls
+`build_student_kd_messages(sample.text, ontology_context)`. The existing
+`student_kd_v1` renderer supplies medical text plus schema guidance; retrieval
+scores and trace metadata are not rendered. Gold, source metadata, sample ID,
+Teacher output, semantic comparisons, and evaluation results never enter the
+model prompt. The sample ID remains prediction trace metadata only.
+
+The Qwen chat template receives the two system/user messages with
+`add_generation_prompt=True` and `enable_thinking=False`. Generation is frozen
+at `do_sample=False` and `max_new_tokens=1536`, without temperature, top-p, or
+top-k settings. Output must pass the existing strict Student GraphIR parser as
+exactly one JSON object. Arrays, Markdown fences, surrounding prose, reasoning,
+aliases, and malformed GraphIR are recorded as `parse_error`; no repair or
+normalization is attempted.
+
+The inference manifest records the validation SHA, ordered sample digest,
+prompt and ontology-rendering versions, retrieval-config SHA, all five R2-03
+index checksums, model/tokenizer revision, adapter config/weight checksums,
+runtime dtype, and generation settings. These values participate in resume
+compatibility. Every completed status, including `parse_error`, is atomically
+checkpointed and skipped on resume.
+
+The local CPU-only prompt audit uses real SentenceTransformer/FAISS retrieval
+without loading Qwen weights:
+
+```bash
+uv run --extra retrieval --extra student python \
+  scripts/audit_student_kd_inference_inputs.py --limit 5
+```
+
+It verified the first five canonical validation IDs as
+`disease_diagnosis:2`, `disease_diagnosis:7`, `disease_diagnosis:20`,
+`disease_diagnosis:24`, and `disease_diagnosis:41`. All five retrievals and
+prompt constructions succeeded with no duplicate or sample-ID leakage.
+
+Run smoke100-adapter inference on those five samples in Kaggle:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+export CUDA_VISIBLE_DEVICES=0
+export PYTHONUNBUFFERED=1
+
+uv run --extra retrieval --extra student python -u \
+  scripts/run_student_kd_inference.py \
+  --model Qwen/Qwen3-1.7B \
+  --adapter /kaggle/working/r2_07_training/smoke100/adapter \
+  --split validation \
+  --limit 5 \
+  --max-new-tokens 1536 \
+  --output data/student/experiments/r2_07/smoke100_validation5_predictions.jsonl \
+  --manifest-output data/student/experiments/r2_07/smoke100_validation5_manifest.json
+```
+
+The first run must not use `--resume`. Inspect trace IDs, statuses, and actual
+output token counts without printing clinical text or raw model output:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+PRED=data/student/experiments/r2_07/smoke100_validation5_predictions.jsonl
+
+uv run --extra retrieval --extra student python - "$PRED" <<'PY'
+from collections import Counter
+import sys
+
+from medtext2kg.student.evaluation import load_predictions_jsonl
+
+rows = list(load_predictions_jsonl(sys.argv[1]))
+ids = [row.sample_id for row in rows]
+counts = Counter(ids)
+tokens = [row.output_token_count for row in rows if row.output_token_count is not None]
+print({
+    "records": len(rows),
+    "unique_ids": len(counts),
+    "duplicates": sum(count - 1 for count in counts.values() if count > 1),
+    "statuses": dict(sorted(Counter(row.status.value for row in rows).items())),
+    "min_output_tokens": min(tokens) if tokens else None,
+    "max_output_tokens": max(tokens) if tokens else None,
+    "output_tokens_gte_1536": sum(count >= 1536 for count in tokens),
+    "sample_ids": ids,
+})
+PY
+```
+
+Create an exact byte-preserving five-row evaluator dataset and use the existing
+validation evaluator only after generation finishes:
+
+```bash
+%%bash
+set -euo pipefail
+cd /kaggle/working/MedText2KG
+
+uv run --extra student python scripts/create_validation_subset.py \
+  --input data/processed/disease_diagnosis/validation.jsonl \
+  --output /kaggle/working/r2_07_validation5.jsonl \
+  --limit 5
+
+uv run --extra student python scripts/evaluate_student_predictions.py \
+  --split validation \
+  --dataset /kaggle/working/r2_07_validation5.jsonl \
+  --predictions data/student/experiments/r2_07/smoke100_validation5_predictions.jsonl \
+  --output data/student/experiments/r2_07/smoke100_validation5_metrics.json
+```
+
+If inference is interrupted, rerun the identical inference command with
+`--resume`. The validation5 sanity run does not establish final model quality;
+full 208-sample validation and the sealed test split remain outside R2-07-04.
