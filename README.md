@@ -1551,3 +1551,50 @@ CUDA_VISIBLE_DEVICES=0 uv run --extra student python -u \
 
 These commands stop before final test access. Test-opening commands remain
 blocked until R2-08-01 is reviewed and the protocol freeze is accepted.
+
+### R2-08-02 Model B validation inference
+
+Model B now has a validation-only inference path:
+
+```text
+DatasetSample.text
+    -> student_kd_text_only_v1
+    -> Qwen chat template
+    -> Qwen/Qwen3-1.7B + frozen text-only KD adapter
+    -> deterministic generation
+    -> strict GraphIR parser
+    -> OntologyValidator
+    -> atomic StudentPrediction checkpoint
+```
+
+The prompt builder receives exactly `sample.text`; Model B does not instantiate
+an ontology retriever or record ontology-index identity. Generation is frozen at
+`enable_thinking=false`, `do_sample=false`, and `max_new_tokens=1536`, with no
+sampling-only arguments and no repair path. The adapter loader fails closed
+unless `adapter_config.json` and `adapter_model.safetensors` match the frozen
+Model B SHA-256 values recorded in the final protocol.
+
+The inference manifest records experiment, base-model and resolved revision,
+tokenizer revision and chat-template hash, adapter hashes, validation-dataset
+hash, ordered selected-ID digest, runtime dtype, prompt/formatter versions,
+generation settings, output path, and progress. Every completed status is an
+atomic checkpoint and is skipped on resume. Duplicate or unknown persisted IDs
+and incompatible resume identities fail closed.
+
+The CLI accepts validation only and rejects the canonical sealed `test.jsonl`
+path before reading it:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run --extra student python -u \
+  scripts/run_student_kd_text_only_inference.py \
+  --model Qwen/Qwen3-1.7B \
+  --adapter /kaggle/working/r2_08_text_only_kd/full1588/adapter \
+  --split validation \
+  --limit 5 \
+  --max-new-tokens 1536 \
+  --output data/student/experiments/r2_08/model_b_validation5_predictions.jsonl \
+  --manifest-output data/student/experiments/r2_08/model_b_validation5_manifest.json
+```
+
+This validation run is intended for Kaggle. Local development uses fake model,
+tokenizer, PEFT, and CUDA objects and does not load Qwen weights or run inference.
