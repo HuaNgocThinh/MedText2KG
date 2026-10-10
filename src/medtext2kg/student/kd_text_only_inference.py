@@ -57,6 +57,12 @@ def build_student_kd_text_only_inference_messages(
 class StudentKDTextOnlyInferenceEngine:
     """Generate strict GraphIR without retrieval or output repair."""
 
+    final_prompt_version = STUDENT_KD_TEXT_ONLY_PROMPT_VERSION
+    final_input_contract = "medical_text_only"
+    final_uses_ontology_retrieval = False
+    final_parser = "strict_graph_ir"
+    final_repair = False
+
     def __init__(
         self,
         *,

@@ -1598,3 +1598,86 @@ CUDA_VISIBLE_DEVICES=0 uv run --extra student python -u \
 
 This validation run is intended for Kaggle. Local development uses fake model,
 tokenizer, PEFT, and CUDA objects and does not load Qwen weights or run inference.
+
+### R2-08-03 final test orchestration and paired analysis
+
+The final runner keeps the canonical test split sealed by default. Both `run`
+and `analyze` require `--allow-test` plus the exact protocol ID
+`r2_08_final_evaluation_v1` before the test path is opened or hashed. The three
+existing validation engines remain validation-only; an authorized adapter gives
+each engine a minimal sample containing only the canonical trace ID and medical
+text. Gold GraphIR and source metadata never enter inference, and each engine
+continues to call its existing frozen prompt builder, strict parser, and
+ontology validator without repair.
+
+Run A, B, and C separately so each model has independent atomic checkpoints and
+resume state. Replace only the three adapter locations with the mounted frozen
+artifacts whose hashes appear in the protocol:
+
+```bash
+export CUDA_VISIBLE_DEVICES=0
+export PYTHONUNBUFFERED=1
+
+uv run --extra retrieval --extra student python -u \
+  scripts/run_r2_08_final_test.py run \
+  --allow-test \
+  --protocol-id r2_08_final_evaluation_v1 \
+  --model-label A \
+  --adapter /kaggle/input/r2-08-frozen-models/model_a_adapter
+
+uv run --extra retrieval --extra student python -u \
+  scripts/run_r2_08_final_test.py run \
+  --allow-test \
+  --protocol-id r2_08_final_evaluation_v1 \
+  --model-label B \
+  --adapter /kaggle/input/r2-08-frozen-models/model_b_adapter
+
+uv run --extra retrieval --extra student python -u \
+  scripts/run_r2_08_final_test.py run \
+  --allow-test \
+  --protocol-id r2_08_final_evaluation_v1 \
+  --model-label C \
+  --adapter /kaggle/input/r2-08-frozen-models/model_c_adapter \
+  --retrieval-config configs/ontology_retrieval.yaml \
+  --ontology-index data/processed/ontology_index
+```
+
+The default input is `data/processed/disease_diagnosis/test.jsonl`; the default
+output directory is `data/student/experiments/r2_08/final_test`. A pre-existing
+prediction, manifest, or metrics artifact is never reset implicitly. Resume an
+interrupted model by rerunning its identical command with `--resume`. Resume
+compatibility covers protocol, adapter, prompt/input contract, generation
+settings, tokenizer/model identity, dataset hash and ordered-ID digest, runtime
+dtype, paths, seed, and the frozen ontology index for C. Every prior terminal
+status, including parse and ontology failures, is preserved.
+
+After all three runs finish, compute aligned metrics and paired statistics:
+
+```bash
+uv run --extra retrieval --extra student python -u \
+  scripts/run_r2_08_final_test.py analyze \
+  --allow-test \
+  --protocol-id r2_08_final_evaluation_v1
+```
+
+Analysis requires each prediction file to contain every canonical test ID
+exactly once and in canonical order, and requires A/B/C order to match. It
+writes per-model metrics plus `final_comparison.json`. For A vs B, B vs C, and
+A vs C, the summary contains paired results for parse success, ontology
+validity, entity exact match, relation exact match, and semantic exact match.
+Each result contains the 2x2 paired contingency, right-minus-left absolute
+accuracy delta, and dependency-free exact two-sided McNemar p-value. Zero
+discordant pairs produce `p=1.0`; equal perfect models do not receive an
+invented significance claim.
+
+Finally, hash the ten generated model/comparison artifacts without reopening
+the test dataset:
+
+```bash
+uv run --extra retrieval --extra student python -u \
+  scripts/run_r2_08_final_test.py integrity
+```
+
+This writes `artifact_integrity.json`. Test metrics remain final reporting only:
+the protocol forbids model selection, prompt changes, hyperparameter tuning,
+retraining, and output repair based on test observations.
