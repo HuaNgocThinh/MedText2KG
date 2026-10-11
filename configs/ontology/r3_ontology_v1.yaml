@@ -1,0 +1,143 @@
+ontology_id: r3_ontology_v1
+schema_version: 1
+version: "3.0.0"
+description: "Release 3 ontology v1 for harder graph extraction benchmarks"
+
+backward_compatibility:
+  r2_default_ontology_unchanged: true
+  r2_entity_types_preserved: true
+  r2_relation_types_preserved: true
+
+gold_graph_ir_policy:
+  text_supported_facts_only: true
+  external_clinical_inference_allowed: false
+  infer_test_indication_allowed: false
+  infer_drug_treatment_allowed: false
+  negated_findings_are_positive: false
+  historical_diagnoses_are_current: false
+  uncertain_diagnoses_are_confirmed: false
+  conflicting_information_requires_adjudication: true
+  meaning_altering_requires_own_gold: true
+
+entity_types:
+  - name: Patient
+    description: "The patient whose explicitly stated clinical facts are represented."
+    properties:
+      - name: patient_id
+        type: string
+        required: true
+  - name: Disease
+    description: "An explicitly stated disease or diagnosis."
+    properties:
+      - name: concept_id
+        type: string
+        required: false
+      - name: name
+        type: string
+        required: true
+      - name: surface_form
+        type: string
+        required: false
+  - name: Drug
+    description: "An explicitly stated medication or drug."
+    properties:
+      - name: concept_id
+        type: string
+        required: false
+      - name: name
+        type: string
+        required: true
+      - name: surface_form
+        type: string
+        required: false
+  - name: Symptom
+    description: "An explicitly stated symptom or clinical finding."
+    properties:
+      - name: concept_id
+        type: string
+        required: false
+      - name: name
+        type: string
+        required: true
+      - name: surface_form
+        type: string
+        required: false
+  - name: Test
+    description: "An explicitly stated diagnostic or clinical test."
+    properties:
+      - name: concept_id
+        type: string
+        required: false
+      - name: name
+        type: string
+        required: true
+      - name: surface_form
+        type: string
+        required: false
+
+relation_types:
+  - name: HAS_DISEASE
+    description: "The patient has the explicitly stated disease."
+    domain: Patient
+    range: Disease
+    properties: &common_relation_properties
+      - name: confidence
+        type: float
+        required: false
+      - name: negated
+        type: boolean
+        required: true
+        default: false
+      - name: temporal
+        type: string
+        required: false
+      - name: provenance
+        type: object
+        required: false
+  - name: HAS_SYMPTOM
+    description: "The patient has the explicitly stated symptom."
+    domain: Patient
+    range: Symptom
+    properties: *common_relation_properties
+  - name: TAKES
+    description: "The patient explicitly takes the drug."
+    domain: Patient
+    range: Drug
+    properties:
+      - name: confidence
+        type: float
+        required: false
+      - name: negated
+        type: boolean
+        required: true
+        default: false
+      - name: temporal
+        type: string
+        required: false
+      - name: provenance
+        type: object
+        required: false
+      - name: dose
+        type: number
+        required: false
+      - name: unit
+        type: string
+        required: false
+      - name: frequency
+        type: string
+        required: false
+  - name: TREATS
+    description: "The text explicitly links the drug to treatment of the disease."
+    domain: Drug
+    range: Disease
+    properties: *common_relation_properties
+  - name: UNDERWENT_TEST
+    description: "The patient explicitly underwent the test."
+    domain: Patient
+    range: Test
+    properties: *common_relation_properties
+  - name: INDICATES
+    description: "The text explicitly states that the test indicates the disease."
+    domain: Test
+    range: Disease
+    properties: *common_relation_properties
