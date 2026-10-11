@@ -73,6 +73,12 @@ def select_inference_runtime(torch_module: Any) -> StudentInferenceRuntime:
 class StudentInferenceEngine:
     """Generate strict GraphIR with one prompt shared by zero-shot and adapter runs."""
 
+    final_prompt_version = STUDENT_SFT_PROMPT_VERSION
+    final_input_contract = "medical_text_only"
+    final_uses_ontology_retrieval = False
+    final_parser = "strict_graph_ir"
+    final_repair = False
+
     def __init__(
         self,
         *,
@@ -80,6 +86,7 @@ class StudentInferenceEngine:
         tokenizer: Any,
         validator: OntologyValidator | None = None,
         max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
+        runtime_dtype: str = "unknown",
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         if max_new_tokens <= 0:
@@ -88,6 +95,7 @@ class StudentInferenceEngine:
         self.tokenizer = tokenizer
         self.validator = validator or OntologyValidator(load_ontology())
         self.max_new_tokens = max_new_tokens
+        self.runtime_dtype = runtime_dtype
         self._clock = clock
 
     @classmethod
@@ -123,7 +131,12 @@ class StudentInferenceEngine:
                 ) from exc
             model = PeftModel.from_pretrained(model, str(adapter_path))
         model.eval()
-        return cls(model=model, tokenizer=tokenizer, max_new_tokens=max_new_tokens)
+        return cls(
+            model=model,
+            tokenizer=tokenizer,
+            max_new_tokens=max_new_tokens,
+            runtime_dtype=runtime.dtype_name,
+        )
 
     def predict(self, sample: DatasetSample) -> StudentPrediction:
         if sample.split != "validation":

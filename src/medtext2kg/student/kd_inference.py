@@ -85,6 +85,12 @@ def build_student_kd_inference_messages(
 class StudentKDInferenceEngine:
     """Generate strict GraphIR from medical text plus retrieved schema guidance."""
 
+    final_prompt_version = STUDENT_KD_PROMPT_VERSION
+    final_input_contract = "medical_text_plus_ontology_context"
+    final_uses_ontology_retrieval = True
+    final_parser = "strict_graph_ir"
+    final_repair = False
+
     def __init__(
         self,
         *,

@@ -9,9 +9,9 @@ models:
     base_model: Qwen/Qwen3-1.7B
     adapter:
       identifier: r2_06_direct_sft_frozen_adapter
-      status: frozen_checksums_pending
-      adapter_config_sha256: null
-      adapter_model_sha256: null
+      status: frozen
+      adapter_config_sha256: 65c4b1da6cec6cf8645a52abe2aefe4c8cc3394e003f6d15dd065cc2c56ec0eb
+      adapter_model_sha256: 520146af0f59e6a6c668956c802c4819babcd0340a46d180c700a031279e560b
     training_dataset_version: student_sft_v1
     training_dataset_sha256: c5506daf4cb9770f2a6012b18f4cfd354d4240ce99c18c198712a167f9bbe3e8
     prompt_version: student_sft_v1
@@ -27,13 +27,13 @@ models:
 
   - label: B
     terminology: Text-only response-level KD
-    release_identity: r2_08_text_only_kd_ablation_pending_training
+    release_identity: r2_08_text_only_kd_frozen_adapter
     base_model: Qwen/Qwen3-1.7B
     adapter:
-      identifier: r2_08_text_only_kd_ablation_pending_training
-      status: pending_training
-      adapter_config_sha256: null
-      adapter_model_sha256: null
+      identifier: r2_08_text_only_kd_frozen_adapter
+      status: frozen
+      adapter_config_sha256: e994bacad858cf1b2bdb0416eeaf953d1dbc8f6f11f32799d89618be29813673
+      adapter_model_sha256: 099041fbd77bc5c42289991f4117483750743e9738f4aacb54b6465159b9117b
     training_dataset_version: student_kd_text_only_v1
     training_dataset_sha256: 8a9d110fb63044fa54cfb34349e20001c6a07c6909dcac7d0d2740bb6cee0560
     prompt_version: student_kd_text_only_v1

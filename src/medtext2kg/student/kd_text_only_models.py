@@ -7,6 +7,7 @@ from typing import Any, Literal, Self
 from pydantic import Field, field_validator, model_validator
 
 from medtext2kg.student.kd_models import (
+    StudentKDAdapterIdentity,
     StudentKDNumericSummary,
     StudentKDParameterAudit,
     StudentKDTokenizerIdentity,
@@ -169,3 +170,63 @@ class StudentKDTextOnlyTrainingManifest(StudentModel):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("created_at must be timezone-aware")
         return value
+
+
+class StudentKDTextOnlyInferenceManifest(StudentModel):
+    """Crash-safe frozen identity and progress for Model B validation inference."""
+
+    schema_version: Literal[1] = 1
+    phase: Literal["r2_08_02_text_only_kd_inference"] = "r2_08_02_text_only_kd_inference"
+    experiment_id: str = Field(min_length=1)
+    git_commit: str | None = None
+    model_name: Literal["Qwen/Qwen3-1.7B"] = "Qwen/Qwen3-1.7B"
+    model_revision: str | None = None
+    requested_model_revision: str | None = None
+    tokenizer: StudentKDTokenizerIdentity
+    adapter: StudentKDAdapterIdentity
+    runtime_dtype: str = Field(min_length=1)
+    prompt_version: Literal["student_kd_text_only_v1"] = "student_kd_text_only_v1"
+    formatter_version: Literal["student_kd_text_only_formatter_v1"] = (
+        "student_kd_text_only_formatter_v1"
+    )
+    dataset_split: Literal["validation"] = "validation"
+    sample_count: int = Field(gt=0)
+    selected_sample_ids_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    generation_settings: dict[str, Any]
+    seed: int
+    hardware: dict[str, Any]
+    versions: dict[str, Any]
+    dataset_hashes: dict[str, str]
+    prediction_output_path: str = Field(min_length=1)
+    total_input_samples: int = Field(gt=0)
+    completed_count: int = Field(ge=0)
+    remaining_count: int = Field(ge=0)
+    resumed: bool = False
+    skipped_existing_count: int = Field(default=0, ge=0)
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def require_inference_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("created_at must be timezone-aware")
+        return value
+
+    @model_validator(mode="after")
+    def validate_inference_contract(self) -> Self:
+        if self.sample_count != self.total_input_samples:
+            raise ValueError("sample_count must equal total_input_samples")
+        if self.completed_count + self.remaining_count != self.total_input_samples:
+            raise ValueError("completed_count + remaining_count must equal total_input_samples")
+        if self.skipped_existing_count > self.completed_count:
+            raise ValueError("skipped_existing_count cannot exceed completed_count")
+        expected_generation = {
+            "do_sample": False,
+            "max_new_tokens": 1536,
+            "enable_thinking": False,
+        }
+        if self.generation_settings != expected_generation:
+            raise ValueError("Model B generation settings violate the frozen protocol")
+        if set(self.dataset_hashes) != {"validation"}:
+            raise ValueError("Model B inference manifest must identify validation only")
+        return self
