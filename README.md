@@ -23,6 +23,8 @@ dataset foundation, leakage-safe splits, ontology retrieval, and Teacher
 distillation dataset generation and deterministic filtering without changing
 the Release 1 runtime pipeline or ontology.
 
+- [Release 2 Final Report](docs/releases/R2_FINAL_REPORT.md)
+
 ## Release 1 architecture
 
 ```mermaid
