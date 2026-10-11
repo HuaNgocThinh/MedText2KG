@@ -12,6 +12,7 @@ from medtext2kg.llm.base import (
     LLMProvider,
     TeacherConfigurationError,
     TeacherConnectionError,
+    TeacherGraphValidationError,
     TeacherOutputError,
     TeacherProviderError,
     TeacherProviderHTTPError,
@@ -186,6 +187,11 @@ def test_openai_compatible_provider_sends_json_mode_request_with_timeout():
     response = http_response(
         {
             "model": "compatible-model",
+            "usage": {
+                "prompt_tokens": 120,
+                "completion_tokens": 45,
+                "total_tokens": 165,
+            },
             "choices": [
                 {
                     "finish_reason": "stop",
@@ -208,6 +214,9 @@ def test_openai_compatible_provider_sends_json_mode_request_with_timeout():
 
     assert completion.content == graph_json()
     assert completion.model == "compatible-model"
+    assert completion.input_tokens == 120
+    assert completion.output_tokens == 45
+    assert completion.total_tokens == 165
     call_kwargs = http_client.post.call_args.kwargs
     assert http_client.post.call_args.args == ("https://llm.example.test/v1/chat/completions",)
     assert call_kwargs["timeout"] == 12.5
@@ -217,11 +226,160 @@ def test_openai_compatible_provider_sends_json_mode_request_with_timeout():
     assert call_kwargs["json"]["messages"][1]["role"] == "user"
 
 
+def test_openai_compatible_provider_sends_provider_neutral_json_schema_when_requested():
+    response = http_response(
+        {
+            "model": "compatible-model",
+            "choices": [{"finish_reason": "stop", "message": {"content": graph_json()}}],
+        }
+    )
+    http_client = MagicMock(spec=httpx.Client)
+    http_client.post.return_value = response
+    provider = OpenAICompatibleProvider(
+        base_url="https://llm.example.test/v1",
+        api_key="key",
+        model="compatible-model",
+        http_client=http_client,
+    )
+    schema = GraphIR.model_json_schema()
+    request = completion_request().model_copy(
+        update={"response_schema": schema, "response_schema_name": "graph_ir"}
+    )
+
+    provider.complete(request)
+
+    assert http_client.post.call_args.kwargs["json"]["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "graph_ir", "strict": True, "schema": schema},
+    }
+
+
+def test_provider_internal_gemini_extra_content_is_not_returned_as_supervision():
+    response = http_response(
+        {
+            "model": "gemini-compatible-model",
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {
+                        "content": graph_json(),
+                        "extra_content": {
+                            "google": {"thought_signature": "provider-private-signature"}
+                        },
+                    },
+                }
+            ],
+        }
+    )
+    http_client = MagicMock(spec=httpx.Client)
+    http_client.post.return_value = response
+    provider = OpenAICompatibleProvider(
+        base_url="https://llm.example.test/v1",
+        api_key="key",
+        model="gemini-compatible-model",
+        http_client=http_client,
+    )
+
+    completion = provider.complete(completion_request())
+
+    assert completion.content == graph_json()
+    assert "thought_signature" not in completion.model_dump_json()
+    assert "provider-private-signature" not in completion.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("entity", "relation", "expected_paths"),
+    [
+        (
+            {
+                "id": "symptom_1",
+                "type": "Symptom",
+                "text": "SECRET_CLINICAL_VALUE",
+            },
+            {
+                "type": "HAS_SYMPTOM",
+                "source": "patient_1",
+                "target": "symptom_1",
+            },
+            ("$.entities[1].text", "$.relations[0].relation", "$.relations[0].type"),
+        ),
+        (
+            {
+                "id": "symptom_1",
+                "type": "Symptom",
+                "name": "SECRET_CLINICAL_VALUE",
+            },
+            {
+                "type": "HAS_SYMPTOM",
+                "source_id": "patient_1",
+                "target_id": "symptom_1",
+            },
+            (
+                "$.entities[1].name",
+                "$.relations[0].source",
+                "$.relations[0].relation",
+                "$.relations[0].target",
+                "$.relations[0].source_id",
+                "$.relations[0].target_id",
+            ),
+        ),
+    ],
+)
+def test_real_gemini_alias_patterns_fail_with_safe_field_diagnostics(
+    entity,
+    relation,
+    expected_paths,
+):
+    payload = {
+        "document_id": None,
+        "entities": [
+            {"id": "patient_1", "type": "Patient", "properties": {}},
+            entity,
+        ],
+        "relations": [relation],
+        "metadata": {},
+    }
+
+    with pytest.raises(TeacherGraphValidationError) as exc_info:
+        TeacherLLM.parse_graph(json.dumps(payload))
+
+    message = str(exc_info.value)
+    assert "does not match Graph IR" in message
+    assert all(path in message for path in expected_paths)
+    assert "missing" in message
+    assert "extra_forbidden" in message
+    assert "SECRET_CLINICAL_VALUE" not in message
+
+
+def test_graph_validation_error_reports_expected_type_without_echoing_input():
+    payload = json.loads(graph_json())
+    payload["relations"][0]["source"] = {"secret": "SECRET_CLINICAL_VALUE"}
+
+    with pytest.raises(TeacherGraphValidationError) as exc_info:
+        TeacherLLM.parse_graph(json.dumps(payload))
+
+    message = str(exc_info.value)
+    assert "$.relations[0].source" in message
+    assert "valid string" in message
+    assert "string_type" in message
+    assert "SECRET_CLINICAL_VALUE" not in message
+
+
 def test_non_success_response_raises_sanitized_error():
     response = http_response(
-        {"error": {"message": "request failed"}},
+        {
+            "error": {
+                "code": 429,
+                "status": "RESOURCE_EXHAUSTED",
+                "message": (
+                    "request failed for never-log-this-key; Authorization: Bearer another-secret; "
+                    "api_key=third-secret"
+                ),
+                "provider_internal": "not persisted",
+            }
+        },
         status_code=429,
-        headers={"x-request-id": "request-123"},
+        headers={"x-request-id": "request-123", "Retry-After": "6"},
     )
     http_client = MagicMock(spec=httpx.Client)
     http_client.post.return_value = response
@@ -237,8 +395,17 @@ def test_non_success_response_raises_sanitized_error():
 
     assert exc_info.value.status_code == 429
     assert exc_info.value.request_id == "request-123"
+    assert exc_info.value.retry_after_seconds == 6.0
+    assert exc_info.value.response_error == {
+        "code": 429,
+        "status": "RESOURCE_EXHAUSTED",
+        "message": "request failed for [REDACTED]; [REDACTED]; api_key=[REDACTED]",
+    }
     assert "never-log-this-key" not in str(exc_info.value)
     assert "request failed" not in str(exc_info.value)
+    assert "another-secret" not in json.dumps(exc_info.value.response_error)
+    assert "third-secret" not in json.dumps(exc_info.value.response_error)
+    assert "Authorization" not in json.dumps(exc_info.value.response_error)
 
 
 def test_connection_error_is_wrapped_without_credentials():

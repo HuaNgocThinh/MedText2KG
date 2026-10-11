@@ -1,9 +1,13 @@
+# =========================
 # Python
+# =========================
+
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
+
 build/
 develop-eggs/
 dist/
@@ -17,41 +21,84 @@ sdist/
 var/
 wheels/
 share/python-wheels/
+
 *.egg-info/
 .installed.cfg
 *.egg
 
+
+# =========================
 # Virtual Environment
+# =========================
+
 .venv/
 venv/
 ENV/
 env/
 
+
+# =========================
 # Environment variables
+# =========================
+
 .env
 .env.local
 
+
+# =========================
 # Testing & Linting
+# =========================
+
 .pytest_cache/
 .coverage
 htmlcov/
 .ruff_cache/
 .mypy_cache/
 
+
+# =========================
+# Dataset
+# =========================
+
+# Never commit raw datasets
+/data/raw/**
+
+# Allow optional placeholder
+!/data/raw/.gitkeep
+
+
+# =========================
 # Neo4j local data
+# =========================
+
 data/neo4j/
 
+
+# =========================
 # macOS
+# =========================
+
 .DS_Store
 .AppleDouble
 .LSOverride
 ._*
 
+
+# =========================
 # IDE & Editors
+# =========================
+
 .vscode/
 .idea/
 *.swp
 *.swo
 
-# Init files
-__init__.py
+/data/processed/**
+!/data/processed/.gitkeep
+
+# Generated Teacher distillation records can contain clinical text and cost metadata.
+/data/distillation/**
+
+# Generated R2-06 datasets, predictions, manifests, checkpoints, and adapters.
+/data/student/**
+/outputs/**

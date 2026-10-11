@@ -1,6 +1,10 @@
 """Medical Teacher LLM orchestration and OpenAI-compatible HTTP provider."""
 
 import json
+import math
+import re
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from types import TracebackType
 from typing import Any, Self
 
@@ -72,6 +76,16 @@ class OpenAICompatibleProvider(LLMProvider):
         if self._closed:
             raise RuntimeError("Teacher provider is closed")
 
+        response_format: dict[str, Any] = {"type": "json_object"}
+        if request.response_schema is not None:
+            response_format = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": request.response_schema_name,
+                    "strict": True,
+                    "schema": request.response_schema,
+                },
+            }
         payload = {
             "model": self.model,
             "messages": [
@@ -80,7 +94,7 @@ class OpenAICompatibleProvider(LLMProvider):
             ],
             "temperature": request.temperature,
             "max_tokens": request.max_tokens,
-            "response_format": {"type": "json_object"},
+            "response_format": response_format,
         }
         try:
             response = self._http_client.post(
@@ -99,9 +113,74 @@ class OpenAICompatibleProvider(LLMProvider):
 
         if not 200 <= response.status_code < 300:
             request_id = response.headers.get("x-request-id")
-            raise TeacherProviderHTTPError(response.status_code, request_id=request_id)
+            retry_after = response.headers.get("Retry-After") or response.headers.get("retry-after")
+            raise TeacherProviderHTTPError(
+                response.status_code,
+                request_id=request_id,
+                retry_after_seconds=self._parse_retry_after(retry_after),
+                response_error=self._safe_response_error(response),
+            )
 
         return self._parse_response(response)
+
+    @staticmethod
+    def _parse_retry_after(value: str | None) -> float | None:
+        """Parse Retry-After delta seconds or an HTTP date into a non-negative delay."""
+        if value is None or not value.strip():
+            return None
+        try:
+            seconds = float(value)
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            seconds = (retry_at - datetime.now(timezone.utc)).total_seconds()
+        if not math.isfinite(seconds):
+            return None
+        return max(0.0, seconds)
+
+    def _safe_response_error(
+        self,
+        response: httpx.Response,
+    ) -> dict[str, str | int | float | bool] | None:
+        """Keep only allowlisted scalar error fields and redact credential-like text."""
+        try:
+            payload = response.json()
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        error = payload.get("error")
+        if isinstance(error, str):
+            return {"message": self._redact_provider_text(error)}
+        if not isinstance(error, dict):
+            return None
+
+        safe_error: dict[str, str | int | float | bool] = {}
+        for key in ("code", "status", "type", "message"):
+            value = error.get(key)
+            if isinstance(value, str):
+                safe_error[key] = self._redact_provider_text(value)
+            elif type(value) in (int, float, bool):
+                safe_error[key] = value
+        return safe_error or None
+
+    def _redact_provider_text(self, value: str) -> str:
+        redacted = value.replace(self._api_key, "[REDACTED]") if self._api_key else value
+        redacted = re.sub(
+            r"(?i)authorization\s*[:=]\s*bearer\s+[^\s,;]+",
+            "[REDACTED]",
+            redacted,
+        )
+        redacted = re.sub(
+            r"(?i)\b(api[-_ ]?key|access[-_ ]?token|secret|password)\s*[:=]\s*[^\s,;]+",
+            r"\1=[REDACTED]",
+            redacted,
+        )
+        return redacted[:1000]
 
     @staticmethod
     def _parse_response(response: httpx.Response) -> CompletionResponse:
@@ -132,10 +211,23 @@ class OpenAICompatibleProvider(LLMProvider):
             raise TeacherProviderError("Teacher provider returned empty completion content")
 
         model = data.get("model")
+        usage = data.get("usage")
+        usage = usage if isinstance(usage, dict) else {}
+
+        def token_count(*keys: str) -> int | None:
+            for key in keys:
+                value = usage.get(key)
+                if type(value) is int and value >= 0:
+                    return value
+            return None
+
         return CompletionResponse(
             content=content,
             model=model if isinstance(model, str) else None,
             finish_reason=finish_reason if isinstance(finish_reason, str) else None,
+            input_tokens=token_count("prompt_tokens", "input_tokens"),
+            output_tokens=token_count("completion_tokens", "output_tokens"),
+            total_tokens=token_count("total_tokens"),
         )
 
     def close(self) -> None:
@@ -190,14 +282,11 @@ class TeacherLLM:
         if not medical_text.strip():
             raise ValueError("medical_text must not be empty")
 
-        request = CompletionRequest(
+        completion = self.complete_prompt(
             system_prompt=build_system_prompt(self.ontology),
             user_prompt=build_user_prompt(medical_text, document_id=document_id),
-            temperature=self.temperature,
-            max_tokens=self.max_tokens,
         )
-        completion = self.provider.complete(request)
-        graph = self._parse_graph(completion.content)
+        graph = self.parse_graph(completion.content)
         if document_id is not None:
             if graph.document_id not in (None, document_id):
                 raise TeacherOutputError("Teacher output changed the requested document_id")
@@ -210,6 +299,30 @@ class TeacherLLM:
             finish_reason=completion.finish_reason,
         )
 
+    def complete_prompt(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        response_schema: dict[str, Any] | None = None,
+        response_schema_name: str = "graph_ir",
+    ) -> CompletionResponse:
+        """Run one provider-neutral prompt with this Teacher's generation settings."""
+        request = CompletionRequest(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+            response_schema=response_schema,
+            response_schema_name=response_schema_name,
+        )
+        return self.provider.complete(request)
+
+    @staticmethod
+    def parse_graph(content: str) -> GraphIR:
+        """Parse untrusted completion text through the existing GraphIR boundary."""
+        return TeacherLLM._parse_graph(content)
+
     @staticmethod
     def _parse_graph(content: str) -> GraphIR:
         try:
@@ -221,7 +334,28 @@ class TeacherLLM:
         try:
             return GraphIR.model_validate(payload)
         except ValidationError as exc:
-            raise TeacherGraphValidationError("Teacher output does not match Graph IR") from exc
+            diagnostics = TeacherLLM._format_graph_validation_errors(exc)
+            raise TeacherGraphValidationError(
+                f"Teacher output does not match Graph IR: {diagnostics}"
+            ) from exc
+
+    @staticmethod
+    def _format_graph_validation_errors(error: ValidationError) -> str:
+        """Summarize field paths and failure types without echoing input values."""
+        issues = error.errors(
+            include_url=False,
+            include_context=False,
+            include_input=False,
+        )
+        summaries = []
+        for issue in issues[:8]:
+            path = "$"
+            for part in issue["loc"]:
+                path += f"[{part}]" if isinstance(part, int) else f".{part}"
+            summaries.append(f"{path}: {issue['msg']} ({issue['type']})")
+        if len(issues) > len(summaries):
+            summaries.append(f"{len(issues) - len(summaries)} additional error(s)")
+        return "; ".join(summaries)
 
     @staticmethod
     def _contains_cypher_key(value: Any) -> bool:

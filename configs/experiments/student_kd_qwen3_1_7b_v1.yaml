@@ -1,0 +1,48 @@
+experiment_id: r2_07_qwen3_1_7b_ontology_kd_v1
+
+model:
+  name_or_path: Qwen/Qwen3-1.7B
+  revision: null
+
+prompt:
+  version: student_kd_v1
+
+dataset:
+  path: data/student/disease_diagnosis/student_kd_v1/train.jsonl
+  manifest_path: data/student/disease_diagnosis/student_kd_v1/manifest.json
+
+seed: 42
+
+training:
+  num_train_epochs: 3
+  learning_rate: 2.0e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.05
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 8
+  max_seq_length: 1152
+  gradient_checkpointing: true
+  max_grad_norm: 1.0
+  save_strategy: steps
+  save_steps: 10
+  save_total_limit: 3
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+quantization:
+  enabled: true
+  bits: 4
+  quant_type: nf4
+  double_quant: true
+  compute_dtype: auto

@@ -1,0 +1,54 @@
+dataset_name: disease_diagnosis_distillation
+version: v1
+purpose: R2-06_student_sft
+
+split: train
+sample_count: 1588
+accepted_count: 1588
+rejected_count: 0
+
+files:
+  teacher_records:
+    path: data/distillation/disease_diagnosis/teacher_records.jsonl
+    sha256: "602e72a75a866ab71fd5e41dd1c13b9b722b9e36662afe9ea5a3871f9782def3"
+
+  accepted_records:
+    path: data/distillation/disease_diagnosis/accepted.jsonl
+    sha256: "2b8af6c592ee2fd1ccfff09e43d8d3d3e0df2c65cf06fb6fcbb1ff8cd6c1ab10"
+
+  filtering_statistics:
+    path: data/distillation/disease_diagnosis/filtering_statistics.json
+    sha256: "924546bfeeb4217e3cf0da85da133c4b2ef4409e6578abb08632689433f8e28a"
+
+quality:
+  original_valid_count: 1588
+  entity_exact_match_count: 1588
+  relation_exact_match_count: 1588
+  semantic_exact_match_count: 1588
+  semantic_mismatch_count: 0
+  rejected_count: 0
+  repair_attempted_count: 0
+
+teacher_generation:
+  metadata_source: per_record_teacher_metadata
+
+  providers:
+    openai_compatible: 1588
+
+  models:
+    gemini-3.1-flash-lite: 1083
+    gemini-3.5-flash-lite: 505
+
+  prompt_versions:
+    teacher_distillation_v2: 1588
+
+  ontology_versions:
+    "1.0.0": 1588
+
+  retrieval_embedding_models:
+    sentence-transformers/all-MiniLM-L6-v2: 1588
+
+freeze:
+  status: frozen
+  intended_experiment: R2-06
+  do_not_overwrite: true
