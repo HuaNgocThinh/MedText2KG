@@ -24,8 +24,6 @@ distillation dataset generation and deterministic filtering without changing
 the Release 1 runtime pipeline or ontology.
 
 - [Release 2 Final Report](docs/releases/R2_FINAL_REPORT.md)
-- [R3 Hard Benchmark Design](docs/r3/benchmark_design.md)
-- [R3 Ontology v1](docs/r3/ontology_v1.md)
 
 ## Release 1 architecture
 
