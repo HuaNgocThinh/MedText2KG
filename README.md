@@ -27,6 +27,7 @@ the Release 1 runtime pipeline or ontology.
 - [R3 Hard Benchmark Design](docs/r3/benchmark_design.md)
 - [R3 Hard Dataset v1](docs/r3/hard_dataset_v1.md)
 - [R3 OOD & Domain-Shift Evaluation v1](docs/r3/ood_evaluation_v1.md)
+- [R3 Retrieval Robustness & Ontology Ablation v1](docs/r3/retrieval_ablation_v1.md)
 
 ## Release 1 architecture
 
