@@ -1,0 +1,22 @@
+mixture_id: r3_robust_mixture_v1
+schema_version: 1
+seed: 42
+requested_family_ratios:
+  base_clean: 0.25
+  hard_noisy: 0.25
+  lexical_ood: 0.20
+  domain_shift: 0.30
+max_records: 6352
+base_source: r3_03_clean
+lineage_overlap_policy: base_and_hard_variants_allowed
+source_hashes:
+  r3_hard_dataset_v1/train: 615863cf16cbcb66e3c33a8277f687db975998353737fb478aab620f4885cc6a
+  r3_ood_evaluation_v1/train: 39b2be5f50b04c76eec465eb72006158b520e12eeb2de02594a92d35e7bf4264
+frozen_source_paths:
+  r3_hard_dataset_v1/train: data/processed/r3_hard_dataset_v1/train.jsonl
+  r3_ood_evaluation_v1/train: data/processed/r3_ood_evaluation_v1/train.jsonl
+retrieval_index_dir: data/processed/ontology_index
+retrieval_index_sha256: cb48203601790b8d5a9541d741c5ae54b37db8b03f5414e6c2b465ad37f14dfe
+entity_vocabulary: [Patient, Disease, Drug, Symptom]
+relation_vocabulary: [HAS_DISEASE, HAS_SYMPTOM, TAKES, TREATS]
+missing_context_policy: preserve_gold_with_available_index_schema

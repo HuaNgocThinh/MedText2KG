@@ -192,11 +192,22 @@ def parameter_audit(model: Any) -> StudentKDParameterAudit:
 
 def load_kd_lora_model(
     config: StudentKDExperimentConfig,
+    parent_adapter_path: str | Path | None = None,
 ) -> tuple[Any, Any, DTypeSelection, dict[str, int], StudentKDParameterAudit]:
-    """Load R2-07 QLoRA on the single visible CUDA device with a concrete dtype."""
+    """Load the R2 QLoRA stack, optionally continuing from a frozen parent adapter.
+
+    The default path is byte-for-byte the existing R2 initialization.  R3 passes
+    ``parent_adapter_path`` explicitly, which loads that adapter as the trainable
+    PEFT module instead of silently creating a fresh adapter on the base model.
+    """
     try:
         import torch
-        from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+        from peft import (
+            LoraConfig,
+            PeftModel,
+            get_peft_model,
+            prepare_model_for_kbit_training,
+        )
         from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     except ImportError as exc:
         raise StudentTrainingEnvironmentError(
@@ -250,17 +261,24 @@ def load_kd_lora_model(
             model,
             use_gradient_checkpointing=config.training.gradient_checkpointing,
         )
-    model = get_peft_model(
-        model,
-        LoraConfig(
-            r=config.lora.r,
-            lora_alpha=config.lora.alpha,
-            lora_dropout=config.lora.dropout,
-            target_modules=config.lora.target_modules,
-            bias="none",
-            task_type="CAUSAL_LM",
-        ),
-    )
+    if parent_adapter_path is None:
+        model = get_peft_model(
+            model,
+            LoraConfig(
+                r=config.lora.r,
+                lora_alpha=config.lora.alpha,
+                lora_dropout=config.lora.dropout,
+                target_modules=config.lora.target_modules,
+                bias="none",
+                task_type="CAUSAL_LM",
+            ),
+        )
+    else:
+        model = PeftModel.from_pretrained(
+            model,
+            str(parent_adapter_path),
+            is_trainable=True,
+        )
     parameters = parameter_audit(model)
     if config.training.gradient_checkpointing:
         model.config.use_cache = False

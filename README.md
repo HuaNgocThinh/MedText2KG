@@ -1605,6 +1605,16 @@ CUDA_VISIBLE_DEVICES=0 uv run --extra student python -u \
 This validation run is intended for Kaggle. Local development uses fake model,
 tokenizer, PEFT, and CUDA objects and does not load Qwen weights or run inference.
 
+### R3-06 robust Student knowledge distillation
+
+The R3 robust Student mixture and its matched text-only and ontology-aware
+training contracts are documented in [docs/r3/robust_student_kd_v1.md](docs/r3/robust_student_kd_v1.md).
+The deterministic builder uses only verified R3-03/R3-04 train artifacts;
+`--dry-run` validates prompts, Gold GraphIR targets, provenance, parent identity
+declarations, and checkpoint safety without loading model weights. Full runs
+continue from the frozen R2 parent adapter declared in each config and fail
+closed if it is unavailable or has the wrong SHA.
+
 ### R2-08-03 final test orchestration and paired analysis
 
 The final runner keeps the canonical test split sealed by default. Both `run`
