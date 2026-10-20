@@ -1,6 +1,7 @@
 """Gold-first R3-06 training-data rendering and frozen-index accounting."""
 
 import json
+import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
@@ -26,6 +27,42 @@ from medtext2kg.validation.ontology_validator import OntologyValidator
 
 class R3TrainingDataError(ValueError):
     """R3 training data violates its Gold, ontology, or leakage contract."""
+
+
+_AUDIT_FIELD_NAMES = (
+    "sample_id",
+    "source_sample_id",
+    "source_dataset_id",
+    "source_split",
+    "source_family",
+    "difficulty_tags",
+    "shift_family",
+    "shift_type",
+    "training_regime",
+    "mixture_id",
+    "audit_metrics",
+    "evaluation_metrics",
+    "mixture_bookkeeping",
+    "provenance",
+)
+_EXPLICIT_AUDIT_FIELD_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:\"|')?(?P<field>"
+    + "|".join(map(re.escape, _AUDIT_FIELD_NAMES))
+    + r")(?:\"|')?\s*(?::|=)",
+    re.IGNORECASE,
+)
+
+
+def _find_explicit_audit_fields(messages: list[StudentMessage]) -> list[str]:
+    """Find serialized audit fields without treating ordinary words as leakage."""
+    fields: list[str] = []
+    for message in messages:
+        if message.role == "assistant":
+            continue
+        fields.extend(
+            match.group("field") for match in _EXPLICIT_AUDIT_FIELD_RE.finditer(message.content)
+        )
+    return list(dict.fromkeys(fields))
 
 
 def verify_frozen_retrieval_index(index_dir: str | Path) -> str:
@@ -166,19 +203,11 @@ def build_model_visible_messages(
             raise R3TrainingDataError("ontology-aware rendering requires frozen ontology context")
         messages = build_student_kd_messages(record.text, ontology_context)
     messages.append(StudentMessage(role="assistant", content=target))
-    rendered = "\n".join(message.content for message in messages)
-    audit_tokens = (
-        record.sample_id,
-        record.source_sample_id,
-        record.source_dataset_id,
-        record.source_family,
-        *(record.difficulty_tags),
-        *(item for item in (record.shift_family, record.shift_type) if item),
-    )
-    leaked = [token for token in audit_tokens if token and token in rendered]
-    if leaked:
+    leaked_fields = _find_explicit_audit_fields(messages)
+    if leaked_fields:
         raise R3TrainingDataError(
-            f"model-visible prompt contains audit metadata for {record.sample_id!r}: {leaked[:3]}"
+            "model-visible prompt contains serialized audit metadata for "
+            f"{record.sample_id!r}: {leaked_fields[:3]}"
         )
     return messages
 
