@@ -9,6 +9,7 @@ import pytest
 from medtext2kg.schemas.entity import MedicalEntity
 from medtext2kg.schemas.graph import GraphIR
 from medtext2kg.schemas.relation import MedicalRelation
+from medtext2kg.student import r3_training_data as training_data
 from medtext2kg.student.r3_mixture import (
     R3MixtureError,
     _allocate_counts,
@@ -16,6 +17,7 @@ from medtext2kg.student.r3_mixture import (
     load_r3_mixture_config,
 )
 from medtext2kg.student.r3_training_data import (
+    R3TrainingDataError,
     build_frozen_index_context,
     build_model_visible_messages,
     graph_index_coverage,
@@ -209,6 +211,79 @@ def test_ontology_aware_prompt_contains_schema_but_not_audit_metadata():
     assert "Patient" in rendered
     assert "secret-sample" not in rendered
     assert "r3_hard_dataset_v1" not in rendered
+
+
+@pytest.mark.parametrize(
+    ("tag", "text"),
+    [
+        ("negation", "The note discusses negation explicitly."),
+        ("uncertainty", "The clinician documents uncertainty about the finding."),
+        ("clinical_note", "The clinical note records the current symptom."),
+        ("historical_context", "This is historical clinical context from an old note."),
+    ],
+)
+def test_natural_overlap_with_audit_values_is_not_leakage(tag, text):
+    item = record(sample_id="natural-overlap", family="hard_noisy", text=text).model_copy(
+        update={"difficulty_tags": (tag,)}
+    )
+    messages = build_model_visible_messages(item)
+    assert text in messages[1].content
+
+
+def test_explicit_serialized_audit_fields_are_still_rejected(monkeypatch):
+    item = record(sample_id="secret-sample", text="The patient has flu.")
+    original_builder = training_data.build_student_kd_text_only_messages
+
+    def injected_builder(text):
+        messages = original_builder(text)
+        messages[1] = messages[1].model_copy(
+            update={
+                "content": (
+                    f"{messages[1].content}\n"
+                    "sample_id: secret-sample\n"
+                    "source_dataset_id: r3_hard_dataset_v1\n"
+                    "source_split: train\n"
+                    'difficulty_tags: ["negation"]\n'
+                    "shift_type: lexical_ood"
+                )
+            }
+        )
+        return messages
+
+    monkeypatch.setattr(training_data, "build_student_kd_text_only_messages", injected_builder)
+    with pytest.raises(R3TrainingDataError, match="serialized audit metadata"):
+        build_model_visible_messages(item)
+
+
+def test_model_visible_contract_allows_only_text_and_approved_ontology_context():
+    item = record(
+        sample_id="secret-sample",
+        text="The patient reports uncertainty about a historical clinical symptom.",
+        family="hard_noisy",
+    ).model_copy(update={"difficulty_tags": ("uncertainty",)})
+    text_only = build_model_visible_messages(item)
+    text_only_rendered = "\n".join(message.content for message in text_only[:2])
+    assert item.text in text_only_rendered
+    assert "Ontology schema context" not in text_only_rendered
+    assert "secret-sample" not in text_only_rendered
+    assert "r3_hard_dataset_v1" not in text_only_rendered
+    assert "difficulty_tags:" not in text_only_rendered
+    context = build_frozen_index_context("data/processed/ontology_index")
+    ontology = build_model_visible_messages(
+        item.model_copy(
+            update={
+                "training_regime": "robust_ontology_aware_kd",
+                "prompt_id": "student_kd_v1",
+            }
+        ),
+        ontology_context=context,
+    )
+    ontology_rendered = "\n".join(message.content for message in ontology[:2])
+    assert item.text in ontology_rendered
+    assert "Ontology schema context" in ontology_rendered
+    assert "secret-sample" not in ontology_rendered
+    assert "r3_hard_dataset_v1" not in ontology_rendered
+    assert "difficulty_tags:" not in ontology_rendered
 
 
 def test_missing_context_is_required_for_ontology_aware():
