@@ -261,11 +261,11 @@ def execute_training(
     try:
         from transformers import Trainer, TrainingArguments
 
-        from medtext2kg.student.kd_text_only_training import (
-            preprocess_student_kd_text_only_records,
-        )
         from medtext2kg.student.r3_training_data import model_visible_payload
         from medtext2kg.training.dataset import TokenizedStudentDataset
+        from medtext2kg.training.kd_text_only_training import (
+            preprocess_student_kd_text_only_records,
+        )
         from medtext2kg.training.kd_training import (
             load_kd_lora_model,
             preprocess_student_kd_records,

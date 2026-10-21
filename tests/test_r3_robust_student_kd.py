@@ -1,7 +1,10 @@
 """CPU-only contracts for the R3-06 robust Student mixture and dry-run path."""
 
+import ast
 import hashlib
+import inspect
 import json
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -34,6 +37,7 @@ from medtext2kg.student.r3_training_models import (
     RobustTrainingRecord,
     select_validation_checkpoint,
 )
+from scripts import train_r3_robust_student
 from scripts.train_r3_robust_student import (
     R3TrainingScriptError,
     _check_output_safety,
@@ -46,6 +50,27 @@ from tests.dataset_sample_factory import make_dataset_sample
 MIXTURE_CONFIG = Path("configs/student/r3_robust_mixture_v1.yaml")
 TEXT_CONFIG = Path("configs/student/r3_robust_text_only_kd_v1.yaml")
 ONTOLOGY_CONFIG = Path("configs/student/r3_robust_ontology_aware_kd_v1.yaml")
+
+
+def test_r3_text_only_training_uses_canonical_preprocessor():
+    """Keep the R3 text-only path wired to the canonical R2-08 implementation."""
+    from medtext2kg.training.kd_text_only_training import (
+        preprocess_student_kd_text_only_records,
+    )
+
+    function_tree = ast.parse(
+        textwrap.dedent(inspect.getsource(train_r3_robust_student.execute_training))
+    )
+    imported_modules = {
+        node.module for node in ast.walk(function_tree) if isinstance(node, ast.ImportFrom)
+    }
+
+    assert (
+        preprocess_student_kd_text_only_records.__module__
+        == "medtext2kg.training.kd_text_only_training"
+    )
+    assert "medtext2kg.training.kd_text_only_training" in imported_modules
+    assert "medtext2kg.student.kd_text_only_training" not in imported_modules
 
 
 def graph(sample_id: str = "sample-1") -> GraphIR:
