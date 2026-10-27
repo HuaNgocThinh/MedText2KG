@@ -102,3 +102,5 @@ data/neo4j/
 # Generated R2-06 datasets, predictions, manifests, checkpoints, and adapters.
 /data/student/**
 /outputs/**
+
+/docs
