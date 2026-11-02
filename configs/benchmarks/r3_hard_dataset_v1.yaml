@@ -1,0 +1,80 @@
+dataset_id: r3_hard_dataset_v1
+benchmark_id: r3_hard_benchmark_v1
+ontology_id: r3_ontology_v1
+schema_version: 1
+seed: 42
+
+source_policy:
+  allowed_splits:
+    - train
+    - validation
+  test_requires_explicit_authorization: true
+  read_test_by_default: false
+
+split_policy:
+  inherit_parent_split: true
+  split_before_expansion: true
+  random_resplit_after_generation: false
+
+generation_policy:
+  deterministic: true
+  variants_per_operator: 1
+  require_source_gold: true
+  reject_inapplicable_operator: true
+  use_llm: false
+
+difficulty_mix:
+  enabled_tags:
+    - clean
+    - paraphrased
+    - typo
+    - abbreviation
+    - negation
+    - uncertainty
+    - irrelevant_context
+    - long_context
+    - multi_symptom
+    - multi_disease
+    - historical_context
+    - conflicting_information
+    - implicit_relation
+  ood_terminology_generation_enabled: false
+
+operator_versions:
+  clean: r3_clean_v1
+  paraphrased: r3_paraphrase_rules_v1
+  typo: r3_typo_allowlist_v1
+  abbreviation: r3_abbreviation_allowlist_v1
+  negation: r3_negation_graph_transform_v1
+  uncertainty: r3_uncertainty_graph_transform_v1
+  irrelevant_context: r3_irrelevant_context_v1
+  long_context: r3_long_context_v1
+  multi_symptom: r3_multi_symptom_pool_v1
+  multi_disease: r3_multi_disease_pool_v1
+  historical_context: r3_historical_graph_transform_v1
+  conflicting_information: r3_conflict_adjudication_v1
+  implicit_relation: r3_implicit_relation_templates_v1
+  ood_terminology: unsupported_until_r3_04
+
+semantic_preservation_policy:
+  meaning_preserving_may_reuse_gold: true
+  meaning_altering_requires_transformed_gold: true
+  ambiguous_gold_rejected: true
+
+leakage_policy:
+  duplicate_sample_ids_allowed: false
+  duplicate_normalized_text_cross_split_allowed: false
+  semantic_group_cross_split_allowed: false
+  semantic_template_cross_split_allowed: false
+  parent_lineage_cross_split_allowed: false
+
+output_policy:
+  atomic_write: true
+  overwrite_by_default: false
+  deterministic_order: true
+  json_sort_keys: true
+
+test_policy:
+  sealed: true
+  generation_allowed_by_default: false
+  explicit_authorization_required: true

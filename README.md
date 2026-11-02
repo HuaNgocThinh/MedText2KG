@@ -25,7 +25,9 @@ the Release 1 runtime pipeline or ontology.
 
 - [Release 2 Final Report](docs/releases/R2_FINAL_REPORT.md)
 - [R3 Hard Benchmark Design](docs/r3/benchmark_design.md)
-- [R3 Ontology v1](docs/r3/ontology_v1.md)
+- [R3 Hard Dataset v1](docs/r3/hard_dataset_v1.md)
+- [R3 OOD & Domain-Shift Evaluation v1](docs/r3/ood_evaluation_v1.md)
+- [R3 Retrieval Robustness & Ontology Ablation v1](docs/r3/retrieval_ablation_v1.md)
 
 ## Release 1 architecture
 
@@ -1602,6 +1604,16 @@ CUDA_VISIBLE_DEVICES=0 uv run --extra student python -u \
 
 This validation run is intended for Kaggle. Local development uses fake model,
 tokenizer, PEFT, and CUDA objects and does not load Qwen weights or run inference.
+
+### R3-06 robust Student knowledge distillation
+
+The R3 robust Student mixture and its matched text-only and ontology-aware
+training contracts are documented in [docs/r3/robust_student_kd_v1.md](docs/r3/robust_student_kd_v1.md).
+The deterministic builder uses only verified R3-03/R3-04 train artifacts;
+`--dry-run` validates prompts, Gold GraphIR targets, provenance, parent identity
+declarations, and checkpoint safety without loading model weights. Full runs
+continue from the frozen R2 parent adapter declared in each config and fail
+closed if it is unavailable or has the wrong SHA.
 
 ### R2-08-03 final test orchestration and paired analysis
 

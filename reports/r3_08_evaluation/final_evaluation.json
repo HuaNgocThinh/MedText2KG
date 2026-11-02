@@ -1,0 +1,754 @@
+{
+  "benchmark_id": "r3_hard_benchmark_v1",
+  "dataset": {
+    "benchmark_id": "r3_hard_benchmark_v1",
+    "ordered_sample_ids_sha256": "80490af0dfbaf909b068560b10e4f84298be8c725b88b7914bd16f937824f88a",
+    "path": "/kaggle/input/datasets/huangocthinh/medtext2kg-r3-final-assets/test.jsonl",
+    "sample_count": 2167,
+    "sha256": "fcf50be0d52ae01286fade5629421ffd64aac8a0ed978df5dde3d1f254356379",
+    "split": "test"
+  },
+  "models": {
+    "A": {
+      "entity_exact_match_count": 1713,
+      "entity_exact_match_rate": 0.7904937701892016,
+      "generation_success_count": 2167,
+      "generation_success_rate": 1.0,
+      "ontology_valid_count": 2166,
+      "ontology_valid_rate": 0.9995385325334564,
+      "parse_success_count": 2167,
+      "parse_success_rate": 1.0,
+      "relation_exact_match_count": 1675,
+      "relation_exact_match_rate": 0.7729580064605446,
+      "semantic_exact_match_count": 1673,
+      "semantic_exact_match_rate": 0.7720350715274573,
+      "total_samples": 2167
+    },
+    "B": {
+      "entity_exact_match_count": 2055,
+      "entity_exact_match_rate": 0.9483156437471159,
+      "generation_success_count": 2167,
+      "generation_success_rate": 1.0,
+      "ontology_valid_count": 2098,
+      "ontology_valid_rate": 0.968158744808491,
+      "parse_success_count": 2167,
+      "parse_success_rate": 1.0,
+      "relation_exact_match_count": 2055,
+      "relation_exact_match_rate": 0.9483156437471159,
+      "semantic_exact_match_count": 2055,
+      "semantic_exact_match_rate": 0.9483156437471159,
+      "total_samples": 2167
+    },
+    "C": {
+      "entity_exact_match_count": 2162,
+      "entity_exact_match_rate": 0.997692662667282,
+      "generation_success_count": 2167,
+      "generation_success_rate": 1.0,
+      "ontology_valid_count": 2167,
+      "ontology_valid_rate": 1.0,
+      "parse_success_count": 2167,
+      "parse_success_rate": 1.0,
+      "relation_exact_match_count": 2114,
+      "relation_exact_match_rate": 0.9755422242731887,
+      "semantic_exact_match_count": 2114,
+      "semantic_exact_match_rate": 0.9755422242731887,
+      "total_samples": 2167
+    }
+  },
+  "paired_statistics": [
+    {
+      "accuracy_delta_ci95": [
+        0.0,
+        0.0
+      ],
+      "accuracy_delta_right_minus_left": 0.0,
+      "accuracy_left": 1.0,
+      "accuracy_right": 1.0,
+      "ceiling_effect": true,
+      "contingency": {
+        "b": 0,
+        "both_correct": 2167,
+        "both_wrong": 0,
+        "c": 0,
+        "left_model": "A",
+        "metric": "parse_success",
+        "n": 2167,
+        "right_model": "B"
+      },
+      "continuity_corrected_chi_square": 0.0,
+      "continuity_corrected_p_value": 1.0,
+      "effect_size": 0.0,
+      "exact_two_sided_p_value": 1.0,
+      "interpretation": "No discordant pairs (b=c=0); this is a ceiling/equivalence observation, not evidence of superiority.",
+      "left_model": "A",
+      "log_odds_ratio": null,
+      "metric": "parse_success",
+      "odds_ratio": null,
+      "odds_ratio_ci95": null,
+      "right_model": "B"
+    },
+    {
+      "accuracy_delta_ci95": [
+        -0.03883081004253734,
+        -0.023928765407393485
+      ],
+      "accuracy_delta_right_minus_left": -0.03137978772496541,
+      "accuracy_left": 0.9995385325334564,
+      "accuracy_right": 0.968158744808491,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 69,
+        "both_correct": 2097,
+        "both_wrong": 0,
+        "c": 1,
+        "left_model": "A",
+        "metric": "ontology_valid",
+        "n": 2167,
+        "right_model": "B"
+      },
+      "continuity_corrected_chi_square": 64.12857142857143,
+      "continuity_corrected_p_value": 1.1655888067662608e-15,
+      "effect_size": -0.03137978772496541,
+      "exact_two_sided_p_value": 1.2027867851011065e-19,
+      "interpretation": "B has 1 right-only correct pairs versus A with 69; intervals are descriptive, not causal.",
+      "left_model": "A",
+      "log_odds_ratio": 4.23410650459726,
+      "metric": "ontology_valid",
+      "odds_ratio": 69.00000000000001,
+      "odds_ratio_ci95": [
+        9.583002648855283,
+        496.81714327489163
+      ],
+      "right_model": "B"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.14023658924056184,
+        0.1754071578752666
+      ],
+      "accuracy_delta_right_minus_left": 0.15782187355791422,
+      "accuracy_left": 0.7904937701892016,
+      "accuracy_right": 0.9483156437471159,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 45,
+        "both_correct": 1668,
+        "both_wrong": 67,
+        "c": 387,
+        "left_model": "A",
+        "metric": "entity_exact_match",
+        "n": 2167,
+        "right_model": "B"
+      },
+      "continuity_corrected_chi_square": 269.16898148148147,
+      "continuity_corrected_p_value": 1.7219761474190563e-60,
+      "effect_size": 0.15782187355791422,
+      "exact_two_sided_p_value": 6.267211230508382e-69,
+      "interpretation": "B has 387 right-only correct pairs versus A with 45; intervals are descriptive, not causal.",
+      "left_model": "A",
+      "log_odds_ratio": -2.151762203259462,
+      "metric": "entity_exact_match",
+      "odds_ratio": 0.11627906976744189,
+      "odds_ratio_ci95": [
+        0.08539598192392331,
+        0.15833089287534519
+      ],
+      "right_model": "B"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.15719253699868058,
+        0.19352273757446198
+      ],
+      "accuracy_delta_right_minus_left": 0.17535763728657128,
+      "accuracy_left": 0.7729580064605446,
+      "accuracy_right": 0.9483156437471159,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 45,
+        "both_correct": 1630,
+        "both_wrong": 67,
+        "c": 425,
+        "left_model": "A",
+        "metric": "relation_exact_match",
+        "n": 2167,
+        "right_model": "B"
+      },
+      "continuity_corrected_chi_square": 305.61914893617023,
+      "continuity_corrected_p_value": 1.966007707935598e-68,
+      "effect_size": 0.17535763728657128,
+      "exact_two_sided_p_value": 1.2210963387187403e-78,
+      "interpretation": "B has 425 right-only correct pairs versus A with 45; intervals are descriptive, not causal.",
+      "left_model": "A",
+      "log_odds_ratio": -2.245426679154097,
+      "metric": "relation_exact_match",
+      "odds_ratio": 0.10588235294117647,
+      "odds_ratio_ci95": [
+        0.07787270312861816,
+        0.14396665601607708
+      ],
+      "right_model": "B"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.15808629703332044,
+        0.19447484740599663
+      ],
+      "accuracy_delta_right_minus_left": 0.17628057221965854,
+      "accuracy_left": 0.7720350715274573,
+      "accuracy_right": 0.9483156437471159,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 45,
+        "both_correct": 1628,
+        "both_wrong": 67,
+        "c": 427,
+        "left_model": "A",
+        "metric": "semantic_exact_match",
+        "n": 2167,
+        "right_model": "B"
+      },
+      "continuity_corrected_chi_square": 307.5444915254237,
+      "continuity_corrected_p_value": 7.484235492667991e-69,
+      "effect_size": 0.17628057221965854,
+      "exact_two_sided_p_value": 3.7288707806669924e-79,
+      "interpretation": "B has 427 right-only correct pairs versus A with 45; intervals are descriptive, not causal.",
+      "left_model": "A",
+      "log_odds_ratio": -2.2501215234583047,
+      "metric": "semantic_exact_match",
+      "odds_ratio": 0.1053864168618267,
+      "odds_ratio_ci95": [
+        0.07751330042524347,
+        0.14328246633861258
+      ],
+      "right_model": "B"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.0,
+        0.0
+      ],
+      "accuracy_delta_right_minus_left": 0.0,
+      "accuracy_left": 1.0,
+      "accuracy_right": 1.0,
+      "ceiling_effect": true,
+      "contingency": {
+        "b": 0,
+        "both_correct": 2167,
+        "both_wrong": 0,
+        "c": 0,
+        "left_model": "B",
+        "metric": "parse_success",
+        "n": 2167,
+        "right_model": "C"
+      },
+      "continuity_corrected_chi_square": 0.0,
+      "continuity_corrected_p_value": 1.0,
+      "effect_size": 0.0,
+      "exact_two_sided_p_value": 1.0,
+      "interpretation": "No discordant pairs (b=c=0); this is a ceiling/equivalence observation, not evidence of superiority.",
+      "left_model": "B",
+      "log_odds_ratio": null,
+      "metric": "parse_success",
+      "odds_ratio": null,
+      "odds_ratio_ci95": null,
+      "right_model": "C"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.02444882875724609,
+        0.039233681625771996
+      ],
+      "accuracy_delta_right_minus_left": 0.031841255191509044,
+      "accuracy_left": 0.968158744808491,
+      "accuracy_right": 1.0,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 0,
+        "both_correct": 2098,
+        "both_wrong": 0,
+        "c": 69,
+        "left_model": "B",
+        "metric": "ontology_valid",
+        "n": 2167,
+        "right_model": "C"
+      },
+      "continuity_corrected_chi_square": 67.01449275362319,
+      "continuity_corrected_p_value": 2.695184636965591e-16,
+      "effect_size": 0.031841255191509044,
+      "exact_two_sided_p_value": 3.3881317890172014e-21,
+      "interpretation": "C has 69 right-only correct pairs versus B with 0; intervals are descriptive, not causal.",
+      "left_model": "B",
+      "log_odds_ratio": -4.927253685157205,
+      "metric": "ontology_valid",
+      "odds_ratio": 0.0072463768115942,
+      "odds_ratio_ci95": [
+        0.0004487314359521567,
+        0.11701871696193954
+      ],
+      "right_model": "C"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.03981723338807311,
+        0.0589368044522591
+      ],
+      "accuracy_delta_right_minus_left": 0.049377018920166105,
+      "accuracy_left": 0.9483156437471159,
+      "accuracy_right": 0.997692662667282,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 5,
+        "both_correct": 2050,
+        "both_wrong": 0,
+        "c": 112,
+        "left_model": "B",
+        "metric": "entity_exact_match",
+        "n": 2167,
+        "right_model": "C"
+      },
+      "continuity_corrected_chi_square": 96.03418803418803,
+      "continuity_corrected_p_value": 1.1291664301055307e-22,
+      "effect_size": 0.049377018920166105,
+      "exact_two_sided_p_value": 2.1092600824619318e-27,
+      "interpretation": "C has 112 right-only correct pairs versus B with 5; intervals are descriptive, not causal.",
+      "left_model": "B",
+      "log_odds_ratio": -3.109060958860994,
+      "metric": "entity_exact_match",
+      "odds_ratio": 0.044642857142857144,
+      "odds_ratio_ci95": [
+        0.018225471780338957,
+        0.10935161064129588
+      ],
+      "right_model": "C"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.01566527860970875,
+        0.03878788244243696
+      ],
+      "accuracy_delta_right_minus_left": 0.027226580526072852,
+      "accuracy_left": 0.9483156437471159,
+      "accuracy_right": 0.9755422242731887,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 53,
+        "both_correct": 2002,
+        "both_wrong": 0,
+        "c": 112,
+        "left_model": "B",
+        "metric": "relation_exact_match",
+        "n": 2167,
+        "right_model": "C"
+      },
+      "continuity_corrected_chi_square": 20.387878787878787,
+      "continuity_corrected_p_value": 6.322902111531388e-06,
+      "effect_size": 0.027226580526072852,
+      "exact_two_sided_p_value": 5.076173568329694e-06,
+      "interpretation": "C has 112 right-only correct pairs versus B with 53; intervals are descriptive, not causal.",
+      "left_model": "B",
+      "log_odds_ratio": -0.7482069577429727,
+      "metric": "relation_exact_match",
+      "odds_ratio": 0.4732142857142857,
+      "odds_ratio_ci95": [
+        0.3413053785552404,
+        0.6561038128141838
+      ],
+      "right_model": "C"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.01566527860970875,
+        0.03878788244243696
+      ],
+      "accuracy_delta_right_minus_left": 0.027226580526072852,
+      "accuracy_left": 0.9483156437471159,
+      "accuracy_right": 0.9755422242731887,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 53,
+        "both_correct": 2002,
+        "both_wrong": 0,
+        "c": 112,
+        "left_model": "B",
+        "metric": "semantic_exact_match",
+        "n": 2167,
+        "right_model": "C"
+      },
+      "continuity_corrected_chi_square": 20.387878787878787,
+      "continuity_corrected_p_value": 6.322902111531388e-06,
+      "effect_size": 0.027226580526072852,
+      "exact_two_sided_p_value": 5.076173568329694e-06,
+      "interpretation": "C has 112 right-only correct pairs versus B with 53; intervals are descriptive, not causal.",
+      "left_model": "B",
+      "log_odds_ratio": -0.7482069577429727,
+      "metric": "semantic_exact_match",
+      "odds_ratio": 0.4732142857142857,
+      "odds_ratio_ci95": [
+        0.3413053785552404,
+        0.6561038128141838
+      ],
+      "right_model": "C"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.0,
+        0.0
+      ],
+      "accuracy_delta_right_minus_left": 0.0,
+      "accuracy_left": 1.0,
+      "accuracy_right": 1.0,
+      "ceiling_effect": true,
+      "contingency": {
+        "b": 0,
+        "both_correct": 2167,
+        "both_wrong": 0,
+        "c": 0,
+        "left_model": "A",
+        "metric": "parse_success",
+        "n": 2167,
+        "right_model": "C"
+      },
+      "continuity_corrected_chi_square": 0.0,
+      "continuity_corrected_p_value": 1.0,
+      "effect_size": 0.0,
+      "exact_two_sided_p_value": 1.0,
+      "interpretation": "No discordant pairs (b=c=0); this is a ceiling/equivalence observation, not evidence of superiority.",
+      "left_model": "A",
+      "log_odds_ratio": null,
+      "metric": "parse_success",
+      "odds_ratio": null,
+      "odds_ratio_ci95": null,
+      "right_model": "C"
+    },
+    {
+      "accuracy_delta_ci95": [
+        -0.00044278343449395425,
+        0.0013657183675812147
+      ],
+      "accuracy_delta_right_minus_left": 0.00046146746654363024,
+      "accuracy_left": 0.9995385325334564,
+      "accuracy_right": 1.0,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 0,
+        "both_correct": 2166,
+        "both_wrong": 0,
+        "c": 1,
+        "left_model": "A",
+        "metric": "ontology_valid",
+        "n": 2167,
+        "right_model": "C"
+      },
+      "continuity_corrected_chi_square": 0.0,
+      "continuity_corrected_p_value": 1.0,
+      "effect_size": 0.00046146746654363024,
+      "exact_two_sided_p_value": 1.0,
+      "interpretation": "C has 1 right-only correct pairs versus A with 0; intervals are descriptive, not causal.",
+      "left_model": "A",
+      "log_odds_ratio": -0.6931471805599453,
+      "metric": "ontology_valid",
+      "odds_ratio": 0.5,
+      "odds_ratio_ci95": [
+        0.01677434936632828,
+        14.903707711121925
+      ],
+      "right_model": "C"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.18989632480957558,
+        0.22450146014658506
+      ],
+      "accuracy_delta_right_minus_left": 0.20719889247808032,
+      "accuracy_left": 0.7904937701892016,
+      "accuracy_right": 0.997692662667282,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 5,
+        "both_correct": 1708,
+        "both_wrong": 0,
+        "c": 454,
+        "left_model": "A",
+        "metric": "entity_exact_match",
+        "n": 2167,
+        "right_model": "C"
+      },
+      "continuity_corrected_chi_square": 437.2636165577342,
+      "continuity_corrected_p_value": 4.2657253711613343e-97,
+      "effect_size": 0.20719889247808032,
+      "exact_two_sided_p_value": 2.2565214050262362e-127,
+      "interpretation": "C has 454 right-only correct pairs versus A with 5; intervals are descriptive, not causal.",
+      "left_model": "A",
+      "log_odds_ratio": -4.508659285607248,
+      "metric": "entity_exact_match",
+      "odds_ratio": 0.011013215859030834,
+      "odds_ratio_ci95": [
+        0.0045619948885708295,
+        0.02658725547051324
+      ],
+      "right_model": "C"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.18348179247139743,
+        0.22168664315389083
+      ],
+      "accuracy_delta_right_minus_left": 0.20258421781264413,
+      "accuracy_left": 0.7729580064605446,
+      "accuracy_right": 0.9755422242731887,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 48,
+        "both_correct": 1627,
+        "both_wrong": 5,
+        "c": 487,
+        "left_model": "A",
+        "metric": "relation_exact_match",
+        "n": 2167,
+        "right_model": "C"
+      },
+      "continuity_corrected_chi_square": 358.58691588785047,
+      "continuity_corrected_p_value": 5.718480149926104e-80,
+      "effect_size": 0.20258421781264413,
+      "exact_two_sided_p_value": 1.651441679028181e-92,
+      "interpretation": "C has 487 right-only correct pairs versus A with 48; intervals are descriptive, not causal.",
+      "left_model": "A",
+      "log_odds_ratio": -2.317063112174699,
+      "metric": "relation_exact_match",
+      "odds_ratio": 0.09856262833675564,
+      "odds_ratio_ci95": [
+        0.07327223853383924,
+        0.1325821607069224
+      ],
+      "right_model": "C"
+    },
+    {
+      "accuracy_delta_ci95": [
+        0.1843793106172071,
+        0.22263499487425567
+      ],
+      "accuracy_delta_right_minus_left": 0.2035071527457314,
+      "accuracy_left": 0.7720350715274573,
+      "accuracy_right": 0.9755422242731887,
+      "ceiling_effect": false,
+      "contingency": {
+        "b": 48,
+        "both_correct": 1625,
+        "both_wrong": 5,
+        "c": 489,
+        "left_model": "A",
+        "metric": "semantic_exact_match",
+        "n": 2167,
+        "right_model": "C"
+      },
+      "continuity_corrected_chi_square": 360.5214152700186,
+      "continuity_corrected_p_value": 2.16794125788778e-80,
+      "effect_size": 0.2035071527457314,
+      "exact_two_sided_p_value": 4.977616186647763e-93,
+      "interpretation": "C has 489 right-only correct pairs versus A with 48; intervals are descriptive, not causal.",
+      "left_model": "A",
+      "log_odds_ratio": -2.321161478566981,
+      "metric": "semantic_exact_match",
+      "odds_ratio": 0.09815950920245398,
+      "odds_ratio_ci95": [
+        0.07297652693495668,
+        0.13203271862272226
+      ],
+      "right_model": "C"
+    }
+  ],
+  "phase": "r3_08_final_evaluation",
+  "protocol_id": "r3_08_final_evaluation_v1",
+  "schema_version": 1,
+  "split": "test",
+  "stratified_metrics": {
+    "A": {
+      "base_clean": {
+        "entity_exact_match_count": 204,
+        "entity_exact_match_rate": 1.0,
+        "generation_success_count": 204,
+        "generation_success_rate": 1.0,
+        "ontology_valid_count": 204,
+        "ontology_valid_rate": 1.0,
+        "parse_success_count": 204,
+        "parse_success_rate": 1.0,
+        "relation_exact_match_count": 204,
+        "relation_exact_match_rate": 1.0,
+        "semantic_exact_match_count": 204,
+        "semantic_exact_match_rate": 1.0,
+        "total_samples": 204
+      },
+      "domain_shift": {
+        "entity_exact_match_count": 0,
+        "entity_exact_match_rate": 0.0,
+        "generation_success_count": 0,
+        "generation_success_rate": 0.0,
+        "ontology_valid_count": 0,
+        "ontology_valid_rate": 0.0,
+        "parse_success_count": 0,
+        "parse_success_rate": 0.0,
+        "relation_exact_match_count": 0,
+        "relation_exact_match_rate": 0.0,
+        "semantic_exact_match_count": 0,
+        "semantic_exact_match_rate": 0.0,
+        "total_samples": 0
+      },
+      "hard_noisy": {
+        "entity_exact_match_count": 1509,
+        "entity_exact_match_rate": 0.7687213448802853,
+        "generation_success_count": 1963,
+        "generation_success_rate": 1.0,
+        "ontology_valid_count": 1962,
+        "ontology_valid_rate": 0.999490575649516,
+        "parse_success_count": 1963,
+        "parse_success_rate": 1.0,
+        "relation_exact_match_count": 1471,
+        "relation_exact_match_rate": 0.7493632195618951,
+        "semantic_exact_match_count": 1469,
+        "semantic_exact_match_rate": 0.7483443708609272,
+        "total_samples": 1963
+      },
+      "lexical_ood": {
+        "entity_exact_match_count": 0,
+        "entity_exact_match_rate": 0.0,
+        "generation_success_count": 0,
+        "generation_success_rate": 0.0,
+        "ontology_valid_count": 0,
+        "ontology_valid_rate": 0.0,
+        "parse_success_count": 0,
+        "parse_success_rate": 0.0,
+        "relation_exact_match_count": 0,
+        "relation_exact_match_rate": 0.0,
+        "semantic_exact_match_count": 0,
+        "semantic_exact_match_rate": 0.0,
+        "total_samples": 0
+      }
+    },
+    "B": {
+      "base_clean": {
+        "entity_exact_match_count": 204,
+        "entity_exact_match_rate": 1.0,
+        "generation_success_count": 204,
+        "generation_success_rate": 1.0,
+        "ontology_valid_count": 204,
+        "ontology_valid_rate": 1.0,
+        "parse_success_count": 204,
+        "parse_success_rate": 1.0,
+        "relation_exact_match_count": 204,
+        "relation_exact_match_rate": 1.0,
+        "semantic_exact_match_count": 204,
+        "semantic_exact_match_rate": 1.0,
+        "total_samples": 204
+      },
+      "domain_shift": {
+        "entity_exact_match_count": 0,
+        "entity_exact_match_rate": 0.0,
+        "generation_success_count": 0,
+        "generation_success_rate": 0.0,
+        "ontology_valid_count": 0,
+        "ontology_valid_rate": 0.0,
+        "parse_success_count": 0,
+        "parse_success_rate": 0.0,
+        "relation_exact_match_count": 0,
+        "relation_exact_match_rate": 0.0,
+        "semantic_exact_match_count": 0,
+        "semantic_exact_match_rate": 0.0,
+        "total_samples": 0
+      },
+      "hard_noisy": {
+        "entity_exact_match_count": 1851,
+        "entity_exact_match_rate": 0.9429444727457973,
+        "generation_success_count": 1963,
+        "generation_success_rate": 1.0,
+        "ontology_valid_count": 1894,
+        "ontology_valid_rate": 0.9648497198166073,
+        "parse_success_count": 1963,
+        "parse_success_rate": 1.0,
+        "relation_exact_match_count": 1851,
+        "relation_exact_match_rate": 0.9429444727457973,
+        "semantic_exact_match_count": 1851,
+        "semantic_exact_match_rate": 0.9429444727457973,
+        "total_samples": 1963
+      },
+      "lexical_ood": {
+        "entity_exact_match_count": 0,
+        "entity_exact_match_rate": 0.0,
+        "generation_success_count": 0,
+        "generation_success_rate": 0.0,
+        "ontology_valid_count": 0,
+        "ontology_valid_rate": 0.0,
+        "parse_success_count": 0,
+        "parse_success_rate": 0.0,
+        "relation_exact_match_count": 0,
+        "relation_exact_match_rate": 0.0,
+        "semantic_exact_match_count": 0,
+        "semantic_exact_match_rate": 0.0,
+        "total_samples": 0
+      }
+    },
+    "C": {
+      "base_clean": {
+        "entity_exact_match_count": 204,
+        "entity_exact_match_rate": 1.0,
+        "generation_success_count": 204,
+        "generation_success_rate": 1.0,
+        "ontology_valid_count": 204,
+        "ontology_valid_rate": 1.0,
+        "parse_success_count": 204,
+        "parse_success_rate": 1.0,
+        "relation_exact_match_count": 204,
+        "relation_exact_match_rate": 1.0,
+        "semantic_exact_match_count": 204,
+        "semantic_exact_match_rate": 1.0,
+        "total_samples": 204
+      },
+      "domain_shift": {
+        "entity_exact_match_count": 0,
+        "entity_exact_match_rate": 0.0,
+        "generation_success_count": 0,
+        "generation_success_rate": 0.0,
+        "ontology_valid_count": 0,
+        "ontology_valid_rate": 0.0,
+        "parse_success_count": 0,
+        "parse_success_rate": 0.0,
+        "relation_exact_match_count": 0,
+        "relation_exact_match_rate": 0.0,
+        "semantic_exact_match_count": 0,
+        "semantic_exact_match_rate": 0.0,
+        "total_samples": 0
+      },
+      "hard_noisy": {
+        "entity_exact_match_count": 1958,
+        "entity_exact_match_rate": 0.9974528782475802,
+        "generation_success_count": 1963,
+        "generation_success_rate": 1.0,
+        "ontology_valid_count": 1963,
+        "ontology_valid_rate": 1.0,
+        "parse_success_count": 1963,
+        "parse_success_rate": 1.0,
+        "relation_exact_match_count": 1910,
+        "relation_exact_match_rate": 0.9730005094243505,
+        "semantic_exact_match_count": 1910,
+        "semantic_exact_match_rate": 0.9730005094243505,
+        "total_samples": 1963
+      },
+      "lexical_ood": {
+        "entity_exact_match_count": 0,
+        "entity_exact_match_rate": 0.0,
+        "generation_success_count": 0,
+        "generation_success_rate": 0.0,
+        "ontology_valid_count": 0,
+        "ontology_valid_rate": 0.0,
+        "parse_success_count": 0,
+        "parse_success_rate": 0.0,
+        "relation_exact_match_count": 0,
+        "relation_exact_match_rate": 0.0,
+        "semantic_exact_match_count": 0,
+        "semantic_exact_match_rate": 0.0,
+        "total_samples": 0
+      }
+    }
+  },
+  "test_split_accessed": true
+}

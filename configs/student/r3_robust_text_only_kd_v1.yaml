@@ -1,0 +1,42 @@
+training_id: r3_robust_text_only_kd_v1
+base_model: Qwen/Qwen3-1.7B
+tokenizer: Qwen/Qwen3-1.7B
+seed: 42
+max_sequence_length: 1152
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+optimizer: paged_adamw_8bit
+learning_rate: 0.0002
+weight_decay: 0.01
+scheduler: linear
+warmup_ratio: 0.05
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 8
+epochs: 3
+max_steps: null
+precision: auto
+gradient_checkpointing: true
+mixture_id: r3_robust_mixture_v1
+prompt_id: student_kd_text_only_v1
+target_contract_id: graph_ir_v1
+output_dir: artifacts/student/r3_robust_text_only_kd_v1
+logging_dir: artifacts/student/r3_robust_text_only_kd_v1/logs
+save_steps: 10
+save_total_limit: 3
+resume_policy: matching_identity_only
+parent:
+  parent_model_id: r2_08_text_only_kd_frozen_adapter
+  parent_training_id: r2_08_qwen3_1_7b_text_only_kd_v1
+  parent_adapter_path: artifacts/student/r2_08_text_only_kd_v1/adapter
+  parent_adapter_sha256: 099041fbd77bc5c42289991f4117483750743e9738f4aacb54b6465159b9117b
+  parent_base_model: Qwen/Qwen3-1.7B
+  parent_tokenizer: Qwen/Qwen3-1.7B
+validation_policy:
+  validation_datasets: [data/processed/disease_diagnosis/validation.jsonl]
+  primary_metric: semantic_exact_match_rate
+  direction: maximize
+  tie_break_metrics: [ontology_valid_rate, checkpoint_step]
+  eval_cadence: every_save_checkpoint
+  test_split_excluded: true

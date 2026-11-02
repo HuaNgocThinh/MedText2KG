@@ -1,0 +1,56 @@
+evaluation_id: r3_retrieval_ablation_v1
+benchmark_id: r3_hard_benchmark_v1
+ontology_id: r3_ontology_v1
+schema_version: 1
+seed: 42
+candidate_k_values: [1, 3, 5]
+conditions:
+  - full_ontology_retrieval
+  - entity_only_retrieval
+  - relation_only_retrieval
+  - no_reranking
+  - lexical_only
+  - no_retrieval
+
+source_dataset_policy:
+  allowed_dataset_ids: [r3_hard_dataset_v1, r3_ood_evaluation_v1]
+  allowed_splits: [train, validation]
+  frozen_artifact_sha256:
+    r3_hard_dataset_v1/train: 615863cf16cbcb66e3c33a8277f687db975998353737fb478aab620f4885cc6a
+    r3_hard_dataset_v1/validation: b8499a8cb900c02d40a37523947f3d6a5bf5596df771aea5d6333489a5f5f2dd
+    r3_ood_evaluation_v1/train: 39b2be5f50b04c76eec465eb72006158b520e12eeb2de02594a92d35e7bf4264
+    r3_ood_evaluation_v1/validation: d4f90c2369225c6bac4d391a96b18ae237b408a793bcd1fdc7a998edfd999108
+
+gold_target_policy:
+  entities_from_gold_types_only: true
+  relations_from_gold_types_only: true
+  include_negated_relations: true
+  infer_targets_from_text: false
+
+grouping_dimensions: [difficulty, shift, source_dataset, split, condition]
+
+retrieval_index_policy:
+  directory: data/processed/ontology_index
+  bundle_sha256: cb48203601790b8d5a9541d741c5ae54b37db8b03f5414e6c2b465ad37f14dfe
+  file_sha256:
+    entities.faiss: 5854b3630b34d4cb36e5df56f3175ab479c2d9b90ed07ce3c61a3414778169fb
+    entities.json: 52c3fb96a4fbb287c61e1d007bb79de3d19269396aef3bd95ffa2d266c26c244
+    metadata.json: 5451a5e739672755127e940274fd4d16591d0b87aa63dd2a97be473b7b3ead59
+    relations.faiss: cdd2b8e67aadd9f0586f4024a9f44b336718e4ccb9c9235aa2767909ce10b073
+    relations.json: 7ac0482da03f0d7594d3cf23b39805c40b86ffddf4ad002a76acdcdd7282b550
+  embedding_model: sentence-transformers/all-MiniLM-L6-v2
+  embedding_dimension: 384
+  entity_document_count: 4
+  relation_document_count: 4
+  mutate_index: false
+
+test_policy:
+  sealed: true
+  inspection_allowed: false
+  bypass_allowed: false
+
+output_policy:
+  atomic_write: true
+  overwrite_by_default: false
+  deterministic_order: true
+  latency_in_identity_hash: false

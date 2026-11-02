@@ -1,0 +1,61 @@
+dataset_id: r3_ood_evaluation_v1
+benchmark_id: r3_hard_benchmark_v1
+ontology_id: r3_ontology_v1
+schema_version: 1
+seed: 42
+terminology_version: r3_ood_terminology_v1
+domain_shift_version: r3_domain_shift_v1
+
+source_policy:
+  allowed_artifacts:
+    - data/processed/r3_hard_dataset_v1/train.jsonl
+    - data/processed/r3_hard_dataset_v1/validation.jsonl
+  allowed_splits:
+    - train
+    - validation
+  test_access_allowed: false
+
+eligibility_policy:
+  require_semantic_preservation: true
+  require_valid_gold: true
+  reject_unrepresented_uncertainty_or_history: true
+
+terminology_policy:
+  static_allowlist_only: true
+  reject_ambiguous: true
+  external_synonyms_allowed: false
+
+domain_shift_policy:
+  styles:
+    - patient_narrative
+    - clinical_note
+    - triage_note
+    - telegraphic_note
+    - formal_medical_statement
+  deterministic_rendering: true
+  reject_unsafe_rendering: true
+
+semantic_preservation_policy:
+  gold_graph_must_be_equivalent: true
+  preserve_negation: true
+  new_facts_allowed: false
+
+leakage_policy:
+  duplicate_sample_ids_allowed: false
+  duplicate_text_cross_split_allowed: false
+  parent_lineage_cross_split_allowed: false
+  semantic_group_cross_split_allowed: false
+  semantic_template_cross_split_allowed: false
+
+test_policy:
+  sealed: true
+  inspection_before_final_evaluation_allowed: false
+  model_selection_allowed: false
+  hyperparameter_tuning_allowed: false
+  retraining_from_test_observations_allowed: false
+
+output_policy:
+  atomic_write: true
+  overwrite_by_default: false
+  deterministic_order: true
+  json_sort_keys: true
