@@ -104,3 +104,6 @@ data/neo4j/
 /outputs/**
 
 /docs
+
+# Init files
+__init__.py
