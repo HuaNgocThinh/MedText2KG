@@ -123,6 +123,23 @@ class Neo4jSink:
                 except Exception as exc:
                     logger.warning("Failed executing constraint %r: %s", query, exc)
 
+    def init_indexes(self) -> None:
+        """Create indexes for performance optimization."""
+        self._ensure_open()
+        indexes = [
+            (
+                "CREATE INDEX document_content_hash IF NOT EXISTS "
+                "FOR (d:Document) ON (d.content_sha256)"
+            ),
+        ]
+        with self._driver.session(**self._session_options()) as session:
+            for query in indexes:
+                try:
+                    session.run(query).consume()
+                    logger.info("Executed Neo4j index: %s", query)
+                except Exception as exc:
+                    logger.warning("Failed executing index %r: %s", query, exc)
+
     def ingest_document(self, doc: GraphIRDocument) -> dict[str, Any]:
         """Ingest a GraphIRDocument into Neo4j with full idempotency."""
         self._ensure_open()
@@ -138,16 +155,19 @@ class Neo4jSink:
         timestamp: str,
     ) -> dict[str, Any]:
         # 1. Upsert Document node
+        content_sha256 = doc.metadata.get("content_sha256") if doc.metadata else None
         doc_query = (
             "MERGE (d:Document {id: $doc_id}) "
             "ON CREATE SET d.created_at = $timestamp "
             "SET d.raw_text = $raw_text, "
+            "    d.content_sha256 = $content_sha256, "
             "    d.updated_at = $timestamp"
         )
         tx.run(
             doc_query,
             doc_id=doc.document_id,
             raw_text=doc.raw_text,
+            content_sha256=content_sha256,
             timestamp=timestamp,
         )
 
@@ -248,6 +268,190 @@ class Neo4jSink:
             "document_id": doc.document_id,
             "nodes_ingested": len(doc.nodes),
             "edges_ingested": len(doc.edges),
+            "status": "success",
+            "timestamp": timestamp,
+        }
+
+    def bulk_ingest_documents(self, docs: list[GraphIRDocument]) -> dict[str, Any]:
+        """Ingest multiple GraphIRDocuments in a single Cypher UNWIND transaction."""
+        self._ensure_open()
+        if not docs:
+            return {
+                "documents_ingested": 0,
+                "nodes_ingested": 0,
+                "edges_ingested": 0,
+                "status": "success",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
+        timestamp = datetime.now(timezone.utc).isoformat()
+        with self._driver.session(**self._session_options()) as session:
+            return session.execute_write(self._bulk_ingest_transaction, docs, timestamp)
+
+    def _bulk_ingest_transaction(
+        self,
+        tx: ManagedTransaction,
+        docs: list[GraphIRDocument],
+        timestamp: str,
+    ) -> dict[str, Any]:
+        # 1. Bulk upsert Document nodes
+        doc_batch = [
+            {
+                "id": doc.document_id,
+                "raw_text": doc.raw_text,
+                "content_sha256": doc.metadata.get("content_sha256"),
+                "timestamp": timestamp,
+            }
+            for doc in docs
+        ]
+        doc_query = (
+            "UNWIND $batch AS doc "
+            "MERGE (d:Document {id: doc.id}) "
+            "ON CREATE SET d.created_at = doc.timestamp "
+            "SET d.raw_text = doc.raw_text, "
+            "    d.content_sha256 = doc.content_sha256, "
+            "    d.updated_at = doc.timestamp"
+        )
+        tx.run(doc_query, batch=doc_batch)
+
+        # 2. Collect & deduplicate entities across documents, grouped by label
+        entities_by_label: dict[str, dict[str, dict[str, Any]]] = {}
+        mentions_batch: list[dict[str, Any]] = []
+        doc_id_maps: dict[str, dict[str, str]] = {}
+        unique_entity_ids: set[str] = set()
+
+        for doc in docs:
+            node_id_map: dict[str, str] = {}
+            for node in doc.nodes:
+                target_id = node.canonical_id or node.id
+                node_id_map[node.id] = target_id
+                if node.canonical_id:
+                    node_id_map[node.canonical_id] = target_id
+
+            doc_id_maps[doc.document_id] = node_id_map
+
+            for node in doc.nodes:
+                clean_label = sanitize_label(node.label)
+                entity_id = node_id_map[node.id]
+                unique_entity_ids.add(entity_id)
+                raw_mention = node.raw_mention or node.provenance_span or node.name
+                node_props = serialize_properties(node.properties)
+
+                if clean_label not in entities_by_label:
+                    entities_by_label[clean_label] = {}
+
+                if entity_id not in entities_by_label[clean_label]:
+                    entities_by_label[clean_label][entity_id] = {
+                        "id": entity_id,
+                        "name": node.name,
+                        "label": node.label,
+                        "canonical_id": node.canonical_id,
+                        "resolution_confidence": node.resolution_confidence,
+                        "provenance_span": node.provenance_span,
+                        "properties": node_props,
+                        "aliases": [raw_mention] if raw_mention else [],
+                    }
+                else:
+                    existing = entities_by_label[clean_label][entity_id]
+                    if raw_mention and raw_mention not in existing["aliases"]:
+                        existing["aliases"].append(raw_mention)
+                    existing["properties"].update(node_props)
+                    if node.resolution_confidence is not None:
+                        current_conf = existing.get("resolution_confidence") or 0.0
+                        existing["resolution_confidence"] = max(
+                            current_conf, node.resolution_confidence
+                        )
+
+                # Mentions relationship item
+                mentions_batch.append(
+                    {
+                        "doc_id": doc.document_id,
+                        "entity_id": entity_id,
+                        "raw_mention": raw_mention,
+                        "timestamp": timestamp,
+                    }
+                )
+
+        # Execute Entity UNWIND per label
+        for clean_label, label_map in entities_by_label.items():
+            entities_list = list(label_map.values())
+            entity_query = (
+                f"UNWIND $batch AS e_data "
+                f"MERGE (e:Entity {{id: e_data.id}}) "
+                f"ON CREATE SET e.created_at = $timestamp, "
+                f"              e.aliases_observed = e_data.aliases "
+                f"SET e:`{clean_label}`, "
+                f"    e.name = e_data.name, "
+                f"    e.label = e_data.label, "
+                f"    e.canonical_id = e_data.canonical_id, "
+                f"    e.resolution_confidence = e_data.resolution_confidence, "
+                f"    e.provenance_span = e_data.provenance_span, "
+                f"    e.updated_at = $timestamp, "
+                f"    e.aliases_observed = reduce("
+                f"        acc = coalesce(e.aliases_observed, []), a IN e_data.aliases | "
+                f"        CASE WHEN a IN acc THEN acc ELSE acc + [a] END"
+                f"    ), "
+                f"    e += e_data.properties"
+            )
+            tx.run(entity_query, batch=entities_list, timestamp=timestamp)
+
+        # 3. Bulk upsert Mentions relationships
+        if mentions_batch:
+            mentions_query = (
+                "UNWIND $batch AS m "
+                "MATCH (d:Document {id: m.doc_id}) "
+                "MATCH (e:Entity {id: m.entity_id}) "
+                "MERGE (d)-[r:MENTIONS]->(e) "
+                "ON CREATE SET r.created_at = m.timestamp, "
+                "              r.raw_mention = m.raw_mention "
+                "SET r.raw_mention = coalesce(m.raw_mention, r.raw_mention), "
+                "    r.updated_at = m.timestamp"
+            )
+            tx.run(mentions_query, batch=mentions_batch)
+
+        # 4. Group edges by relation type & bulk upsert
+        edges_by_rel: dict[str, list[dict[str, Any]]] = {}
+        total_edges_count = 0
+
+        for doc in docs:
+            node_id_map = doc_id_maps[doc.document_id]
+            for edge in doc.edges:
+                clean_rel = sanitize_relation_type(edge.relation_type)
+                src_id = node_id_map.get(edge.source_id, edge.source_id)
+                tgt_id = node_id_map.get(edge.target_id, edge.target_id)
+                edge_props = serialize_properties(edge.properties)
+
+                if clean_rel not in edges_by_rel:
+                    edges_by_rel[clean_rel] = []
+
+                edges_by_rel[clean_rel].append(
+                    {
+                        "source_id": src_id,
+                        "target_id": tgt_id,
+                        "confidence": edge.confidence,
+                        "properties": edge_props,
+                        "timestamp": timestamp,
+                    }
+                )
+                total_edges_count += 1
+
+        for clean_rel, edge_list in edges_by_rel.items():
+            rel_query = (
+                f"UNWIND $batch AS rel "
+                f"MATCH (s:Entity {{id: rel.source_id}}) "
+                f"MATCH (t:Entity {{id: rel.target_id}}) "
+                f"MERGE (s)-[r:`{clean_rel}`]->(t) "
+                f"ON CREATE SET r.created_at = rel.timestamp "
+                f"SET r.confidence = rel.confidence, "
+                f"    r.updated_at = rel.timestamp, "
+                f"    r += rel.properties"
+            )
+            tx.run(rel_query, batch=edge_list)
+
+        return {
+            "documents_ingested": len(docs),
+            "nodes_ingested": len(unique_entity_ids),
+            "edges_ingested": total_edges_count,
             "status": "success",
             "timestamp": timestamp,
         }
