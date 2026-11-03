@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     )
     neo4j_password: SecretStr | None = Field(default=None, alias="NEO4J_PASSWORD")
 
+    # Redis Queue & State Store Settings
+    redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
+    redis_host: str = Field(default="localhost", alias="REDIS_HOST")
+    redis_port: int = Field(default=6379, alias="REDIS_PORT")
+    redis_db: int = Field(default=0, alias="REDIS_DB")
+    redis_password: SecretStr | None = Field(default=None, alias="REDIS_PASSWORD")
+
     # Teacher LLM Settings (Secrets from env)
     teacher_provider: str = Field(default="openai_compatible", alias="TEACHER_PROVIDER")
     teacher_base_url: str | None = Field(default=None, alias="TEACHER_BASE_URL")
