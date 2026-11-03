@@ -21,6 +21,7 @@ from medtext2kg.graphir.models import (
     GraphIRDocument,
     normalize_node_id,
 )
+from medtext2kg.resolution.entity_resolver import EntityResolver
 from medtext2kg.storage.neo4j_sink import Neo4jSink
 from medtext2kg.validator.schema_validator import SchemaValidator
 
@@ -61,16 +62,26 @@ class MockStudentEngine:
             }
         )
 
-        # Common clinical disease patterns
+        # Common clinical disease patterns (English and Vietnamese)
         diseases = [
             ("type 2 diabetes", "Type 2 Diabetes Mellitus"),
+            ("tiểu đường", "Diabetes Mellitus"),
+            ("đái tháo đường", "Diabetes Mellitus"),
             ("diabetes", "Diabetes Mellitus"),
+            ("tăng huyết áp", "Essential Hypertension"),
+            ("cao huyết áp", "Essential Hypertension"),
             ("hypertension", "Essential Hypertension"),
+            ("hen phế quản", "Bronchial Asthma"),
+            ("hen suyễn", "Bronchial Asthma"),
             ("asthma", "Bronchial Asthma"),
+            ("viêm phổi", "Pneumonia"),
             ("pneumonia", "Pneumonia"),
             ("copd", "Chronic Obstructive Pulmonary Disease"),
+            ("suy tim", "Congestive Heart Failure"),
             ("heart failure", "Congestive Heart Failure"),
             ("covid-19", "COVID-19"),
+            ("trào ngược dạ dày", "Gastroesophageal Reflux Disease"),
+            ("viêm dạ dày", "Gastritis"),
         ]
         found_diseases: list[str] = []
         for term, formal_name in diseases:
@@ -96,15 +107,26 @@ class MockStudentEngine:
                     )
                     found_diseases.append(d_id)
 
-        # Common symptoms
+        # Common symptoms (English and Vietnamese)
         symptoms = [
+            ("nhức đầu", "Headache"),
+            ("đau đầu", "Headache"),
+            ("đau nửa đầu", "Headache"),
+            ("cephalalgia", "Headache"),
+            ("headache", "Headache"),
+            ("sốt", "Fever"),
             ("fever", "Fever"),
+            ("ho", "Cough"),
             ("cough", "Cough"),
+            ("khó thở", "Dyspnea"),
             ("shortness of breath", "Dyspnea"),
             ("dyspnea", "Dyspnea"),
+            ("đau ngực", "Chest Pain"),
             ("chest pain", "Chest Pain"),
-            ("headache", "Headache"),
+            ("mệt mỏi", "Fatigue"),
             ("fatigue", "Fatigue"),
+            ("chóng mặt", "Dizziness"),
+            ("buồn nôn", "Nausea"),
         ]
         for term, formal_name in symptoms:
             if term in lower:
@@ -128,7 +150,7 @@ class MockStudentEngine:
                         }
                     )
 
-        # Common drugs
+        # Common drugs (English and Vietnamese)
         drugs = [
             ("metformin", "Metformin"),
             ("lisinopril", "Lisinopril"),
@@ -137,6 +159,8 @@ class MockStudentEngine:
             ("albuterol", "Albuterol"),
             ("atorvastatin", "Atorvastatin"),
             ("insulin", "Insulin"),
+            ("paracetamol", "Paracetamol"),
+            ("panadol", "Paracetamol"),
         ]
         for term, formal_name in drugs:
             if term in lower:
@@ -222,11 +246,13 @@ class EndToEndPipeline:
         student_model: StudentModelEngine | Any | None = None,
         validator: SchemaValidator | None = None,
         neo4j_sink: Neo4jSink | None = None,
+        entity_resolver: EntityResolver | None = None,
     ) -> None:
         self.retriever = retriever
         self.student_model = student_model or MockStudentEngine()
         self.validator = validator or SchemaValidator()
         self.neo4j_sink = neo4j_sink
+        self.entity_resolver = entity_resolver or EntityResolver()
 
     def preprocess_text(self, text: str) -> str:
         """Clean clinical text and normalize whitespace."""
@@ -234,6 +260,77 @@ class EndToEndPipeline:
         if not cleaned:
             raise ValueError("Input clinical text cannot be empty or blank")
         return cleaned
+
+    def _resolve_raw_output(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Resolve all entities in raw student dictionary payload before GraphIR creation."""
+        target = (
+            payload.get("graph", payload) if isinstance(payload.get("graph"), dict) else payload
+        )
+        if "nodes" in target and isinstance(target["nodes"], list):
+            for node in target["nodes"]:
+                if isinstance(node, dict):
+                    mention = (
+                        node.get("provenance_span") or node.get("name") or node.get("id") or ""
+                    )
+                    resolved = self.entity_resolver.resolve(
+                        mention,
+                        context_label=node.get("label"),
+                    )
+                    if resolved.is_resolved:
+                        node["canonical_id"] = resolved.canonical_id
+                        node["name"] = resolved.preferred_label
+                        node["raw_mention"] = mention
+                        node["resolution_confidence"] = resolved.resolution_confidence
+                    else:
+                        node["canonical_id"] = None
+                        node["raw_mention"] = mention
+                        node["resolution_confidence"] = 0.0
+
+        elif "entities" in target and isinstance(target["entities"], list):
+            for ent in target["entities"]:
+                if isinstance(ent, dict):
+                    mention = (
+                        ent.get("surface_form")
+                        or ent.get("name")
+                        or ent.get("canonical_name")
+                        or ent.get("id")
+                        or ""
+                    )
+                    resolved = self.entity_resolver.resolve(
+                        mention,
+                        context_label=ent.get("type") or ent.get("label"),
+                    )
+                    if resolved.is_resolved:
+                        ent["canonical_id"] = resolved.canonical_id
+                        ent["name"] = resolved.preferred_label
+                        ent["canonical_name"] = resolved.preferred_label
+                        ent["raw_mention"] = mention
+                        ent["resolution_confidence"] = resolved.resolution_confidence
+                    else:
+                        ent["canonical_id"] = None
+                        ent["raw_mention"] = mention
+                        ent["resolution_confidence"] = 0.0
+
+        return payload
+
+    def _resolve_document_nodes(self, doc: GraphIRDocument) -> GraphIRDocument:
+        """Resolve any un-resolved nodes within an existing GraphIRDocument."""
+        for node in doc.nodes:
+            if not node.canonical_id:
+                mention = node.raw_mention or node.provenance_span or node.name
+                resolved = self.entity_resolver.resolve(
+                    mention,
+                    context_label=node.label,
+                )
+                if resolved.is_resolved:
+                    node.canonical_id = resolved.canonical_id
+                    node.name = resolved.preferred_label
+                    node.raw_mention = mention
+                    node.resolution_confidence = resolved.resolution_confidence
+                else:
+                    node.raw_mention = mention
+                    node.resolution_confidence = 0.0
+        return doc
 
     def process_text(
         self,
@@ -247,7 +344,7 @@ class EndToEndPipeline:
         1. Preprocessing & chunking.
         2. Query FAISS Ontology Index if retriever is attached.
         3. Infer graph representation using Student Model C.
-        4. Transform to typed GraphIRDocument.
+        4. Resolve entities against multi-specialty ontology & build GraphIRDocument.
         5. Validate against medical ontology catalog with fail-closed dead-letter handling.
         6. Ingest into Neo4j Knowledge Graph with unique constraints and MERGE idempotency.
         """
@@ -283,18 +380,20 @@ class EndToEndPipeline:
             else:
                 raw_output = self.student_model(clean_text)
 
-        # Step 4: GraphIR Transformation
+        # Step 4: Entity Resolution & GraphIR Transformation
         if isinstance(raw_output, GraphIRDocument):
-            raw_doc = raw_output
+            raw_doc = self._resolve_document_nodes(raw_output)
         elif hasattr(raw_output, "model_dump"):
+            payload = self._resolve_raw_output(raw_output.model_dump())
             raw_doc = GraphIRDocument.from_model_output(
-                raw_output.model_dump(),
+                payload,
                 raw_text=clean_text,
                 document_id=doc_id,
             )
         elif isinstance(raw_output, dict):
+            payload = self._resolve_raw_output(dict(raw_output))
             raw_doc = GraphIRDocument.from_model_output(
-                raw_output,
+                payload,
                 raw_text=clean_text,
                 document_id=doc_id,
             )

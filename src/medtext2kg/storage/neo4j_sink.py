@@ -98,6 +98,10 @@ class Neo4jSink:
     def driver(self) -> Driver:
         return self._driver
 
+    @property
+    def database(self) -> str | None:
+        return self._database
+
     def init_constraints(self) -> None:
         """Create uniqueness constraints for Entity and Document nodes."""
         self._ensure_open()
@@ -147,26 +151,51 @@ class Neo4jSink:
             timestamp=timestamp,
         )
 
+        # Build node id map (prefer canonical_id over original id)
+        node_id_map: dict[str, str] = {}
+        for node in doc.nodes:
+            target_id = node.canonical_id or node.id
+            node_id_map[node.id] = target_id
+            if node.canonical_id:
+                node_id_map[node.canonical_id] = target_id
+
         # 2. Upsert Entities & Document MENTIONS
         for node in doc.nodes:
             clean_label = sanitize_label(node.label)
             node_props = serialize_properties(node.properties)
+            entity_id = node_id_map[node.id]
+            raw_mention = node.raw_mention or node.provenance_span or node.name
 
             node_query = (
                 f"MERGE (e:Entity {{id: $id}}) "
-                f"ON CREATE SET e.created_at = $timestamp "
+                f"ON CREATE SET e.created_at = $timestamp, "
+                f"              e.aliases_observed = CASE "
+                f"                  WHEN $raw_mention IS NOT NULL THEN [$raw_mention] "
+                f"                  ELSE [] "
+                f"              END "
                 f"SET e:`{clean_label}`, "
                 f"    e.name = $name, "
                 f"    e.label = $label, "
+                f"    e.canonical_id = $canonical_id, "
+                f"    e.resolution_confidence = $resolution_confidence, "
                 f"    e.provenance_span = $provenance_span, "
                 f"    e.updated_at = $timestamp, "
+                f"    e.aliases_observed = CASE "
+                f"        WHEN $raw_mention IS NOT NULL "
+                f"             AND NOT $raw_mention IN coalesce(e.aliases_observed, []) "
+                f"        THEN coalesce(e.aliases_observed, []) + [$raw_mention] "
+                f"        ELSE coalesce(e.aliases_observed, []) "
+                f"    END, "
                 f"    e += $properties"
             )
             tx.run(
                 node_query,
-                id=node.id,
+                id=entity_id,
                 label=node.label,
                 name=node.name,
+                canonical_id=node.canonical_id,
+                resolution_confidence=node.resolution_confidence,
+                raw_mention=raw_mention,
                 provenance_span=node.provenance_span,
                 properties=node_props,
                 timestamp=timestamp,
@@ -177,12 +206,16 @@ class Neo4jSink:
                 "MERGE (d:Document {id: $doc_id}) "
                 "MERGE (e:Entity {id: $node_id}) "
                 "MERGE (d)-[r:MENTIONS]->(e) "
-                "ON CREATE SET r.created_at = $timestamp"
+                "ON CREATE SET r.created_at = $timestamp, "
+                "              r.raw_mention = $raw_mention "
+                "SET r.raw_mention = coalesce($raw_mention, r.raw_mention), "
+                "    r.updated_at = $timestamp"
             )
             tx.run(
                 mentions_query,
                 doc_id=doc.document_id,
-                node_id=node.id,
+                node_id=entity_id,
+                raw_mention=raw_mention,
                 timestamp=timestamp,
             )
 
@@ -190,6 +223,8 @@ class Neo4jSink:
         for edge in doc.edges:
             clean_rel = sanitize_relation_type(edge.relation_type)
             edge_props = serialize_properties(edge.properties)
+            src_id = node_id_map.get(edge.source_id, edge.source_id)
+            tgt_id = node_id_map.get(edge.target_id, edge.target_id)
 
             rel_query = (
                 f"MERGE (s:Entity {{id: $source_id}}) "
@@ -202,8 +237,8 @@ class Neo4jSink:
             )
             tx.run(
                 rel_query,
-                source_id=edge.source_id,
-                target_id=edge.target_id,
+                source_id=src_id,
+                target_id=tgt_id,
                 confidence=edge.confidence,
                 properties=edge_props,
                 timestamp=timestamp,

@@ -50,3 +50,22 @@ def test_pipeline_with_retriever_and_sink_mocks():
     mock_retriever.retrieve.assert_called_once()
     mock_sink.ingest_document.assert_called_once()
     assert doc.metadata.get("neo4j_ingestion") == {"status": "success", "nodes_ingested": 3}
+
+
+def test_pipeline_entity_resolution_integration():
+    pipeline = EndToEndPipeline(student_model=MockStudentEngine())
+    text = "Bệnh nhân có biểu hiện nhức đầu dữ dội và sốt cao."
+    doc = pipeline.process_text(text, document_id="doc-vietnamese-1", ingest=False)
+
+    symptom_nodes = [n for n in doc.nodes if n.label == "Symptom"]
+    assert len(symptom_nodes) >= 1
+
+    headache_node = next(
+        (n for n in symptom_nodes if "headache" in n.id or n.canonical_id == "SNOMED:25064002"),
+        None,
+    )
+    assert headache_node is not None
+    assert headache_node.canonical_id == "SNOMED:25064002"
+    assert headache_node.name == "Headache"
+    assert headache_node.raw_mention == "nhức đầu"
+    assert headache_node.resolution_confidence >= 0.95
