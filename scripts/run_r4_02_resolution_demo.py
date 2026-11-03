@@ -2,7 +2,7 @@
 """Milestone R4-02: Entity Resolution & Canonical Deduplication Demo.
 
 Demonstrates that clinical texts mentioning the same medical concept using different
-synonyms/aliases (e.g., 'nhức đầu', 'đau đầu', 'cephalalgia') resolve to a single
+synonyms/aliases (e.g., 'headache', 'cephalalgia', 'cranial pain') resolve to a single
 canonical entity node in Neo4j (SNOMED:25064002) linked by multiple Document nodes.
 
 Usage:
@@ -30,19 +30,19 @@ logger = logging.getLogger("r4_02_demo")
 
 DEMO_DOCUMENTS = [
     {
-        "id": "doc-r402-mention-nhuc-dau",
-        "text": "Bệnh nhân 1 nhập viện với biểu hiện nhức đầu dữ dội kèm theo sốt cao.",
-        "synonym": "nhức đầu",
-    },
-    {
-        "id": "doc-r402-mention-dau-dau",
-        "text": "Bệnh nhân 2 than phiền về tình trạng đau đầu kéo dài và mệt mỏi.",
-        "synonym": "đau đầu",
+        "id": "doc-r402-mention-headache",
+        "text": "Patient reported experiencing acute headache and fatigue.",
+        "synonym": "headache",
     },
     {
         "id": "doc-r402-mention-cephalalgia",
-        "text": "Bệnh nhân 3 ghi nhận hội chứng cephalalgia từng cơn kéo dài nhiều ngày.",
+        "text": "The individual was examined for intense cephalalgia.",
         "synonym": "cephalalgia",
+    },
+    {
+        "id": "doc-r402-mention-cranial-pain",
+        "text": "Follow-up evaluation confirmed severe cranial pain.",
+        "synonym": "cranial pain",
     },
 ]
 
@@ -224,7 +224,7 @@ def main() -> int:
         return 1
 
     total_entity_count = count_entities_with_names(
-        sink, ["nhức đầu", "đau đầu", "cephalalgia", "Headache"]
+        sink, ["headache", "cephalalgia", "cranial pain", "Headache"]
     )
 
     # 4. Display Results & Verify Acceptance Criteria
@@ -250,9 +250,9 @@ def main() -> int:
             "Canonical ID is SNOMED:25064002",
             entity_data.get("canonical_id") == EXPECTED_CANONICAL_ID,
         ),
-        ("Entity observed alias 'nhức đầu'", "nhức đầu" in aliases_observed),
-        ("Entity observed alias 'đau đầu'", "đau đầu" in aliases_observed),
+        ("Entity observed alias 'headache'", "headache" in aliases_observed),
         ("Entity observed alias 'cephalalgia'", "cephalalgia" in aliases_observed),
+        ("Entity observed alias 'cranial pain'", "cranial pain" in aliases_observed),
         ("Document reference count == 3", len(mentions) == 3),
     ]
 

@@ -69,6 +69,24 @@ class GraphNode(BaseModel):
         default=None,
         description="Source clinical text span or substring supporting entity extraction",
     )
+    provenance_offsets: tuple[int, int] | None = Field(
+        default=None,
+        description="Character start and end offsets in sanitized clinical text (start, end)",
+    )
+    confidence_score: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=1.0,
+        description="Multi-dimensional composite confidence score between 0.0 and 1.0",
+    )
+    confidence_level: str = Field(
+        default="HIGH",
+        description="Confidence tier classification: HIGH, MEDIUM, or LOW",
+    )
+    review_status: str = Field(
+        default="AUTO_APPROVED",
+        description="Safety review status: AUTO_APPROVED, VERIFIED_WITH_WARNING, or NEEDS_REVIEW",
+    )
 
     @field_validator("id")
     @classmethod
@@ -92,6 +110,24 @@ class GraphEdge(BaseModel):
         ge=0.0,
         le=1.0,
         description="Extraction confidence score between 0.0 and 1.0",
+    )
+    provenance_offsets: tuple[int, int] | None = Field(
+        default=None,
+        description="Character start and end offsets in sanitized clinical text (start, end)",
+    )
+    confidence_score: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=1.0,
+        description="Multi-dimensional composite confidence score between 0.0 and 1.0",
+    )
+    confidence_level: str = Field(
+        default="HIGH",
+        description="Confidence tier classification: HIGH, MEDIUM, or LOW",
+    )
+    review_status: str = Field(
+        default="AUTO_APPROVED",
+        description="Safety review status: AUTO_APPROVED, VERIFIED_WITH_WARNING, or NEEDS_REVIEW",
     )
     properties: dict[str, Any] = Field(
         default_factory=dict,

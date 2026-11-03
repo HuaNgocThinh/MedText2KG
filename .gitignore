@@ -108,8 +108,10 @@ data/neo4j/
 # Init files
 __init__.py
 
-# Redis and DLQ local runtime data
+# Redis, DLQ, and Audit local runtime data
 /data/redis/**
 /data/dlq/**
 !/data/dlq/.gitkeep
+/data/audit/**
+!/data/audit/.gitkeep
 

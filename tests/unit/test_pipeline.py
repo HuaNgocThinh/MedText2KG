@@ -54,8 +54,8 @@ def test_pipeline_with_retriever_and_sink_mocks():
 
 def test_pipeline_entity_resolution_integration():
     pipeline = EndToEndPipeline(student_model=MockStudentEngine())
-    text = "Bệnh nhân có biểu hiện nhức đầu dữ dội và sốt cao."
-    doc = pipeline.process_text(text, document_id="doc-vietnamese-1", ingest=False)
+    text = "Patient presented with intense cephalalgia and high fever."
+    doc = pipeline.process_text(text, document_id="doc-resolution-1", ingest=False)
 
     symptom_nodes = [n for n in doc.nodes if n.label == "Symptom"]
     assert len(symptom_nodes) >= 1
@@ -67,5 +67,5 @@ def test_pipeline_entity_resolution_integration():
     assert headache_node is not None
     assert headache_node.canonical_id == "SNOMED:25064002"
     assert headache_node.name == "Headache"
-    assert headache_node.raw_mention == "nhức đầu"
+    assert headache_node.raw_mention == "cephalalgia"
     assert headache_node.resolution_confidence >= 0.95

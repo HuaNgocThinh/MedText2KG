@@ -22,6 +22,9 @@ from medtext2kg.graphir.models import (
     normalize_node_id,
 )
 from medtext2kg.resolution.entity_resolver import EntityResolver
+from medtext2kg.safety.audit import AuditLogger
+from medtext2kg.safety.confidence import ConfidenceScorer
+from medtext2kg.safety.deid import ClinicalDeidentifier
 from medtext2kg.storage.neo4j_sink import Neo4jSink
 from medtext2kg.validator.schema_validator import SchemaValidator
 
@@ -62,26 +65,27 @@ class MockStudentEngine:
             }
         )
 
-        # Common clinical disease patterns (English and Vietnamese)
+        # Common clinical disease patterns (English)
         diseases = [
-            ("type 2 diabetes", "Type 2 Diabetes Mellitus"),
-            ("tiểu đường", "Diabetes Mellitus"),
-            ("đái tháo đường", "Diabetes Mellitus"),
-            ("diabetes", "Diabetes Mellitus"),
-            ("tăng huyết áp", "Essential Hypertension"),
-            ("cao huyết áp", "Essential Hypertension"),
-            ("hypertension", "Essential Hypertension"),
-            ("hen phế quản", "Bronchial Asthma"),
-            ("hen suyễn", "Bronchial Asthma"),
-            ("asthma", "Bronchial Asthma"),
-            ("viêm phổi", "Pneumonia"),
+            ("bronchitis", "Bronchitis"),
+            ("flu", "Flu"),
+            ("influenza", "Flu"),
+            ("common cold", "Cold"),
+            ("cold", "Cold"),
             ("pneumonia", "Pneumonia"),
+            ("healthy", "Healthy"),
+            ("type 2 diabetes", "Type 2 Diabetes Mellitus"),
+            ("diabetes", "Diabetes Mellitus"),
+            ("essential hypertension", "Essential Hypertension"),
+            ("hypertension", "Essential Hypertension"),
+            ("bronchial asthma", "Bronchial Asthma"),
+            ("asthma", "Bronchial Asthma"),
             ("copd", "Chronic Obstructive Pulmonary Disease"),
-            ("suy tim", "Congestive Heart Failure"),
             ("heart failure", "Congestive Heart Failure"),
+            ("congestive heart failure", "Congestive Heart Failure"),
             ("covid-19", "COVID-19"),
-            ("trào ngược dạ dày", "Gastroesophageal Reflux Disease"),
-            ("viêm dạ dày", "Gastritis"),
+            ("gerd", "Gastroesophageal Reflux Disease"),
+            ("gastritis", "Gastritis"),
         ]
         found_diseases: list[str] = []
         for term, formal_name in diseases:
@@ -107,26 +111,29 @@ class MockStudentEngine:
                     )
                     found_diseases.append(d_id)
 
-        # Common symptoms (English and Vietnamese)
+        # Common clinical symptoms (English)
         symptoms = [
-            ("nhức đầu", "Headache"),
-            ("đau đầu", "Headache"),
-            ("đau nửa đầu", "Headache"),
-            ("cephalalgia", "Headache"),
-            ("headache", "Headache"),
-            ("sốt", "Fever"),
-            ("fever", "Fever"),
-            ("ho", "Cough"),
-            ("cough", "Cough"),
-            ("khó thở", "Dyspnea"),
-            ("shortness of breath", "Dyspnea"),
-            ("dyspnea", "Dyspnea"),
-            ("đau ngực", "Chest Pain"),
-            ("chest pain", "Chest Pain"),
-            ("mệt mỏi", "Fatigue"),
             ("fatigue", "Fatigue"),
-            ("chóng mặt", "Dizziness"),
-            ("buồn nôn", "Nausea"),
+            ("tiredness", "Fatigue"),
+            ("sore throat", "Sore throat"),
+            ("pharyngitis", "Sore throat"),
+            ("fever", "Fever"),
+            ("pyrexia", "Fever"),
+            ("cough", "Cough"),
+            ("coughing", "Cough"),
+            ("headache", "Headache"),
+            ("cephalalgia", "Headache"),
+            ("cranial pain", "Headache"),
+            ("body ache", "Body ache"),
+            ("myalgia", "Body ache"),
+            ("runny nose", "Runny nose"),
+            ("rhinorrhea", "Runny nose"),
+            ("shortness of breath", "Shortness of breath"),
+            ("dyspnea", "Shortness of breath"),
+            ("chest pain", "Chest Pain"),
+            ("dizziness", "Dizziness"),
+            ("nausea", "Nausea"),
+            ("vomiting", "Vomiting"),
         ]
         for term, formal_name in symptoms:
             if term in lower:
@@ -247,12 +254,18 @@ class EndToEndPipeline:
         validator: SchemaValidator | None = None,
         neo4j_sink: Neo4jSink | None = None,
         entity_resolver: EntityResolver | None = None,
+        deidentifier: ClinicalDeidentifier | None = None,
+        confidence_scorer: ConfidenceScorer | None = None,
+        audit_logger: AuditLogger | None = None,
     ) -> None:
         self.retriever = retriever
         self.student_model = student_model or MockStudentEngine()
         self.validator = validator or SchemaValidator()
         self.neo4j_sink = neo4j_sink
         self.entity_resolver = entity_resolver or EntityResolver()
+        self.deidentifier = deidentifier or ClinicalDeidentifier()
+        self.confidence_scorer = confidence_scorer or ConfidenceScorer()
+        self.audit_logger = audit_logger
 
     def preprocess_text(self, text: str) -> str:
         """Clean clinical text and normalize whitespace."""
@@ -348,8 +361,9 @@ class EndToEndPipeline:
         5. Validate against medical ontology catalog with fail-closed dead-letter handling.
         6. Ingest into Neo4j Knowledge Graph with unique constraints and MERGE idempotency.
         """
-        # Step 1: Preprocessing
-        clean_text = self.preprocess_text(text)
+        # Step 1: PII De-identification & Preprocessing
+        deid_text, deid_stats = self.deidentifier.sanitize(text)
+        clean_text = self.preprocess_text(deid_text)
         doc_id = document_id or f"doc-{uuid4().hex[:12]}"
 
         # Step 2: Retrieval
@@ -400,19 +414,64 @@ class EndToEndPipeline:
         else:
             raise ValueError(f"Unexpected student model output type: {type(raw_output)}")
 
+        # Calculate exact character provenance offsets in clean_text
+        lower_clean = clean_text.lower()
+        node_map = {n.id: n for n in raw_doc.nodes}
+        for node in raw_doc.nodes:
+            mention = node.raw_mention or node.provenance_span or node.name
+            if mention:
+                idx = lower_clean.find(mention.lower())
+                if idx != -1:
+                    node.provenance_offsets = (idx, idx + len(mention))
+
+        for edge in raw_doc.edges:
+            src_n = node_map.get(edge.source_id)
+            tgt_n = node_map.get(edge.target_id)
+            if src_n and tgt_n and src_n.provenance_offsets and tgt_n.provenance_offsets:
+                edge.provenance_offsets = (
+                    min(src_n.provenance_offsets[0], tgt_n.provenance_offsets[0]),
+                    max(src_n.provenance_offsets[1], tgt_n.provenance_offsets[1]),
+                )
+
         # Step 5: Schema Validation & Dead-Letter Isolation
         validated_doc, report = self.validator.validate_document(raw_doc)
         validated_doc.metadata["validation_report"] = report.to_dict()
+        validated_doc.metadata["deid_stats"] = deid_stats
 
-        # Step 6: Neo4j Knowledge Graph Ingestion
+        # Step 6: Multi-dimensional Confidence Scoring
+        scored_doc = self.confidence_scorer.score_document(validated_doc)
+        quarantine_needed = scored_doc.metadata.get("confidence_summary", {}).get(
+            "quarantine_required", False
+        )
+
+        # Step 7: Neo4j Knowledge Graph Ingestion (Main vs Quarantine)
         if ingest and self.neo4j_sink is not None:
             try:
-                ingest_res = self.neo4j_sink.ingest_document(validated_doc)
-                validated_doc.metadata["neo4j_ingestion"] = ingest_res
+                ingest_res = self.neo4j_sink.ingest_document(scored_doc)
+                scored_doc.metadata["neo4j_ingestion"] = ingest_res
                 logger.info("Successfully ingested document %s into Neo4j", doc_id)
             except Exception as exc:
                 logger.error("Failed to ingest document %s into Neo4j: %s", doc_id, exc)
-                validated_doc.metadata["neo4j_ingestion_error"] = str(exc)
+                scored_doc.metadata["neo4j_ingestion_error"] = str(exc)
+                if self.audit_logger is not None:
+                    self.audit_logger.log(
+                        document_id=doc_id,
+                        action="REJECTED",
+                        details={"error": str(exc), "stage": "neo4j_ingestion"},
+                    )
                 raise
 
-        return validated_doc
+        # Record Audit Trail
+        if self.audit_logger is not None:
+            audit_action = "QUARANTINED" if quarantine_needed else "INGEST_APPROVED"
+            self.audit_logger.log(
+                document_id=doc_id,
+                action=audit_action,
+                details={
+                    "quarantine_required": quarantine_needed,
+                    "confidence_summary": scored_doc.metadata.get("confidence_summary"),
+                    "deid_stats": deid_stats,
+                },
+            )
+
+        return scored_doc
