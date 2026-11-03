@@ -32,14 +32,14 @@ def test_bulk_ingest_live_neo4j_and_idempotency(neo4j_client):
 
     doc1 = GraphIRDocument(
         document_id=doc1_id,
-        raw_text="Patient reports severe nhức đầu.",
+        raw_text="Patient reports severe headache.",
         nodes=[
             GraphNode(
-                id=f"symptom:nhuc_dau_{run_suffix}",
+                id=f"symptom:headache_{run_suffix}",
                 label="Symptom",
                 name="Headache",
                 canonical_id=canonical_headache,
-                raw_mention="nhức đầu",
+                raw_mention="headache",
                 resolution_confidence=0.98,
             )
         ],
@@ -48,14 +48,14 @@ def test_bulk_ingest_live_neo4j_and_idempotency(neo4j_client):
 
     doc2 = GraphIRDocument(
         document_id=doc2_id,
-        raw_text="Patient has persistent đau đầu treated with aspirin.",
+        raw_text="Patient has persistent cephalalgia treated with aspirin.",
         nodes=[
             GraphNode(
-                id=f"symptom:dau_dau_{run_suffix}",
+                id=f"symptom:cephalalgia_{run_suffix}",
                 label="Symptom",
                 name="Headache",
                 canonical_id=canonical_headache,
-                raw_mention="đau đầu",
+                raw_mention="cephalalgia",
                 resolution_confidence=0.98,
             ),
             GraphNode(
@@ -70,7 +70,7 @@ def test_bulk_ingest_live_neo4j_and_idempotency(neo4j_client):
         edges=[
             GraphEdge(
                 source_id=drug_id,
-                target_id=f"symptom:dau_dau_{run_suffix}",
+                target_id=f"symptom:cephalalgia_{run_suffix}",
                 relation_type="TREATS",
                 confidence=0.95,
             )
@@ -97,8 +97,8 @@ def test_bulk_ingest_live_neo4j_and_idempotency(neo4j_client):
         assert len(headache_records) == 1
         assert headache_records[0]["cnt"] == 1
         observed = headache_records[0]["aliases"]
-        assert "nhức đầu" in observed
-        assert "đau đầu" in observed
+        assert "headache" in observed
+        assert "cephalalgia" in observed
 
         # Check document MENTIONS links
         mentions_records = neo4j_client.execute_read(
@@ -108,9 +108,9 @@ def test_bulk_ingest_live_neo4j_and_idempotency(neo4j_client):
         )
         assert len(mentions_records) == 2
         assert mentions_records[0]["doc_id"] == doc1_id
-        assert mentions_records[0]["raw_mention"] == "nhức đầu"
+        assert mentions_records[0]["raw_mention"] == "headache"
         assert mentions_records[1]["doc_id"] == doc2_id
-        assert mentions_records[1]["raw_mention"] == "đau đầu"
+        assert mentions_records[1]["raw_mention"] == "cephalalgia"
 
         # Check edge
         rel_records = neo4j_client.execute_read(

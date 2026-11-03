@@ -117,7 +117,7 @@ class EntityResolver:
         """Resolve a raw medical text mention to a canonical entity.
 
         Args:
-            mention: Raw string mention from text (e.g. 'nhức đầu', 'shortness of breath')
+            mention: Raw string mention from text (e.g. 'headache', 'shortness of breath')
             context_label: Optional label filter (e.g. 'Disease', 'Symptom', 'Drug')
         """
         raw = mention.strip()
@@ -164,7 +164,7 @@ class EntityResolver:
                 if context_label.lower() != str(concept["category"]).lower():
                     continue
 
-            # Check substring containment (e.g. 'đau đầu' in 'đau đầu dữ dội')
+            # Check substring containment (e.g. 'headache' in 'severe acute headache')
             if len(norm_query) >= 4 and (
                 norm_query in candidate_text or candidate_text in norm_query
             ):

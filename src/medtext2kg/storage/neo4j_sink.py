@@ -140,6 +140,29 @@ class Neo4jSink:
                 except Exception as exc:
                     logger.warning("Failed executing index %r: %s", query, exc)
 
+    def init_quarantine_constraints(self) -> None:
+        """Create uniqueness constraints for QuarantineEntity nodes."""
+        self._ensure_open()
+        constraints = [
+            (
+                "CREATE CONSTRAINT quarantine_entity_id_unique IF NOT EXISTS "
+                "FOR (q:QuarantineEntity) REQUIRE q.id IS UNIQUE"
+            ),
+        ]
+        with self._driver.session(**self._session_options()) as session:
+            for query in constraints:
+                try:
+                    session.run(query).consume()
+                    logger.info("Executed Neo4j quarantine constraint: %s", query)
+                except Exception as exc:
+                    logger.warning("Failed executing constraint %r: %s", query, exc)
+
+    def init_schema(self) -> None:
+        """Initialize all constraints and indexes for Main Graph and Quarantine Store."""
+        self.init_constraints()
+        self.init_indexes()
+        self.init_quarantine_constraints()
+
     def ingest_document(self, doc: GraphIRDocument) -> dict[str, Any]:
         """Ingest a GraphIRDocument into Neo4j with full idempotency."""
         self._ensure_open()
@@ -173,11 +196,19 @@ class Neo4jSink:
 
         # Build node id map (prefer canonical_id over original id)
         node_id_map: dict[str, str] = {}
+        quarantined_node_ids: set[str] = set()
         for node in doc.nodes:
             target_id = node.canonical_id or node.id
             node_id_map[node.id] = target_id
             if node.canonical_id:
                 node_id_map[node.canonical_id] = target_id
+            if (
+                getattr(node, "confidence_level", "HIGH") == "LOW"
+                or getattr(node, "review_status", "AUTO_APPROVED") == "NEEDS_REVIEW"
+                or bool(node.properties.get("quarantined"))
+            ):
+                quarantined_node_ids.add(target_id)
+                quarantined_node_ids.add(node.id)
 
         # 2. Upsert Entities & Document MENTIONS
         for node in doc.nodes:
@@ -185,9 +216,13 @@ class Neo4jSink:
             node_props = serialize_properties(node.properties)
             entity_id = node_id_map[node.id]
             raw_mention = node.raw_mention or node.provenance_span or node.name
+            is_node_quarantined = entity_id in quarantined_node_ids
+
+            target_entity_label = "QuarantineEntity" if is_node_quarantined else "Entity"
+            target_mention_rel = "QUARANTINED_MENTIONS" if is_node_quarantined else "MENTIONS"
 
             node_query = (
-                f"MERGE (e:Entity {{id: $id}}) "
+                f"MERGE (e:`{target_entity_label}` {{id: $id}}) "
                 f"ON CREATE SET e.created_at = $timestamp, "
                 f"              e.aliases_observed = CASE "
                 f"                  WHEN $raw_mention IS NOT NULL THEN [$raw_mention] "
@@ -198,6 +233,9 @@ class Neo4jSink:
                 f"    e.label = $label, "
                 f"    e.canonical_id = $canonical_id, "
                 f"    e.resolution_confidence = $resolution_confidence, "
+                f"    e.confidence_score = $confidence_score, "
+                f"    e.confidence_level = $confidence_level, "
+                f"    e.review_status = $review_status, "
                 f"    e.provenance_span = $provenance_span, "
                 f"    e.updated_at = $timestamp, "
                 f"    e.aliases_observed = CASE "
@@ -215,6 +253,9 @@ class Neo4jSink:
                 name=node.name,
                 canonical_id=node.canonical_id,
                 resolution_confidence=node.resolution_confidence,
+                confidence_score=getattr(node, "confidence_score", 1.0),
+                confidence_level=getattr(node, "confidence_level", "HIGH"),
+                review_status=getattr(node, "review_status", "AUTO_APPROVED"),
                 raw_mention=raw_mention,
                 provenance_span=node.provenance_span,
                 properties=node_props,
@@ -224,8 +265,8 @@ class Neo4jSink:
             # Mentions relationship
             mentions_query = (
                 "MERGE (d:Document {id: $doc_id}) "
-                "MERGE (e:Entity {id: $node_id}) "
-                "MERGE (d)-[r:MENTIONS]->(e) "
+                f"MERGE (e:`{target_entity_label}` {{id: $node_id}}) "
+                f"MERGE (d)-[r:`{target_mention_rel}`]->(e) "
                 "ON CREATE SET r.created_at = $timestamp, "
                 "              r.raw_mention = $raw_mention "
                 "SET r.raw_mention = coalesce($raw_mention, r.raw_mention), "
@@ -245,24 +286,64 @@ class Neo4jSink:
             edge_props = serialize_properties(edge.properties)
             src_id = node_id_map.get(edge.source_id, edge.source_id)
             tgt_id = node_id_map.get(edge.target_id, edge.target_id)
+            is_edge_quarantined = (
+                getattr(edge, "confidence_level", "HIGH") == "LOW"
+                or getattr(edge, "review_status", "AUTO_APPROVED") == "NEEDS_REVIEW"
+                or bool(edge.properties.get("quarantined"))
+                or src_id in quarantined_node_ids
+                or tgt_id in quarantined_node_ids
+            )
 
-            rel_query = (
-                f"MERGE (s:Entity {{id: $source_id}}) "
-                f"MERGE (t:Entity {{id: $target_id}}) "
-                f"MERGE (s)-[r:`{clean_rel}`]->(t) "
-                f"ON CREATE SET r.created_at = $timestamp "
-                f"SET r.confidence = $confidence, "
-                f"    r.updated_at = $timestamp, "
-                f"    r += $properties"
-            )
-            tx.run(
-                rel_query,
-                source_id=src_id,
-                target_id=tgt_id,
-                confidence=edge.confidence,
-                properties=edge_props,
-                timestamp=timestamp,
-            )
+            if is_edge_quarantined:
+                rel_query = (
+                    "MATCH (s {id: $source_id}) WHERE s:Entity OR s:QuarantineEntity "
+                    "MATCH (t {id: $target_id}) WHERE t:Entity OR t:QuarantineEntity "
+                    "MERGE (s)-[r:QUARANTINED_RELATION]->(t) "
+                    "ON CREATE SET r.created_at = $timestamp "
+                    "SET r.original_type = $original_type, "
+                    "    r.confidence = $confidence, "
+                    "    r.confidence_score = $confidence_score, "
+                    "    r.confidence_level = $confidence_level, "
+                    "    r.review_status = $review_status, "
+                    "    r.updated_at = $timestamp, "
+                    "    r += $properties"
+                )
+                tx.run(
+                    rel_query,
+                    source_id=src_id,
+                    target_id=tgt_id,
+                    original_type=clean_rel,
+                    confidence=edge.confidence,
+                    confidence_score=getattr(edge, "confidence_score", edge.confidence),
+                    confidence_level=getattr(edge, "confidence_level", "LOW"),
+                    review_status=getattr(edge, "review_status", "NEEDS_REVIEW"),
+                    properties=edge_props,
+                    timestamp=timestamp,
+                )
+            else:
+                rel_query = (
+                    f"MERGE (s:Entity {{id: $source_id}}) "
+                    f"MERGE (t:Entity {{id: $target_id}}) "
+                    f"MERGE (s)-[r:`{clean_rel}`]->(t) "
+                    f"ON CREATE SET r.created_at = $timestamp "
+                    f"SET r.confidence = $confidence, "
+                    f"    r.confidence_score = $confidence_score, "
+                    f"    r.confidence_level = $confidence_level, "
+                    f"    r.review_status = $review_status, "
+                    f"    r.updated_at = $timestamp, "
+                    f"    r += $properties"
+                )
+                tx.run(
+                    rel_query,
+                    source_id=src_id,
+                    target_id=tgt_id,
+                    confidence=edge.confidence,
+                    confidence_score=getattr(edge, "confidence_score", edge.confidence),
+                    confidence_level=getattr(edge, "confidence_level", "HIGH"),
+                    review_status=getattr(edge, "review_status", "AUTO_APPROVED"),
+                    properties=edge_props,
+                    timestamp=timestamp,
+                )
 
         return {
             "document_id": doc.document_id,
@@ -314,10 +395,13 @@ class Neo4jSink:
         )
         tx.run(doc_query, batch=doc_batch)
 
-        # 2. Collect & deduplicate entities across documents, grouped by label
+        # 2. Collect & deduplicate entities across documents, grouped by label and quarantine status
         entities_by_label: dict[str, dict[str, dict[str, Any]]] = {}
+        quarantined_entities_by_label: dict[str, dict[str, dict[str, Any]]] = {}
         mentions_batch: list[dict[str, Any]] = []
+        quarantined_mentions_batch: list[dict[str, Any]] = []
         doc_id_maps: dict[str, dict[str, str]] = {}
+        all_quarantined_node_ids: set[str] = set()
         unique_entity_ids: set[str] = set()
 
         for doc in docs:
@@ -328,6 +412,14 @@ class Neo4jSink:
                 if node.canonical_id:
                     node_id_map[node.canonical_id] = target_id
 
+                if (
+                    getattr(node, "confidence_level", "HIGH") == "LOW"
+                    or getattr(node, "review_status", "AUTO_APPROVED") == "NEEDS_REVIEW"
+                    or bool(node.properties.get("quarantined"))
+                ):
+                    all_quarantined_node_ids.add(target_id)
+                    all_quarantined_node_ids.add(node.id)
+
             doc_id_maps[doc.document_id] = node_id_map
 
             for node in doc.nodes:
@@ -336,23 +428,31 @@ class Neo4jSink:
                 unique_entity_ids.add(entity_id)
                 raw_mention = node.raw_mention or node.provenance_span or node.name
                 node_props = serialize_properties(node.properties)
+                is_node_quarantined = entity_id in all_quarantined_node_ids
 
-                if clean_label not in entities_by_label:
-                    entities_by_label[clean_label] = {}
+                target_dict = (
+                    quarantined_entities_by_label if is_node_quarantined else entities_by_label
+                )
 
-                if entity_id not in entities_by_label[clean_label]:
-                    entities_by_label[clean_label][entity_id] = {
+                if clean_label not in target_dict:
+                    target_dict[clean_label] = {}
+
+                if entity_id not in target_dict[clean_label]:
+                    target_dict[clean_label][entity_id] = {
                         "id": entity_id,
                         "name": node.name,
                         "label": node.label,
                         "canonical_id": node.canonical_id,
                         "resolution_confidence": node.resolution_confidence,
+                        "confidence_score": getattr(node, "confidence_score", 1.0),
+                        "confidence_level": getattr(node, "confidence_level", "HIGH"),
+                        "review_status": getattr(node, "review_status", "AUTO_APPROVED"),
                         "provenance_span": node.provenance_span,
                         "properties": node_props,
                         "aliases": [raw_mention] if raw_mention else [],
                     }
                 else:
-                    existing = entities_by_label[clean_label][entity_id]
+                    existing = target_dict[clean_label][entity_id]
                     if raw_mention and raw_mention not in existing["aliases"]:
                         existing["aliases"].append(raw_mention)
                     existing["properties"].update(node_props)
@@ -363,16 +463,18 @@ class Neo4jSink:
                         )
 
                 # Mentions relationship item
-                mentions_batch.append(
-                    {
-                        "doc_id": doc.document_id,
-                        "entity_id": entity_id,
-                        "raw_mention": raw_mention,
-                        "timestamp": timestamp,
-                    }
-                )
+                mention_item = {
+                    "doc_id": doc.document_id,
+                    "entity_id": entity_id,
+                    "raw_mention": raw_mention,
+                    "timestamp": timestamp,
+                }
+                if is_node_quarantined:
+                    quarantined_mentions_batch.append(mention_item)
+                else:
+                    mentions_batch.append(mention_item)
 
-        # Execute Entity UNWIND per label
+        # Execute Entity UNWIND for Approved Main Graph (:Entity)
         for clean_label, label_map in entities_by_label.items():
             entities_list = list(label_map.values())
             entity_query = (
@@ -385,6 +487,9 @@ class Neo4jSink:
                 f"    e.label = e_data.label, "
                 f"    e.canonical_id = e_data.canonical_id, "
                 f"    e.resolution_confidence = e_data.resolution_confidence, "
+                f"    e.confidence_score = e_data.confidence_score, "
+                f"    e.confidence_level = e_data.confidence_level, "
+                f"    e.review_status = e_data.review_status, "
                 f"    e.provenance_span = e_data.provenance_span, "
                 f"    e.updated_at = $timestamp, "
                 f"    e.aliases_observed = reduce("
@@ -394,6 +499,32 @@ class Neo4jSink:
                 f"    e += e_data.properties"
             )
             tx.run(entity_query, batch=entities_list, timestamp=timestamp)
+
+        # Execute Entity UNWIND for Quarantine Store (:QuarantineEntity)
+        for clean_label, label_map in quarantined_entities_by_label.items():
+            q_entities_list = list(label_map.values())
+            q_entity_query = (
+                f"UNWIND $batch AS q_data "
+                f"MERGE (q:QuarantineEntity {{id: q_data.id}}) "
+                f"ON CREATE SET q.created_at = $timestamp, "
+                f"              q.aliases_observed = q_data.aliases "
+                f"SET q:`{clean_label}`, "
+                f"    q.name = q_data.name, "
+                f"    q.label = q_data.label, "
+                f"    q.canonical_id = q_data.canonical_id, "
+                f"    q.resolution_confidence = q_data.resolution_confidence, "
+                f"    q.confidence_score = q_data.confidence_score, "
+                f"    q.confidence_level = q_data.confidence_level, "
+                f"    q.review_status = q_data.review_status, "
+                f"    q.provenance_span = q_data.provenance_span, "
+                f"    q.updated_at = $timestamp, "
+                f"    q.aliases_observed = reduce("
+                f"        acc = coalesce(q.aliases_observed, []), a IN q_data.aliases | "
+                f"        CASE WHEN a IN acc THEN acc ELSE acc + [a] END"
+                f"    ), "
+                f"    q += q_data.properties"
+            )
+            tx.run(q_entity_query, batch=q_entities_list, timestamp=timestamp)
 
         # 3. Bulk upsert Mentions relationships
         if mentions_batch:
@@ -409,8 +540,22 @@ class Neo4jSink:
             )
             tx.run(mentions_query, batch=mentions_batch)
 
-        # 4. Group edges by relation type & bulk upsert
+        if quarantined_mentions_batch:
+            q_mentions_query = (
+                "UNWIND $batch AS m "
+                "MATCH (d:Document {id: m.doc_id}) "
+                "MATCH (q:QuarantineEntity {id: m.entity_id}) "
+                "MERGE (d)-[r:QUARANTINED_MENTIONS]->(q) "
+                "ON CREATE SET r.created_at = m.timestamp, "
+                "              r.raw_mention = m.raw_mention "
+                "SET r.raw_mention = coalesce(m.raw_mention, r.raw_mention), "
+                "    r.updated_at = m.timestamp"
+            )
+            tx.run(q_mentions_query, batch=quarantined_mentions_batch)
+
+        # 4. Group edges by relation type & bulk upsert (Main vs Quarantined)
         edges_by_rel: dict[str, list[dict[str, Any]]] = {}
+        quarantined_edges_batch: list[dict[str, Any]] = []
         total_edges_count = 0
 
         for doc in docs:
@@ -421,18 +566,35 @@ class Neo4jSink:
                 tgt_id = node_id_map.get(edge.target_id, edge.target_id)
                 edge_props = serialize_properties(edge.properties)
 
-                if clean_rel not in edges_by_rel:
-                    edges_by_rel[clean_rel] = []
-
-                edges_by_rel[clean_rel].append(
-                    {
-                        "source_id": src_id,
-                        "target_id": tgt_id,
-                        "confidence": edge.confidence,
-                        "properties": edge_props,
-                        "timestamp": timestamp,
-                    }
+                is_edge_quarantined = (
+                    getattr(edge, "confidence_level", "HIGH") == "LOW"
+                    or getattr(edge, "review_status", "AUTO_APPROVED") == "NEEDS_REVIEW"
+                    or bool(edge.properties.get("quarantined"))
+                    or src_id in all_quarantined_node_ids
+                    or tgt_id in all_quarantined_node_ids
                 )
+
+                edge_item = {
+                    "source_id": src_id,
+                    "target_id": tgt_id,
+                    "confidence": edge.confidence,
+                    "confidence_score": getattr(edge, "confidence_score", edge.confidence),
+                    "confidence_level": getattr(edge, "confidence_level", "HIGH"),
+                    "review_status": getattr(edge, "review_status", "AUTO_APPROVED"),
+                    "original_type": clean_rel,
+                    "properties": edge_props,
+                    "timestamp": timestamp,
+                }
+
+                if is_edge_quarantined:
+                    edge_item["confidence_level"] = "LOW"
+                    edge_item["review_status"] = "NEEDS_REVIEW"
+                    quarantined_edges_batch.append(edge_item)
+                else:
+                    if clean_rel not in edges_by_rel:
+                        edges_by_rel[clean_rel] = []
+                    edges_by_rel[clean_rel].append(edge_item)
+
                 total_edges_count += 1
 
         for clean_rel, edge_list in edges_by_rel.items():
@@ -443,10 +605,30 @@ class Neo4jSink:
                 f"MERGE (s)-[r:`{clean_rel}`]->(t) "
                 f"ON CREATE SET r.created_at = rel.timestamp "
                 f"SET r.confidence = rel.confidence, "
+                f"    r.confidence_score = rel.confidence_score, "
+                f"    r.confidence_level = rel.confidence_level, "
+                f"    r.review_status = rel.review_status, "
                 f"    r.updated_at = rel.timestamp, "
                 f"    r += rel.properties"
             )
             tx.run(rel_query, batch=edge_list)
+
+        if quarantined_edges_batch:
+            q_rel_query = (
+                "UNWIND $batch AS rel "
+                "MATCH (s {id: rel.source_id}) WHERE s:Entity OR s:QuarantineEntity "
+                "MATCH (t {id: rel.target_id}) WHERE t:Entity OR t:QuarantineEntity "
+                "MERGE (s)-[r:QUARANTINED_RELATION]->(t) "
+                "ON CREATE SET r.created_at = rel.timestamp "
+                "SET r.original_type = rel.original_type, "
+                "    r.confidence = rel.confidence, "
+                "    r.confidence_score = rel.confidence_score, "
+                "    r.confidence_level = rel.confidence_level, "
+                "    r.review_status = rel.review_status, "
+                "    r.updated_at = rel.timestamp, "
+                "    r += rel.properties"
+            )
+            tx.run(q_rel_query, batch=quarantined_edges_batch)
 
         return {
             "documents_ingested": len(docs),
@@ -455,6 +637,84 @@ class Neo4jSink:
             "status": "success",
             "timestamp": timestamp,
         }
+
+    def approve_quarantined_record(
+        self,
+        record_id: str,
+        reviewer_id: str = "HUMAN_REVIEWER",
+        audit_logger: Any | None = None,
+    ) -> bool:
+        """Promote a quarantined entity or relation to the Main Knowledge Graph.
+
+        - Converts :QuarantineEntity to :Entity.
+        - Sets review_status='MANUAL_APPROVED' and records reviewer attribution.
+        - Converts incident :QUARANTINED_MENTIONS to :MENTIONS.
+        - Appends an audit trail entry if audit_logger is provided.
+        """
+        self._ensure_open()
+        timestamp = datetime.now(timezone.utc).isoformat()
+
+        def _approve_tx(tx: ManagedTransaction) -> bool:
+            # 1. Try matching and promoting QuarantineEntity
+            query_entity = (
+                "MATCH (q:QuarantineEntity {id: $record_id}) "
+                "SET q:Entity, "
+                "    q.review_status = 'MANUAL_APPROVED', "
+                "    q.reviewed_by = $reviewer_id, "
+                "    q.reviewed_at = $timestamp "
+                "REMOVE q:QuarantineEntity "
+                "WITH q "
+                "OPTIONAL MATCH (d:Document)-[qm:QUARANTINED_MENTIONS]->(q) "
+                "FOREACH (_ IN CASE WHEN qm IS NOT NULL THEN [1] ELSE [] END | "
+                "    MERGE (d)-[m:MENTIONS]->(q) "
+                "    SET m.created_at = coalesce(qm.created_at, $timestamp), "
+                "        m.raw_mention = qm.raw_mention, "
+                "        m.reviewed_at = $timestamp "
+                "    DELETE qm "
+                ") "
+                "RETURN count(q) AS entity_promoted"
+            )
+            res = tx.run(
+                query_entity,
+                record_id=record_id,
+                reviewer_id=reviewer_id,
+                timestamp=timestamp,
+            ).single()
+
+            if res and res["entity_promoted"] > 0:
+                return True
+
+            # 2. Try matching and promoting QUARANTINED_RELATION
+            query_rel = (
+                "MATCH (s)-[r:QUARANTINED_RELATION]->(t) "
+                "WHERE r.id = $record_id "
+                "   OR (s.id + '->' + t.id) = $record_id "
+                "SET r.review_status = 'MANUAL_APPROVED', "
+                "    r.reviewed_by = $reviewer_id, "
+                "    r.reviewed_at = $timestamp "
+                "RETURN count(r) AS rel_promoted"
+            )
+            rel_res = tx.run(
+                query_rel,
+                record_id=record_id,
+                reviewer_id=reviewer_id,
+                timestamp=timestamp,
+            ).single()
+
+            return bool(rel_res and rel_res["rel_promoted"] > 0)
+
+        with self._driver.session(**self._session_options()) as session:
+            success = session.execute_write(_approve_tx)
+
+        if success and audit_logger is not None:
+            audit_logger.log(
+                document_id=record_id,
+                actor=reviewer_id,
+                action="MANUAL_APPROVED",
+                details={"record_id": record_id, "reviewed_at": timestamp},
+            )
+
+        return success
 
     def close(self) -> None:
         """Close driver if owned."""

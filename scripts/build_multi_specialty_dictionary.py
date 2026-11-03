@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-"""Build, validate, and summarize the multi-specialty clinical entity dictionary for R4-02."""
+"""Build, validate, and audit the multi-specialty clinical entity dictionary for R4-02/R4-04.
+
+Ensures 100% English medical terminology and full coverage of disease_diagnosis.csv concepts:
+- Diseases: Healthy, Bronchitis, Flu, Cold, Pneumonia
+- Symptoms: Fatigue, Sore throat, Fever, Cough, Headache, Body ache, Runny nose, Shortness of breath
+- Treatments: Rest and fluids, Medication and rest, Hospitalization and medication
+"""
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -12,12 +19,35 @@ from typing import Any
 logger = logging.getLogger("build_dictionary")
 
 DICTIONARY_PATH = Path("data/ontology/multi_specialty_dictionary.json")
-
 REQUIRED_SPECIALTIES = {"Respiratory", "Gastrointestinal", "Cardiology", "Infectious"}
+
+REQUIRED_DISEASE_DIAGNOSIS_CONCEPTS = {
+    "healthy",
+    "bronchitis",
+    "flu",
+    "cold",
+    "pneumonia",
+    "fatigue",
+    "sore throat",
+    "fever",
+    "cough",
+    "headache",
+    "body ache",
+    "runny nose",
+    "shortness of breath",
+    "rest and fluids",
+    "medication and rest",
+    "hospitalization and medication",
+}
+
+VIETNAMESE_CHAR_REGEX = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+    re.IGNORECASE,
+)
 
 
 def validate_concept(concept: dict[str, Any], idx: int) -> list[str]:
-    """Validate a single clinical concept structure."""
+    """Validate a single clinical concept structure and ensure 100% English."""
     errors = []
     if not concept.get("canonical_id"):
         errors.append(f"Concept #{idx}: Missing 'canonical_id'")
@@ -32,11 +62,23 @@ def validate_concept(concept: dict[str, Any], idx: int) -> list[str]:
         )
     if not isinstance(concept.get("aliases"), list) or len(concept["aliases"]) == 0:
         errors.append(f"Concept #{idx}: 'aliases' must be a non-empty list")
+
+    # Ensure 0 Vietnamese characters
+    for field in ("preferred_label", "description"):
+        val = str(concept.get(field, ""))
+        if VIETNAMESE_CHAR_REGEX.search(val):
+            cid = concept.get("canonical_id")
+            errors.append(f"Concept #{idx} ({cid}): Vietnamese text in {field}")
+    for alias in concept.get("aliases", []):
+        if VIETNAMESE_CHAR_REGEX.search(str(alias)):
+            cid = concept.get("canonical_id")
+            errors.append(f"Concept #{idx} ({cid}): Vietnamese in alias '{alias}'")
+
     return errors
 
 
 def build_and_validate_dictionary() -> int:
-    """Load, validate, and verify the multi-specialty clinical dictionary."""
+    """Load, validate, and verify the multi-specialty clinical dictionary in 100% English."""
     if not DICTIONARY_PATH.exists():
         print(f"Error: Dictionary file not found at {DICTIONARY_PATH}")
         return 1
@@ -45,12 +87,13 @@ def build_and_validate_dictionary() -> int:
         concepts: list[dict[str, Any]] = json.load(f)
 
     print("=" * 80)
-    print("MEDTEXT2KG - MULTI-SPECIALTY CLINICAL DICTIONARY BUILD & AUDIT")
+    print("MEDTEXT2KG - MULTI-SPECIALTY CLINICAL DICTIONARY BUILD & AUDIT (100% ENGLISH)")
     print("=" * 80)
     print(f"Loaded {len(concepts)} concepts from {DICTIONARY_PATH}")
 
     all_errors = []
     canonical_ids = set()
+    labels_lower = set()
     specialty_counts: Counter[str] = Counter()
     category_counts: Counter[str] = Counter()
     total_aliases = 0
@@ -66,11 +109,20 @@ def build_and_validate_dictionary() -> int:
                 all_errors.append(f"Duplicate canonical_id: {cid}")
             canonical_ids.add(cid)
 
+        lbl = str(c.get("preferred_label", "")).lower()
+        if lbl:
+            labels_lower.add(lbl)
+
         spec = c.get("specialty", "Unknown")
         specialty_counts[spec] += 1
         cat = c.get("category", "Unspecified")
         category_counts[cat] += 1
         total_aliases += len(c.get("aliases", []))
+
+    # Verify coverage of disease_diagnosis.csv
+    missing_targets = REQUIRED_DISEASE_DIAGNOSIS_CONCEPTS - labels_lower
+    if missing_targets:
+        all_errors.append(f"Missing required disease_diagnosis concepts: {sorted(missing_targets)}")
 
     if all_errors:
         print(f"\nVALIDATION FAILED with {len(all_errors)} errors:")
@@ -91,8 +143,10 @@ def build_and_validate_dictionary() -> int:
     avg_aliases = total_aliases / len(concepts) if concepts else 0.0
     print(f"  Total Aliases        : {total_aliases} (Average: {avg_aliases:.1f}/concept)")
     print(f"  Covered Specialties  : {len(specialty_counts)} / {len(REQUIRED_SPECIALTIES)}")
+    n_req = len(REQUIRED_DISEASE_DIAGNOSIS_CONCEPTS)
+    print(f"  Disease Diagnosis OK : {n_req} / {n_req} present")
 
-    # Ensure formatted JSON output
+    # Format and save JSON output
     with open(DICTIONARY_PATH, "w", encoding="utf-8") as f:
         json.dump(concepts, f, indent=2, ensure_ascii=False)
         f.write("\n")

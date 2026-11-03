@@ -34,83 +34,101 @@ logger = logging.getLogger("r4_03_demo")
 
 
 CLINICAL_TEMPLATES = [
-    # Cardiology
+    # 1. Flu Cases
     (
-        "Bệnh nhân {p} 62 tuổi vào viện vì đau ngực dữ dội và khó thở. "
-        "Tiền sử tăng huyết áp và suy tim, được chỉ định đo ECG và dùng amlodipine."
+        "{p} presents with sudden onset of fever, body ache, and fatigue. "
+        "Heart rate 92 bpm, temperature 39.2 C, oxygen saturation 95%. "
+        "Clinical diagnosis: Flu. Regimen: Medication and rest."
     ),
     (
-        "Patient {p} presents with severe chest pain radiating to left arm. "
-        "Diagnosed with essential hypertension, prescribed lisinopril and aspirin."
+        "{p} reports acute sore throat, high fever, and headache. "
+        "Heart rate 88 bpm, temperature 38.9 C. Evaluated for seasonal flu, "
+        "prescribed paracetamol with instructions for medication and rest."
+    ),
+    # 2. Bronchitis Cases
+    (
+        "{p} exhibits severe bronchitis with persistent coughing and shortness of breath. "
+        "Temperature 37.8 C, blood pressure 135/85 mmHg, oxygen saturation 92%. "
+        "Prescribed albuterol and admitted for hospitalization and medication."
     ),
     (
-        "Bệnh nhân {p} than phiền mệt mỏi, khó thở khi gắng sức. "
-        "Tiền sử cao huyết áp nhiều năm, dùng thuốc hạ áp đều đặn."
+        "{p} diagnosed with acute bronchitis presenting with deep cough and chest tightness. "
+        "Vitals show oxygen saturation 93%. Started on bronchodilator therapy and bed rest."
+    ),
+    # 3. Pneumonia Cases
+    (
+        "{p} admitted with lobar pneumonia, productive cough, and shortness of breath. "
+        "Temperature 39.4 C, heart rate 104 bpm, SpO2 91%. "
+        "Chest x-ray confirms consolidation. Plan: Hospitalization and medication."
     ),
     (
-        "Patient {p} with congestive heart failure and shortness of breath. "
-        "Underwent electrocardiogram and started on furosemide."
+        "{p} with bacterial pneumonia reports high fever, chills, and chest pain. "
+        "Started on intravenous amoxicillin and supportive hydration."
     ),
-    # Respiratory
+    # 4. Common Cold Cases
     (
-        "Bệnh nhân {p} có tiền sử hen suyễn tái phát, nhập viện trong tình trạng khó thở và "
-        "khò khè. Đã được khí dung albuterol."
-    ),
-    (
-        "Patient {p} with chronic bronchial asthma presenting with acute dyspnea and cough. "
-        "Treated with albuterol inhaler."
+        "{p} presents with mild runny nose, sore throat, and low-grade fatigue. "
+        "Temperature 36.8 C, blood pressure 120/78 mmHg. "
+        "Clinical diagnosis: Cold. Advised rest and fluids."
     ),
     (
-        "Bệnh nhân {p} sốt cao, ho có đờm và đau ngực. "
-        "Kết quả X-quang phổi xác định viêm phổi thùy, chỉ định kháng sinh."
+        "{p} complaining of runny nose, nasal congestion, and mild headache. "
+        "Examination reveals common cold; recommended rest and fluids."
+    ),
+    # 5. Healthy Patient Screenings
+    (
+        "{p} undergoing routine wellness examination. Reports mild fatigue but no acute distress. "
+        "Vitals: BP 118/76 mmHg, HR 72 bpm, Temp 36.6 C, SpO2 99%. "
+        "Diagnosis: Healthy. Advised rest and fluids."
     ),
     (
-        "Patient {p} with pneumonia experiencing fever, productive cough, and shortness of breath. "
-        "Chest x-ray performed."
+        "{p} examined for preventive health assessment with transient mild headache. "
+        "Normal cardiopulmonary examination. Assessment: Healthy. No active therapy required."
+    ),
+    # 6. Cardiology: Hypertension & Heart Failure
+    (
+        "{p} with long-standing essential hypertension presents with chest pain and dizziness. "
+        "Blood pressure 165/100 mmHg. Prescribed amlodipine and lisinopril."
     ),
     (
-        "Bệnh nhân {p} mắc bệnh phổi tắc nghẽn mạn tính (COPD), khó thở tăng dần và mệt mỏi."
+        "{p} diagnosed with congestive heart failure reporting exertional shortness of breath "
+        "and peripheral edema. ECG performed; initiated on furosemide."
     ),
-    # Gastrointestinal
+    # 7. Respiratory: Asthma & COPD
     (
-        "Bệnh nhân {p} đau vùng thượng vị âm ỉ kéo dài, kèm buồn nôn và ợ chua. "
-        "Nội soi chẩn đoán viêm dạ dày, dùng omeprazole."
-    ),
-    (
-        "Patient {p} presents with epigastric abdominal pain and nausea. "
-        "Clinical diagnosis of gastritis, treated with omeprazole."
+        "{p} with chronic bronchial asthma presents with wheezing and acute shortness of breath. "
+        "Oxygen saturation 91%. Treated with nebulized albuterol."
     ),
     (
-        "Bệnh nhân {p} có triệu chứng trào ngược dạ dày thực quản, ợ nóng và khó nuốt."
+        "{p} with chronic obstructive pulmonary disease presents with chronic cough and fatigue. "
+        "Spirometry performed; maintenance bronchodilators continued."
+    ),
+    # 8. Gastrointestinal: GERD & Gastritis
+    (
+        "{p} reports epigastric abdominal pain and severe heartburn worsening after meals. "
+        "Diagnosed with gastroesophageal reflux disease, prescribed omeprazole."
     ),
     (
-        "Patient {p} with gastroesophageal reflux disease reporting heartburn and chest discomfort."
+        "{p} presents with persistent nausea and dyspepsia. Endoscopy confirmed acute gastritis; "
+        "managed with famotidine and dietary modifications."
     ),
-    # Infectious
+    # 9. Infectious: Dengue & Systemic Infections
     (
-        "Bệnh nhân {p} nhập viện vì sốt cao liên tục kèm nhức đầu dữ dội và mệt mỏi toàn thân. "
-        "Điều trị hạ sốt với paracetamol."
-    ),
-    (
-        "Patient {p} presents with high fever, severe headache, and body fatigue. "
-        "Managed symptomatically with paracetamol."
+        "{p} admitted with dengue fever presenting with fever, severe headache, and body ache. "
+        "Platelet count monitored, managed with oral hydration and paracetamol."
     ),
     (
-        "Bệnh nhân {p} có biểu hiện đau đầu từng cơn kèm sốt nhẹ và ho khan kéo dài."
+        "{p} presents with urinary tract infection, dysuria, and low-grade fever. "
+        "Urine analysis positive; prescribed ciprofloxacin."
+    ),
+    # 10. Multi-morbid Encounters
+    (
+        "{p} with type 2 diabetes and hypertension presents with fever, cough, and fatigue. "
+        "Current regimen: metformin and lisinopril. Evaluated for acute respiratory infection."
     ),
     (
-        "Patient {p} with headache and dizziness complaining of chronic fatigue."
-    ),
-    # Multi-morbid
-    (
-        "Bệnh nhân {p} vừa bị đái tháo đường vừa có tăng huyết áp, than phiền đau ngực và "
-        "mệt mỏi, đang dùng metformin và amlodipine."
-    ),
-    (
-        "Patient {p} with type 2 diabetes mellitus and hypertension presented with fever and cough."
-    ),
-    (
-        "Bệnh nhân {p} 70 tuổi có tiền sử suy tim và viêm phổi, khó thở dữ dội kèm đau ngực."
+        "{p} presents with pneumonia and essential hypertension, experiencing shortness of breath "
+        "and headache. Initiated on hospitalization and medication."
     ),
 ]
 
@@ -122,7 +140,7 @@ def generate_synthetic_documents(count: int = 100) -> list[tuple[str, str]]:
     for i in range(1, count + 1):
         doc_id = f"r403-demo-{i:03d}"
         tpl = CLINICAL_TEMPLATES[(i - 1) % template_count]
-        text = tpl.format(p=f"BN-{i:03d}")
+        text = tpl.format(p=f"Patient {i}")
         docs.append((doc_id, text))
     return docs
 

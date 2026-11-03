@@ -39,9 +39,8 @@ from medtext2kg.storage.neo4j_sink import Neo4jSink
 from medtext2kg.validator.schema_validator import SchemaValidator
 
 DEFAULT_SAMPLE_TEXT = (
-    "A 58-year-old patient presents with shortness of breath and fatigue. "
-    "Clinical evaluation confirmed congestive heart failure and essential hypertension. "
-    "The patient was prescribed lisinopril and furosemide, and an ECG was performed."
+    "Patient 42 presents with severe bronchitis, continuous coughing, and high fever. "
+    "Prescribed albuterol and advised bed rest."
 )
 
 
