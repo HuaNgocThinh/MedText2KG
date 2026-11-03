@@ -17,6 +17,7 @@ import re
 from typing import Any, Protocol
 from uuid import uuid4
 
+from medtext2kg.benchmark.profiler import LatencyTracker
 from medtext2kg.graphir.models import (
     GraphIRDocument,
     normalize_node_id,
@@ -257,6 +258,7 @@ class EndToEndPipeline:
         deidentifier: ClinicalDeidentifier | None = None,
         confidence_scorer: ConfidenceScorer | None = None,
         audit_logger: AuditLogger | None = None,
+        latency_tracker: LatencyTracker | None = None,
     ) -> None:
         self.retriever = retriever
         self.student_model = student_model or MockStudentEngine()
@@ -266,6 +268,7 @@ class EndToEndPipeline:
         self.deidentifier = deidentifier or ClinicalDeidentifier()
         self.confidence_scorer = confidence_scorer or ConfidenceScorer()
         self.audit_logger = audit_logger
+        self.latency_tracker = latency_tracker
 
     def preprocess_text(self, text: str) -> str:
         """Clean clinical text and normalize whitespace."""
@@ -362,84 +365,110 @@ class EndToEndPipeline:
         6. Ingest into Neo4j Knowledge Graph with unique constraints and MERGE idempotency.
         """
         # Step 1: PII De-identification & Preprocessing
-        deid_text, deid_stats = self.deidentifier.sanitize(text)
-        clean_text = self.preprocess_text(deid_text)
+        if self.latency_tracker is not None:
+            with self.latency_tracker.measure_stage("t_deid"):
+                deid_text, deid_stats = self.deidentifier.sanitize(text)
+                clean_text = self.preprocess_text(deid_text)
+        else:
+            deid_text, deid_stats = self.deidentifier.sanitize(text)
+            clean_text = self.preprocess_text(deid_text)
+
         doc_id = document_id or f"doc-{uuid4().hex[:12]}"
 
         # Step 2: Retrieval
         context = None
-        if self.retriever is not None:
+
+        def _execute_retrieval() -> Any:
+            if self.retriever is None:
+                return None
             try:
                 if hasattr(self.retriever, "retrieve"):
-                    context = self.retriever.retrieve(clean_text)
-                elif hasattr(self.retriever, "get_context"):
-                    context = self.retriever.get_context(clean_text)
-                logger.info("Retrieved ontology context for doc %s", doc_id)
+                    return self.retriever.retrieve(clean_text)
+                if hasattr(self.retriever, "get_context"):
+                    return self.retriever.get_context(clean_text)
             except Exception as exc:
-                logger.warning("Ontology retrieval failed, continuing without context: %s", exc)
+                logger.warning("Ontology retrieval failed, continuing: %s", exc)
+            return None
+
+        if self.latency_tracker is not None:
+            with self.latency_tracker.measure_stage("t_retrieval"):
+                context = _execute_retrieval()
+        else:
+            context = _execute_retrieval()
 
         # Step 3: Model Inference
-        raw_output: Any
-        try:
-            if hasattr(self.student_model, "predict"):
-                raw_output = self.student_model.predict(clean_text, context=context)
-            elif callable(self.student_model):
-                raw_output = self.student_model(clean_text, context=context)
-            else:
+        def _execute_inference() -> Any:
+            try:
+                if hasattr(self.student_model, "predict"):
+                    return self.student_model.predict(clean_text, context=context)
+                elif callable(self.student_model):
+                    return self.student_model(clean_text, context=context)
                 raise TypeError(f"Unsupported student model type: {type(self.student_model)}")
-        except TypeError:
-            # Fallback for models without context keyword argument
-            if hasattr(self.student_model, "predict"):
-                raw_output = self.student_model.predict(clean_text)
-            else:
-                raw_output = self.student_model(clean_text)
+            except TypeError:
+                if hasattr(self.student_model, "predict"):
+                    return self.student_model.predict(clean_text)
+                return self.student_model(clean_text)
 
-        # Step 4: Entity Resolution & GraphIR Transformation
-        if isinstance(raw_output, GraphIRDocument):
-            raw_doc = self._resolve_document_nodes(raw_output)
-        elif hasattr(raw_output, "model_dump"):
-            payload = self._resolve_raw_output(raw_output.model_dump())
-            raw_doc = GraphIRDocument.from_model_output(
-                payload,
-                raw_text=clean_text,
-                document_id=doc_id,
-            )
-        elif isinstance(raw_output, dict):
-            payload = self._resolve_raw_output(dict(raw_output))
-            raw_doc = GraphIRDocument.from_model_output(
-                payload,
-                raw_text=clean_text,
-                document_id=doc_id,
-            )
+        if self.latency_tracker is not None:
+            with self.latency_tracker.measure_stage("t_inference"):
+                raw_output = _execute_inference()
         else:
-            raise ValueError(f"Unexpected student model output type: {type(raw_output)}")
+            raw_output = _execute_inference()
 
-        # Calculate exact character provenance offsets in clean_text
-        lower_clean = clean_text.lower()
-        node_map = {n.id: n for n in raw_doc.nodes}
-        for node in raw_doc.nodes:
-            mention = node.raw_mention or node.provenance_span or node.name
-            if mention:
-                idx = lower_clean.find(mention.lower())
-                if idx != -1:
-                    node.provenance_offsets = (idx, idx + len(mention))
-
-        for edge in raw_doc.edges:
-            src_n = node_map.get(edge.source_id)
-            tgt_n = node_map.get(edge.target_id)
-            if src_n and tgt_n and src_n.provenance_offsets and tgt_n.provenance_offsets:
-                edge.provenance_offsets = (
-                    min(src_n.provenance_offsets[0], tgt_n.provenance_offsets[0]),
-                    max(src_n.provenance_offsets[1], tgt_n.provenance_offsets[1]),
+        # Step 4, 5, 6: Entity Resolution, Validation, & Confidence Scoring
+        def _execute_resolution() -> GraphIRDocument:
+            if isinstance(raw_output, GraphIRDocument):
+                r_doc = self._resolve_document_nodes(raw_output)
+            elif hasattr(raw_output, "model_dump"):
+                payload = self._resolve_raw_output(raw_output.model_dump())
+                r_doc = GraphIRDocument.from_model_output(
+                    payload,
+                    raw_text=clean_text,
+                    document_id=doc_id,
                 )
+            elif isinstance(raw_output, dict):
+                payload = self._resolve_raw_output(dict(raw_output))
+                r_doc = GraphIRDocument.from_model_output(
+                    payload,
+                    raw_text=clean_text,
+                    document_id=doc_id,
+                )
+            else:
+                raise ValueError(f"Unexpected student model output type: {type(raw_output)}")
 
-        # Step 5: Schema Validation & Dead-Letter Isolation
-        validated_doc, report = self.validator.validate_document(raw_doc)
-        validated_doc.metadata["validation_report"] = report.to_dict()
-        validated_doc.metadata["deid_stats"] = deid_stats
+            # Calculate exact character provenance offsets in clean_text
+            lower_clean = clean_text.lower()
+            node_map = {n.id: n for n in r_doc.nodes}
+            for node in r_doc.nodes:
+                mention = node.raw_mention or node.provenance_span or node.name
+                if mention:
+                    idx = lower_clean.find(mention.lower())
+                    if idx != -1:
+                        node.provenance_offsets = (idx, idx + len(mention))
 
-        # Step 6: Multi-dimensional Confidence Scoring
-        scored_doc = self.confidence_scorer.score_document(validated_doc)
+            for edge in r_doc.edges:
+                src_n = node_map.get(edge.source_id)
+                tgt_n = node_map.get(edge.target_id)
+                if src_n and tgt_n and src_n.provenance_offsets and tgt_n.provenance_offsets:
+                    edge.provenance_offsets = (
+                        min(src_n.provenance_offsets[0], tgt_n.provenance_offsets[0]),
+                        max(src_n.provenance_offsets[1], tgt_n.provenance_offsets[1]),
+                    )
+
+            # Schema Validation & Dead-Letter Isolation
+            v_doc, report = self.validator.validate_document(r_doc)
+            v_doc.metadata["validation_report"] = report.to_dict()
+            v_doc.metadata["deid_stats"] = deid_stats
+
+            # Multi-dimensional Confidence Scoring
+            return self.confidence_scorer.score_document(v_doc)
+
+        if self.latency_tracker is not None:
+            with self.latency_tracker.measure_stage("t_resolution"):
+                scored_doc = _execute_resolution()
+        else:
+            scored_doc = _execute_resolution()
+
         quarantine_needed = scored_doc.metadata.get("confidence_summary", {}).get(
             "quarantine_required", False
         )
@@ -447,7 +476,11 @@ class EndToEndPipeline:
         # Step 7: Neo4j Knowledge Graph Ingestion (Main vs Quarantine)
         if ingest and self.neo4j_sink is not None:
             try:
-                ingest_res = self.neo4j_sink.ingest_document(scored_doc)
+                if self.latency_tracker is not None:
+                    with self.latency_tracker.measure_stage("t_neo4j_sink"):
+                        ingest_res = self.neo4j_sink.ingest_document(scored_doc)
+                else:
+                    ingest_res = self.neo4j_sink.ingest_document(scored_doc)
                 scored_doc.metadata["neo4j_ingestion"] = ingest_res
                 logger.info("Successfully ingested document %s into Neo4j", doc_id)
             except Exception as exc:

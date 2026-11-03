@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from medtext2kg.benchmark.profiler import LatencyTracker
 from medtext2kg.graphir.models import GraphIRDocument
 from medtext2kg.pipeline.e2e import EndToEndPipeline
 from medtext2kg.pipeline.incremental import (
@@ -68,6 +69,7 @@ class BatchPipelineProcessor:
         neo4j_sink: Neo4jSink | None = None,
         task_queue: TaskQueue | None = None,
         incremental_tracker: IncrementalTracker | None = None,
+        latency_tracker: LatencyTracker | None = None,
         *,
         default_batch_size: int = 32,
     ) -> None:
@@ -76,6 +78,9 @@ class BatchPipelineProcessor:
         self.task_queue = task_queue
         self.incremental_tracker = incremental_tracker
         self.default_batch_size = default_batch_size
+        self.latency_tracker = latency_tracker or getattr(self.pipeline, "latency_tracker", None)
+        if self.latency_tracker is not None and hasattr(self.pipeline, "latency_tracker"):
+            self.pipeline.latency_tracker = self.latency_tracker
 
     def process_texts(
         self,
@@ -137,7 +142,16 @@ class BatchPipelineProcessor:
             # Bulk persist batch to Neo4j in a single UNWIND transaction
             if ingest and self.neo4j_sink is not None and batch_docs:
                 try:
+                    t0_sink = time.perf_counter_ns()
                     res = self.neo4j_sink.bulk_ingest_documents(batch_docs)
+                    t_sink_batch_ns = time.perf_counter_ns() - t0_sink
+
+                    if self.latency_tracker is not None:
+                        self.latency_tracker.record_ns("t_neo4j_sink_batch", t_sink_batch_ns)
+                        per_doc_ns = int(t_sink_batch_ns / len(batch_docs))
+                        for _ in batch_docs:
+                            self.latency_tracker.record_ns("t_neo4j_sink", per_doc_ns)
+
                     total_nodes += res.get("nodes_ingested", 0)
                     total_edges += res.get("edges_ingested", 0)
                     logger.debug(
