@@ -159,10 +159,7 @@ def print_summary(doc: GraphIRDocument, dry_run: bool) -> None:
             f"   RETURN s, r, t LIMIT 50;\n"
         )
         print("3. View full subgraph around extracted entities:")
-        print(
-            "   MATCH (s:Entity)-[r]->(t:Entity)\n"
-            "   RETURN s, r, t LIMIT 100;\n"
-        )
+        print("   MATCH (s:Entity)-[r]->(t:Entity)\n   RETURN s, r, t LIMIT 100;\n")
     print("=" * 80 + "\n")
 
 
@@ -191,7 +188,7 @@ def main() -> int:
         raw_text = DEFAULT_SAMPLE_TEXT
         print("No input text provided; using default clinical case scenario.")
 
-    print(f"\nInput Text Snippet:\n  \"{raw_text[:120]}...\"\n")
+    print(f'\nInput Text Snippet:\n  "{raw_text[:120]}..."\n')
 
     # Setup Neo4j Sink
     neo4j_sink: Neo4jSink | None = None

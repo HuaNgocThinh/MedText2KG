@@ -1,0 +1,1991 @@
+[
+  {
+    "canonical_id": "SNOMED:195967001",
+    "preferred_label": "Asthma",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "hen suyễn",
+      "hen phế quản",
+      "bronchial asthma",
+      "suyễn",
+      "bệnh hen"
+    ],
+    "description": "Chronic inflammatory disease of the airways"
+  },
+  {
+    "canonical_id": "SNOMED:233604007",
+    "preferred_label": "Pneumonia",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "viêm phổi",
+      "viêm phế quản phổi",
+      "lung infection",
+      "nhiễm trùng phổi"
+    ],
+    "description": "Infection that inflames air sacs in one or both lungs"
+  },
+  {
+    "canonical_id": "SNOMED:13645005",
+    "preferred_label": "Chronic Obstructive Pulmonary Disease",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "copd",
+      "bệnh phổi tắc nghẽn mạn tính",
+      "bệnh phổi tắc nghẽn mãn tính",
+      "chronic bronchitis and emphysema"
+    ],
+    "description": "Progressive lung disease causing breathing difficulty"
+  },
+  {
+    "canonical_id": "SNOMED:32398004",
+    "preferred_label": "Bronchitis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "viêm phế quản",
+      "viêm phế quản cấp",
+      "acute bronchitis"
+    ],
+    "description": "Inflammation of the lining of bronchial tubes"
+  },
+  {
+    "canonical_id": "SNOMED:56717001",
+    "preferred_label": "Tuberculosis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "lao phổi",
+      "bệnh lao",
+      "tb",
+      "pulmonary tuberculosis",
+      "nhiễm lao"
+    ],
+    "description": "Infectious bacterial disease caused by Mycobacterium tuberculosis"
+  },
+  {
+    "canonical_id": "SNOMED:12295008",
+    "preferred_label": "Bronchiectasis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "giãn phế quản",
+      "dãn phế quản",
+      "chronic bronchiectasis"
+    ],
+    "description": "Long-term condition where the airways become abnormally widened"
+  },
+  {
+    "canonical_id": "SNOMED:60046008",
+    "preferred_label": "Pleural Effusion",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "tràn dịch màng phổi",
+      "fluid around the lungs",
+      "dịch màng phổi"
+    ],
+    "description": "Excess fluid that accumulates in the pleural cavity"
+  },
+  {
+    "canonical_id": "SNOMED:363358000",
+    "preferred_label": "Lung Cancer",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "ung thư phổi",
+      "carcinoma of lung",
+      "u phổi ác tính",
+      "pulmonary neoplasm"
+    ],
+    "description": "Malignant lung tumor characterized by uncontrolled cell growth"
+  },
+  {
+    "canonical_id": "SNOMED:67782005",
+    "preferred_label": "Acute Respiratory Distress Syndrome",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "ards",
+      "hội chứng suy hô hấp cấp tiến triển",
+      "suy hô hấp cấp"
+    ],
+    "description": "Life-threatening lung condition that prevents sufficient oxygen getting to the lungs"
+  },
+  {
+    "canonical_id": "SNOMED:59282003",
+    "preferred_label": "Pulmonary Embolism",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "thuyên tắc phổi",
+      "tắc mạch phổi",
+      "pe",
+      "blood clot in lungs"
+    ],
+    "description": "Blockage in one of the pulmonary arteries in lungs"
+  },
+  {
+    "canonical_id": "SNOMED:49727002",
+    "preferred_label": "Cough",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "ho",
+      "ho khan",
+      "ho có đờm",
+      "coughing",
+      "chronic cough",
+      "ho dai dẳng"
+    ],
+    "description": "Sudden expulsion of air from the lungs"
+  },
+  {
+    "canonical_id": "SNOMED:267036007",
+    "preferred_label": "Dyspnea",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "khó thở",
+      "thở khó",
+      "shortness of breath",
+      "breathlessness",
+      "ngột ngạt",
+      "thở hụt hơi"
+    ],
+    "description": "Difficult or labored breathing"
+  },
+  {
+    "canonical_id": "SNOMED:56018004",
+    "preferred_label": "Wheezing",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "thở khò khè",
+      "khò khè",
+      "wheeze",
+      "rít thanh quản"
+    ],
+    "description": "High-pitched whistling sound made while breathing"
+  },
+  {
+    "canonical_id": "SNOMED:66857006",
+    "preferred_label": "Hemoptysis",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "ho ra máu",
+      "khạc ra máu",
+      "coughing up blood"
+    ],
+    "description": "Coughing up blood or blood-stained mucus"
+  },
+  {
+    "canonical_id": "SNOMED:289133003",
+    "preferred_label": "Sputum Production",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "khạc đờm",
+      "tăng tiết đờm",
+      "phlegm",
+      "productive cough",
+      "đờm dãi"
+    ],
+    "description": "Expectoration of mucus from respiratory tract"
+  },
+  {
+    "canonical_id": "SNOMED:422587007",
+    "preferred_label": "Pleuritic Chest Pain",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "đau ngực kiểu màng phổi",
+      "đau ngực khi thở sâu",
+      "pleurisy pain"
+    ],
+    "description": "Sharp chest pain that worsens during breathing"
+  },
+  {
+    "canonical_id": "SNOMED:70407001",
+    "preferred_label": "Stridor",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "tiếng rít thanh môn",
+      "tiếng thở rít",
+      "stridulous breathing"
+    ],
+    "description": "Harsh vibrating noise when breathing"
+  },
+  {
+    "canonical_id": "SNOMED:389087006",
+    "preferred_label": "Hypoxemia",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "giảm oxy máu",
+      "thiếu oxy máu",
+      "low oxygen",
+      "tụt spo2"
+    ],
+    "description": "Abnormally low concentration of oxygen in arterial blood"
+  },
+  {
+    "canonical_id": "SNOMED:372897005",
+    "preferred_label": "Albuterol",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "salbutamol",
+      "ventolin",
+      "thuốc xịt hen albuterol",
+      "thuốc giãn phế quản ventolin"
+    ],
+    "description": "Short-acting beta-2 adrenergic receptor agonist"
+  },
+  {
+    "canonical_id": "SNOMED:387494007",
+    "preferred_label": "Fluticasone",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "fluticasone propionate",
+      "flixotide",
+      "seretide",
+      "corticosteroid hít fluticasone"
+    ],
+    "description": "Synthetic glucocorticoid used to treat asthma"
+  },
+  {
+    "canonical_id": "SNOMED:372570006",
+    "preferred_label": "Budesonide",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "pulmicort",
+      "symbicort",
+      "khí dung budesonide"
+    ],
+    "description": "Inhaled corticosteroid for asthma and COPD"
+  },
+  {
+    "canonical_id": "SNOMED:387207008",
+    "preferred_label": "Ipratropium",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "atrovent",
+      "combivent",
+      "ipratropium bromide"
+    ],
+    "description": "Anticholinergic bronchodilator"
+  },
+  {
+    "canonical_id": "SNOMED:386895000",
+    "preferred_label": "Montelukast",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "singulair",
+      "montelukast sodium",
+      "thuốc kháng leukotriene"
+    ],
+    "description": "Leukotriene receptor antagonist for asthma maintenance"
+  },
+  {
+    "canonical_id": "SNOMED:372567009",
+    "preferred_label": "Theophylline",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "theophyllin",
+      "asmacor",
+      "theostat"
+    ],
+    "description": "Methylxanthine drug for airway obstruction"
+  },
+  {
+    "canonical_id": "SNOMED:387340003",
+    "preferred_label": "Acetylcysteine",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "nac",
+      "mucomyst",
+      "thuốc tiêu nhầy acetylcystein",
+      "fluimucil"
+    ],
+    "description": "Mucolytic agent for respiratory disorders"
+  },
+  {
+    "canonical_id": "SNOMED:399208008",
+    "preferred_label": "Chest X-Ray",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "x-quang phổi",
+      "chụp x-quang ngực",
+      "cxr",
+      "chest radiograph",
+      "phim phổi"
+    ],
+    "description": "Projection radiograph of the chest used to diagnose conditions affecting the chest"
+  },
+  {
+    "canonical_id": "SNOMED:127783003",
+    "preferred_label": "Spirometry",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "đo chức năng hô hấp",
+      "thông khí phổi",
+      "pulmonary function test",
+      "pft"
+    ],
+    "description": "Common office test used to assess how well lungs work"
+  },
+  {
+    "canonical_id": "SNOMED:104177005",
+    "preferred_label": "Arterial Blood Gas",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "khí máu động mạch",
+      "abg",
+      "xét nghiệm khí máu"
+    ],
+    "description": "Measures the acidity (pH) and the levels of oxygen and carbon dioxide in arterial blood"
+  },
+  {
+    "canonical_id": "SNOMED:113091000",
+    "preferred_label": "Bronchoscopy",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "nội soi phế quản",
+      "soi phế quản",
+      "fiberoptic bronchoscopy"
+    ],
+    "description": "Endoscopic technique of visualizing the inside of the airways"
+  },
+  {
+    "canonical_id": "SNOMED:169069000",
+    "preferred_label": "CT Chest",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "chụp cắt lớp lồng ngực",
+      "ct ngực",
+      "chụp ct phổi",
+      "chest computed tomography"
+    ],
+    "description": "High resolution cross-sectional imaging of the lungs and mediastinum"
+  },
+  {
+    "canonical_id": "SNOMED:235595009",
+    "preferred_label": "Gastroesophageal Reflux Disease",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "gerd",
+      "trào ngược dạ dày thực quản",
+      "bệnh trào ngược",
+      "viêm thực quản trào ngược",
+      "acid reflux",
+      "trào ngược dạ dày"
+    ],
+    "description": "Chronic digestive disease where stomach acid flows back into the esophagus"
+  },
+  {
+    "canonical_id": "SNOMED:13200003",
+    "preferred_label": "Peptic Ulcer Disease",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "loét dạ dày tá tràng",
+      "viêm loét dạ dày",
+      "stomach ulcer",
+      "loét bao tử",
+      "pud"
+    ],
+    "description": "Sores that develop on the inside lining of stomach and upper small intestine"
+  },
+  {
+    "canonical_id": "SNOMED:396332003",
+    "preferred_label": "Gastritis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "viêm dạ dày",
+      "đau bao tử",
+      "viêm niêm mạc dạ dày",
+      "acute gastritis"
+    ],
+    "description": "Inflammation, irritation, or erosion of the lining of the stomach"
+  },
+  {
+    "canonical_id": "SNOMED:19943007",
+    "preferred_label": "Cirrhosis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "xơ gan",
+      "xơ gan mất bù",
+      "liver cirrhosis",
+      "hepatic cirrhosis"
+    ],
+    "description": "Late stage of scarring (fibrosis) of the liver"
+  },
+  {
+    "canonical_id": "SNOMED:66071002",
+    "preferred_label": "Hepatitis B",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "viêm gan b",
+      "viêm gan siêu vi b",
+      "hbv",
+      "chronic hepatitis b"
+    ],
+    "description": "Liver infection caused by the hepatitis B virus"
+  },
+  {
+    "canonical_id": "SNOMED:75694006",
+    "preferred_label": "Acute Pancreatitis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "viêm tụy cấp",
+      "viêm tụy",
+      "pancreatitis"
+    ],
+    "description": "Sudden inflammation of the pancreas"
+  },
+  {
+    "canonical_id": "SNOMED:74400008",
+    "preferred_label": "Appendicitis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "viêm ruột thừa",
+      "đau ruột thừa",
+      "acute appendicitis"
+    ],
+    "description": "Inflammation of the appendix typically presenting with right lower quadrant pain"
+  },
+  {
+    "canonical_id": "SNOMED:235919008",
+    "preferred_label": "Cholelithiasis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "sỏi mật",
+      "sỏi túi mật",
+      "gallstones",
+      "bệnh sỏi mật"
+    ],
+    "description": "Presence of gallstones in the gallbladder or bile ducts"
+  },
+  {
+    "canonical_id": "SNOMED:10743008",
+    "preferred_label": "Irritable Bowel Syndrome",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "ibs",
+      "hội chứng ruột kích thích",
+      "viêm đại tràng co thắt"
+    ],
+    "description": "Common disorder that affects the large intestine causing cramping, abdominal pain, bloating"
+  },
+  {
+    "canonical_id": "SNOMED:197321007",
+    "preferred_label": "Non-alcoholic Fatty Liver Disease",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "gan nhiễm mỡ",
+      "nafld",
+      "gan thoái hóa mỡ",
+      "fatty liver"
+    ],
+    "description": "Accumulation of fat in the liver in people who drink little or no alcohol"
+  },
+  {
+    "canonical_id": "SNOMED:21522001",
+    "preferred_label": "Abdominal Pain",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "đau bụng",
+      "đau dạ dày",
+      "đau thượng vị",
+      "stomach ache",
+      "belly pain",
+      "abdominal cramps"
+    ],
+    "description": "Pain felt anywhere between the chest and groin"
+  },
+  {
+    "canonical_id": "SNOMED:698065002",
+    "preferred_label": "Heartburn",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "ợ chua",
+      "ợ nóng",
+      "nóng rát sau xương ức",
+      "pyrosis",
+      "acid reflux sensation"
+    ],
+    "description": "Burning sensation in the central chest or upper abdomen"
+  },
+  {
+    "canonical_id": "SNOMED:422587007-N",
+    "preferred_label": "Nausea",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "buồn nôn",
+      "cảm giác muốn nôn",
+      "queasiness"
+    ],
+    "description": "Uneasiness of the stomach that often precedes vomiting"
+  },
+  {
+    "canonical_id": "SNOMED:422400008",
+    "preferred_label": "Vomiting",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "nôn",
+      "nôn mửa",
+      "ói mửa",
+      "emesis",
+      "throwing up"
+    ],
+    "description": "Involuntary forceful expulsion of stomach contents through mouth"
+  },
+  {
+    "canonical_id": "SNOMED:62315008",
+    "preferred_label": "Diarrhea",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "tiêu chảy",
+      "đi ngoài phân lỏng",
+      "tiêu chảy cấp",
+      "loose stools"
+    ],
+    "description": "Condition of having at least three loose, liquid, or watery bowel movements each day"
+  },
+  {
+    "canonical_id": "SNOMED:14760008",
+    "preferred_label": "Constipation",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "táo bón",
+      "khó đi đại tiện",
+      "bón",
+      "infrequent bowel movements"
+    ],
+    "description": "Infrequent or difficult bowel movements"
+  },
+  {
+    "canonical_id": "SNOMED:18165001",
+    "preferred_label": "Jaundice",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "vàng da",
+      "vàng mắt",
+      "icterus",
+      "yellowing of skin"
+    ],
+    "description": "Yellowish pigmentation of the skin and whites of the eyes due to high bilirubin levels"
+  },
+  {
+    "canonical_id": "SNOMED:54586004",
+    "preferred_label": "Dyspepsia",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "khó tiêu",
+      "đầy bụng khó tiêu",
+      "indigestion",
+      "chướng bụng"
+    ],
+    "description": "Impaired digestion causing upper abdominal discomfort"
+  },
+  {
+    "canonical_id": "SNOMED:46329007",
+    "preferred_label": "Hematemesis",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "nôn ra máu",
+      "ói ra máu",
+      "vomiting blood",
+      "coffee ground emesis"
+    ],
+    "description": "Vomiting of blood, indicating upper gastrointestinal bleeding"
+  },
+  {
+    "canonical_id": "SNOMED:2901004",
+    "preferred_label": "Melena",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "đi ngoài phân đen",
+      "phân đen như bã cà phê",
+      "black tarry stools"
+    ],
+    "description": "Dark black, tarry feces associated with upper gastrointestinal bleeding"
+  },
+  {
+    "canonical_id": "SNOMED:387458008",
+    "preferred_label": "Omeprazole",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "losec",
+      "omeprazol",
+      "thuốc ức chế bơm proton omeprazole",
+      "prilosec"
+    ],
+    "description": "Proton pump inhibitor used in the treatment of GERD and peptic ulcer disease"
+  },
+  {
+    "canonical_id": "SNOMED:387459000",
+    "preferred_label": "Esomeprazole",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "nexium",
+      "esomeprazol",
+      "nexium mups"
+    ],
+    "description": "S-enantiomer of omeprazole used to reduce stomach acid"
+  },
+  {
+    "canonical_id": "SNOMED:387460005",
+    "preferred_label": "Pantoprazole",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "pantoloc",
+      "pantoprazol",
+      "thuốc trị loét pantoprazole"
+    ],
+    "description": "Proton pump inhibitor used for short-term treatment of erosive esophagitis"
+  },
+  {
+    "canonical_id": "SNOMED:387461001",
+    "preferred_label": "Famotidine",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "pepcid",
+      "famotidin",
+      "thuốc kháng h2 famotidine"
+    ],
+    "description": "Histamine H2 receptor antagonist that inhibits stomach acid production"
+  },
+  {
+    "canonical_id": "SNOMED:387462008",
+    "preferred_label": "Metoclopramide",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "primperan",
+      "metoclopramid",
+      "thuốc chống nôn metoclopramide"
+    ],
+    "description": "Dopamine-receptor antagonist used for antiemetic and gastroprokinetic effects"
+  },
+  {
+    "canonical_id": "SNOMED:387463003",
+    "preferred_label": "Loperamide",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "imodium",
+      "loperamid",
+      "thuốc cầm tiêu chảy loperamide"
+    ],
+    "description": "Opioid receptor agonist used to decrease frequency of diarrhea"
+  },
+  {
+    "canonical_id": "SNOMED:387464009",
+    "preferred_label": "Lactulose",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "duphalac",
+      "thuốc nhuận tràng lactulose"
+    ],
+    "description": "Non-absorbable sugar used in the treatment of constipation and hepatic encephalopathy"
+  },
+  {
+    "canonical_id": "SNOMED:423827005",
+    "preferred_label": "Upper Endoscopy",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "nội soi dạ dày",
+      "nội soi dạ dày thực quản tá tràng",
+      "egdst",
+      "esophagogastroduodenoscopy",
+      "nội soi tiêu hóa trên"
+    ],
+    "description": "Procedure using an endoscope to examine upper digestive tract"
+  },
+  {
+    "canonical_id": "SNOMED:73761001",
+    "preferred_label": "Colonoscopy",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "nội soi đại tràng",
+      "soi đại tràng",
+      "nội soi ruột già"
+    ],
+    "description": "Endoscopic examination of the large bowel and distal part of small bowel"
+  },
+  {
+    "canonical_id": "SNOMED:45036003",
+    "preferred_label": "Abdominal Ultrasound",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "siêu âm bụng",
+      "siêu âm ổ bụng",
+      "abdominal sonogram"
+    ],
+    "description": "Medical ultrasonography used to visualize abdominal organs"
+  },
+  {
+    "canonical_id": "SNOMED:59621000",
+    "preferred_label": "Essential Hypertension",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "tăng huyết áp",
+      "cao huyết áp",
+      "hypertension",
+      "bệnh tăng huyết áp",
+      "high blood pressure",
+      "tăng xông"
+    ],
+    "description": "High blood pressure with no identifiable secondary cause"
+  },
+  {
+    "canonical_id": "SNOMED:42343007",
+    "preferred_label": "Congestive Heart Failure",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "suy tim",
+      "suy tim ứ huyết",
+      "heart failure",
+      "chf",
+      "suy tim sung huyết"
+    ],
+    "description": "Heart unable to pump sufficiently to maintain blood flow to meet body needs"
+  },
+  {
+    "canonical_id": "SNOMED:22298006",
+    "preferred_label": "Myocardial Infarction",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "nhồi máu cơ tim",
+      "heart attack",
+      "cơn đau tim",
+      "nhồi máu cơ tim cấp",
+      "acute mi",
+      "stemi",
+      "nstemi"
+    ],
+    "description": "Decreased or complete cessation of blood flow to part of the myocardium"
+  },
+  {
+    "canonical_id": "SNOMED:49436004",
+    "preferred_label": "Atrial Fibrillation",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "rung nhĩ",
+      "loạn nhịp nhĩ",
+      "afib",
+      "a-fib",
+      "rung tâm nhĩ"
+    ],
+    "description": "Abnormal heart rhythm characterized by rapid and irregular beating of atrial chambers"
+  },
+  {
+    "canonical_id": "SNOMED:53741008",
+    "preferred_label": "Coronary Artery Disease",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "bệnh mạch vành",
+      "bệnh tim thiếu máu cục bộ",
+      "cad",
+      "coronary heart disease",
+      "thiếu máu cơ tim"
+    ],
+    "description": "Reduction of blood flow to the heart muscle due to buildup of atherosclerotic plaque"
+  },
+  {
+    "canonical_id": "SNOMED:194828000",
+    "preferred_label": "Angina Pectoris",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "đau thắt ngực",
+      "cơn đau thắt ngực",
+      "angina",
+      "đau thắt ngực ổn định"
+    ],
+    "description": "Chest pain or pressure due to insufficient blood flow to the heart muscle"
+  },
+  {
+    "canonical_id": "SNOMED:698247007",
+    "preferred_label": "Cardiac Arrhythmia",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "rối loạn nhịp tim",
+      "loạn nhịp tim",
+      "irregular heartbeat",
+      "dysrhythmia"
+    ],
+    "description": "Irregular heartbeat where electrical impulses coordination is impaired"
+  },
+  {
+    "canonical_id": "SNOMED:60573004",
+    "preferred_label": "Aortic Stenosis",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "hẹp van động mạch chủ",
+      "hẹp van đmc",
+      "aortic valve stenosis"
+    ],
+    "description": "Narrowing of the exit of the left ventricle through the aortic valve"
+  },
+  {
+    "canonical_id": "SNOMED:128053005",
+    "preferred_label": "Deep Vein Thrombosis",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "huyết khối tĩnh mạch sâu",
+      "dvt",
+      "tắc tĩnh mạch sâu chi dưới"
+    ],
+    "description": "Formation of a blood clot within a deep vein, predominantly in legs"
+  },
+  {
+    "canonical_id": "SNOMED:85898001",
+    "preferred_label": "Cardiomyopathy",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "bệnh cơ tim",
+      "bệnh cơ tim giãn",
+      "dilated cardiomyopathy"
+    ],
+    "description": "Disease of the heart muscle that makes it harder for heart to pump blood"
+  },
+  {
+    "canonical_id": "SNOMED:29857009",
+    "preferred_label": "Chest Pain",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "đau ngực",
+      "nặng ngực",
+      "tức ngực",
+      "chest tightness",
+      "đau vùng trước tim"
+    ],
+    "description": "Pain or discomfort anywhere along the front of the body between neck and upper abdomen"
+  },
+  {
+    "canonical_id": "SNOMED:80313002",
+    "preferred_label": "Palpitations",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "hồi hộp",
+      "đánh trống ngực",
+      "tim đập nhanh",
+      "tim đập thình thịch",
+      "heart racing"
+    ],
+    "description": "Perceived abnormal, rapid, or irregular heartbeat"
+  },
+  {
+    "canonical_id": "SNOMED:271809000",
+    "preferred_label": "Peripheral Edema",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "phù chân",
+      "phù hai chi dưới",
+      "phù mắt cá chân",
+      "leg swelling",
+      "swollen ankles"
+    ],
+    "description": "Accumulation of fluid in the tissues of the lower extremities"
+  },
+  {
+    "canonical_id": "SNOMED:271594007",
+    "preferred_label": "Syncope",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "ngất",
+      "ngất xỉu",
+      "bất tỉnh thoáng qua",
+      "fainting",
+      "blackout"
+    ],
+    "description": "Temporary loss of consciousness usually related to insufficient blood flow to brain"
+  },
+  {
+    "canonical_id": "SNOMED:404640003",
+    "preferred_label": "Dizziness",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "chóng mặt",
+      "hoa mắt",
+      "choáng váng",
+      "lightheadedness"
+    ],
+    "description": "Impairment in spatial perception and stability"
+  },
+  {
+    "canonical_id": "SNOMED:70156005",
+    "preferred_label": "Orthopnea",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "khó thở khi nằm",
+      "phải ngồi dậy để thở",
+      "shortness of breath when lying flat"
+    ],
+    "description": "Shortness of breath that occurs when lying flat, causing person to have to sleep propped up"
+  },
+  {
+    "canonical_id": "SNOMED:3424008",
+    "preferred_label": "Tachycardia",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "nhịp tim nhanh",
+      "mạch nhanh",
+      "rapid heart rate"
+    ],
+    "description": "Heart rate exceeding normal resting rate (over 100 bpm)"
+  },
+  {
+    "canonical_id": "SNOMED:48867003",
+    "preferred_label": "Bradycardia",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "nhịp tim chậm",
+      "mạch chậm",
+      "slow heart rate"
+    ],
+    "description": "Slower than normal heart rate (under 60 bpm)"
+  },
+  {
+    "canonical_id": "SNOMED:386864001",
+    "preferred_label": "Amlodipine",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "norvasc",
+      "amlodipin",
+      "thuốc hạ áp amlodipine",
+      "thuốc chẹn kênh canxi amlodipine"
+    ],
+    "description": "Calcium channel blocker used to treat high blood pressure and coronary artery disease"
+  },
+  {
+    "canonical_id": "SNOMED:386865000",
+    "preferred_label": "Lisinopril",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "zestril",
+      "prinivil",
+      "thuốc ức chế men chuyển lisinopril"
+    ],
+    "description": "ACE inhibitor medication used to treat high blood pressure and heart failure"
+  },
+  {
+    "canonical_id": "SNOMED:386866004",
+    "preferred_label": "Metoprolol",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "betaloc",
+      "lopressor",
+      "thuốc chẹn beta metoprolol",
+      "toprol-xl"
+    ],
+    "description": "Selective beta-1 receptor blocker used to treat high blood pressure and angina"
+  },
+  {
+    "canonical_id": "SNOMED:386867008",
+    "preferred_label": "Atorvastatin",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "lipitor",
+      "atorvastatin calcium",
+      "thuốc hạ mỡ máu atorvastatin",
+      "thuốc statin"
+    ],
+    "description": "Statin medication used to prevent cardiovascular disease and treat abnormal lipid levels"
+  },
+  {
+    "canonical_id": "SNOMED:386868003",
+    "preferred_label": "Clopidogrel",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "plavix",
+      "thuốc chống kết tập tiểu cầu clopidogrel"
+    ],
+    "description": "Antiplatelet medication used to reduce the risk of heart disease and stroke"
+  },
+  {
+    "canonical_id": "SNOMED:386869006",
+    "preferred_label": "Furosemide",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "lasix",
+      "thuốc lợi tiểu furosemide",
+      "thuốc lợi tiểu quai"
+    ],
+    "description": "Loop diuretic medication used to treat fluid build-up due to heart failure"
+  },
+  {
+    "canonical_id": "SNOMED:386870007",
+    "preferred_label": "Nitroglycerin",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "nitrostat",
+      "thuốc giãn mạch nitroglycerin",
+      "thuốc ngậm dưới lưỡi trị đau ngực"
+    ],
+    "description": "Vasodilator used to treat episodes of angina in people who have coronary artery disease"
+  },
+  {
+    "canonical_id": "SNOMED:29303009",
+    "preferred_label": "Electrocardiogram",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "ecg",
+      "ekg",
+      "điện tâm đồ",
+      "điện tim",
+      "12-lead ecg"
+    ],
+    "description": "Graph of voltage versus time of electrical activity of the heart"
+  },
+  {
+    "canonical_id": "SNOMED:40701008",
+    "preferred_label": "Echocardiogram",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "siêu âm tim",
+      "echo",
+      "transthoracic echocardiogram",
+      "tte"
+    ],
+    "description": "Ultrasound test that uses sound waves to produce live images of heart"
+  },
+  {
+    "canonical_id": "SNOMED:105021006",
+    "preferred_label": "Cardiac Troponin",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "troponin",
+      "troponin t",
+      "troponin i",
+      "hs-troponin",
+      "men tim troponin"
+    ],
+    "description": "Marker of all heart muscle damage used in acute coronary syndrome"
+  },
+  {
+    "canonical_id": "SNOMED:390977008",
+    "preferred_label": "B-type Natriuretic Peptide",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "bnp",
+      "nt-probnp",
+      "xét nghiệm bnp",
+      "xét nghiệm suy tim bnp"
+    ],
+    "description": "Hormone secreted by ventricles in response to excessive stretching of heart muscle cells"
+  },
+  {
+    "canonical_id": "SNOMED:33367005",
+    "preferred_label": "Coronary Angiography",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "chụp mạch vành",
+      "chụp cản quang mạch vành",
+      "coronary angiogram",
+      "thông tim can thiệp"
+    ],
+    "description": "Procedure using contrast dye and x-ray to look at how blood flows through coronary arteries"
+  },
+  {
+    "canonical_id": "SNOMED:38362002",
+    "preferred_label": "Dengue Fever",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "sốt xuất huyết",
+      "sốt dengue",
+      "dengue hemorrhagic fever",
+      "sốt xuất huyết dengue"
+    ],
+    "description": "Mosquito-borne viral infection caused by dengue virus"
+  },
+  {
+    "canonical_id": "SNOMED:840539006",
+    "preferred_label": "COVID-19",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "covid19",
+      "nhiễm sars-cov-2",
+      "corona virus",
+      "covid-19 infection",
+      "bệnh corona"
+    ],
+    "description": "Contagious respiratory illness caused by severe acute respiratory syndrome coronavirus 2"
+  },
+  {
+    "canonical_id": "SNOMED:6142004",
+    "preferred_label": "Influenza",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "cúm",
+      "cúm mùa",
+      "flu",
+      "cúm a",
+      "cúm b",
+      "influenza a"
+    ],
+    "description": "Infectious disease caused by influenza viruses affecting respiratory tract"
+  },
+  {
+    "canonical_id": "SNOMED:91302008",
+    "preferred_label": "Sepsis",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "nhiễm trùng huyết",
+      "nhiễm khuẩn huyết",
+      "septicemia",
+      "sốc nhiễm khuẩn"
+    ],
+    "description": "Life-threatening organ dysfunction caused by a dysregulated host response to infection"
+  },
+  {
+    "canonical_id": "SNOMED:61462000",
+    "preferred_label": "Malaria",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "sốt rét",
+      "nhiễm ký sinh trùng sốt rét",
+      "plasmodium falciparum infection"
+    ],
+    "description": "Mosquito-borne infectious disease caused by parasitic protozoans"
+  },
+  {
+    "canonical_id": "SNOMED:7180009",
+    "preferred_label": "Meningitis",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "viêm màng não",
+      "viêm màng não mủ",
+      "bacterial meningitis",
+      "viral meningitis"
+    ],
+    "description": "Acute or chronic inflammation of the protective membranes covering the brain and spinal cord"
+  },
+  {
+    "canonical_id": "SNOMED:68566005",
+    "preferred_label": "Urinary Tract Infection",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "uti",
+      "nhiễm trùng đường tiết niệu",
+      "viêm đường tiết niệu",
+      "nhiễm khuẩn tiết niệu"
+    ],
+    "description": "Infection in any part of the urinary system (kidneys, ureters, bladder, urethra)"
+  },
+  {
+    "canonical_id": "SNOMED:38907003",
+    "preferred_label": "Varicella",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "thủy đậu",
+      "chickenpox",
+      "trái rạ",
+      "nhiễm varicella zoster"
+    ],
+    "description": "Highly contagious viral infection causing an itchy blister-like rash"
+  },
+  {
+    "canonical_id": "SNOMED:385627008",
+    "preferred_label": "Cellulitis",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "viêm mô tế bào",
+      "nhiễm trùng da và mô dưới da"
+    ],
+    "description": "Bacterial infection of the inner layers of the skin and underlying tissues"
+  },
+  {
+    "canonical_id": "SNOMED:25374005",
+    "preferred_label": "Gastroenteritis",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "viêm dạ dày ruột",
+      "nhiễm trùng tiêu hóa",
+      "stomach flu",
+      "ngộ độc thực phẩm"
+    ],
+    "description": "Inflammation of the gastrointestinal tract involving stomach and small intestine"
+  },
+  {
+    "canonical_id": "SNOMED:25064002",
+    "preferred_label": "Headache",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "đau đầu",
+      "nhức đầu",
+      "đau nửa đầu",
+      "cephalalgia",
+      "head pain",
+      "cranial pain"
+    ],
+    "description": "Symptom of pain anywhere in the region of the head or neck"
+  },
+  {
+    "canonical_id": "SNOMED:386661006",
+    "preferred_label": "Fever",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "sốt",
+      "sốt cao",
+      "thân nhiệt tăng",
+      "pyrexia",
+      "hyperthermia",
+      "nóng sốt"
+    ],
+    "description": "Elevation of body temperature above normal range (over 38.0C / 100.4F)"
+  },
+  {
+    "canonical_id": "SNOMED:43724002",
+    "preferred_label": "Chills",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "ớn lạnh",
+      "rét run",
+      "shivering",
+      "rigors",
+      "ớn rét"
+    ],
+    "description": "Feeling of coldness occurring during high fever, accompanied by involuntary shivering"
+  },
+  {
+    "canonical_id": "SNOMED:68962001",
+    "preferred_label": "Myalgia",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "đau cơ",
+      "đau nhức cơ bắp",
+      "mỏi cơ",
+      "body ache",
+      "muscle pain"
+    ],
+    "description": "Pain or aches in muscle tissue throughout the body"
+  },
+  {
+    "canonical_id": "SNOMED:271807003",
+    "preferred_label": "Skin Rash",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "phát ban",
+      "nổi ban",
+      "ban xuất huyết",
+      "exanthem",
+      "dị ứng da"
+    ],
+    "description": "Change in the color or texture of the skin, often bumpy or red"
+  },
+  {
+    "canonical_id": "SNOMED:367391008",
+    "preferred_label": "Malaise",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "mệt mỏi",
+      "uể oải",
+      "kiệt sức",
+      "fatigue",
+      "general malaise"
+    ],
+    "description": "Feeling of general discomfort, uneasiness, or lack of well-being"
+  },
+  {
+    "canonical_id": "SNOMED:57676002",
+    "preferred_label": "Arthralgia",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "đau khớp",
+      "nhức khớp",
+      "joint pain",
+      "đau nhức khớp xương"
+    ],
+    "description": "Pain in one or more joints"
+  },
+  {
+    "canonical_id": "SNOMED:42984000",
+    "preferred_label": "Night Sweats",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "đổ mồ hôi đêm",
+      "vã mồ hôi ban đêm",
+      "nocturnal hyperhidrosis"
+    ],
+    "description": "Severe hot flashes occurring at night that can drench sleepwear and sheets"
+  },
+  {
+    "canonical_id": "SNOMED:387517004",
+    "preferred_label": "Paracetamol",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "acetaminophen",
+      "panadol",
+      "efferalgan",
+      "thuốc hạ sốt paracetamol",
+      "tylenol"
+    ],
+    "description": "Medication used to treat pain and fever"
+  },
+  {
+    "canonical_id": "SNOMED:387207008-I",
+    "preferred_label": "Ibuprofen",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "advil",
+      "motrin",
+      "thuốc hạ sốt chống viêm ibuprofen"
+    ],
+    "description": "Nonsteroidal anti-inflammatory drug (NSAID) used for treating pain, fever, and inflammation"
+  },
+  {
+    "canonical_id": "SNOMED:372687004",
+    "preferred_label": "Amoxicillin",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "amoxil",
+      "amoxicilin",
+      "kháng sinh amoxicillin",
+      "augmentin"
+    ],
+    "description": "Penicillin antibiotic used to treat bacterial infections"
+  },
+  {
+    "canonical_id": "SNOMED:372833007",
+    "preferred_label": "Ceftriaxone",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "rocephin",
+      "kháng sinh ceftriaxone",
+      "cephalosporin thế hệ 3"
+    ],
+    "description": "Third-generation cephalosporin antibiotic used for serious bacterial infections"
+  },
+  {
+    "canonical_id": "SNOMED:372844002",
+    "preferred_label": "Ciprofloxacin",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "cipro",
+      "ciprofloxacin",
+      "kháng sinh quinolone"
+    ],
+    "description": "Fluoroquinolone antibiotic used to treat a number of bacterial infections"
+  },
+  {
+    "canonical_id": "SNOMED:372856000",
+    "preferred_label": "Azithromycin",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "zithromax",
+      "kháng sinh azithromycin",
+      "z-pack"
+    ],
+    "description": "Macrolide antibiotic used for bacterial infections like pneumonia and bronchitis"
+  },
+  {
+    "canonical_id": "SNOMED:386897002",
+    "preferred_label": "Oseltamivir",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "tamiflu",
+      "thuốc kháng virus cúm oseltamivir"
+    ],
+    "description": "Antiviral medication used to treat and prevent influenza A and B"
+  },
+  {
+    "canonical_id": "SNOMED:26604007",
+    "preferred_label": "Complete Blood Count",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "cbc",
+      "tổng phân tích tế bào máu",
+      "công thức máu",
+      "huyết đồ",
+      "full blood count"
+    ],
+    "description": "Blood panel that gives information about the cells in a patient's blood"
+  },
+  {
+    "canonical_id": "SNOMED:30088009",
+    "preferred_label": "Blood Culture",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "cấy máu",
+      "cấy máu tìm vi khuẩn",
+      "xét nghiệm cấy máu"
+    ],
+    "description": "Medical laboratory test used to detect the presence of bacteria or fungi in the blood"
+  },
+  {
+    "canonical_id": "SNOMED:55235003",
+    "preferred_label": "C-Reactive Protein",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "crp",
+      "định lượng crp",
+      "chỉ số viêm crp",
+      "c reactive protein"
+    ],
+    "description": "Blood test marker for inflammation in the body"
+  },
+  {
+    "canonical_id": "SNOMED:390978003",
+    "preferred_label": "Procalcitonin",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "pct",
+      "định lượng procalcitonin",
+      "dấu ấn nhiễm khuẩn procalcitonin"
+    ],
+    "description": "Biomarker to guide antibiotic therapy in bacterial infection and sepsis"
+  },
+  {
+    "canonical_id": "SNOMED:443423000",
+    "preferred_label": "Dengue NS1 Antigen",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "test nhanh sốt xuất huyết",
+      "ns1",
+      "dengue ns1",
+      "kháng nguyên ns1"
+    ],
+    "description": "Rapid diagnostic test for early detection of dengue virus"
+  },
+  {
+    "canonical_id": "SNOMED:73430006",
+    "preferred_label": "Sleep Apnea",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "ngưng thở khi ngủ",
+      "osa",
+      "obstructive sleep apnea",
+      "hội chứng ngưng thở lúc ngủ"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:51615001",
+    "preferred_label": "Pulmonary Fibrosis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "xơ phổi",
+      "xơ hóa phổi",
+      "ipf",
+      "idiopathic pulmonary fibrosis"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:386667000",
+    "preferred_label": "Laryngitis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "viêm thanh quản",
+      "khản tiếng",
+      "acute laryngitis"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:405737000",
+    "preferred_label": "Pharyngitis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "viêm họng",
+      "đau họng",
+      "sore throat"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:3415004",
+    "preferred_label": "Cyanosis",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "tím tái",
+      "tím đầu chi",
+      "blue skin",
+      "tím môi"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:162397003",
+    "preferred_label": "Sore Throat",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "rát họng",
+      "đau rát cổ họng",
+      "pharyngeal pain"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:386864001-P",
+    "preferred_label": "Prednisolone",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "prednisolon",
+      "solupred",
+      "corticoid uống"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:387431003",
+    "preferred_label": "Dextromethorphan",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "thuốc giảm ho dextromethorphan",
+      "siro ho"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:252472004",
+    "preferred_label": "Peak Flow Measurement",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "đo lưu lượng đỉnh",
+      "pef",
+      "peak expiratory flow"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:252465001",
+    "preferred_label": "Chest Ultrasound",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "siêu âm màng phổi",
+      "siêu âm phổi",
+      "thoracic ultrasound"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:64766004",
+    "preferred_label": "Ulcerative Colitis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "viêm loét đại trực tràng chảy máu",
+      "viêm loét đại tràng",
+      "uc"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:34000006",
+    "preferred_label": "Crohn Disease",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "bệnh crohn",
+      "viêm ruột mạn tính crohn",
+      "crohns disease"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:50711007",
+    "preferred_label": "Hepatitis C",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "viêm gan c",
+      "viêm gan siêu vi c",
+      "hcv"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:396331005",
+    "preferred_label": "Celiac Disease",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "bệnh celiac",
+      "dị ứng gluten",
+      "gluten enteropathy"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:248490000",
+    "preferred_label": "Abdominal Bloating",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "chướng bụng",
+      "đầy hơi",
+      "bụng căng trướng"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:249497008",
+    "preferred_label": "Anorexia",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "chán ăn",
+      "ăn không ngon miệng",
+      "loss of appetite"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:387465005",
+    "preferred_label": "Sucralfate",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "carafate",
+      "thuốc băng niêm mạc dạ dày sucralfate"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:387467002",
+    "preferred_label": "Domperidone",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "motilium",
+      "domperidon",
+      "thuốc chống nôn domperidone"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:26958001",
+    "preferred_label": "Liver Function Test",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "men gan",
+      "xét nghiệm ast alt",
+      "lft",
+      "chức năng gan"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:36814009",
+    "preferred_label": "Serum Amylase",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "amylase máu",
+      "xét nghiệm viêm tụy",
+      "serum lipase"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:48724000",
+    "preferred_label": "Mitral Regurgitation",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "hở van hai lá",
+      "hở van 2 lá",
+      "mitral valve insufficiency"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:13580004",
+    "preferred_label": "Infective Endocarditis",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "viêm nội tâm mạc nhiễm khuẩn",
+      "viêm màng trong tim"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:60845006",
+    "preferred_label": "Dyspnea on Exertion",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "khó thở khi gắng sức",
+      "doe",
+      "mệt khi leo cầu thang"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:60806004",
+    "preferred_label": "Claudication",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "đau cách hồi",
+      "đau bắp chân khi đi lại",
+      "intermittent claudication"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:386871006",
+    "preferred_label": "Digoxin",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "lanoxin",
+      "thuốc trợ tim digoxin"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:386872004",
+    "preferred_label": "Losartan",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "cozaar",
+      "thuốc ức chế thụ thể losartan",
+      "arb losartan"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:386873009",
+    "preferred_label": "Warfarin",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "coumadin",
+      "thuốc chống đông warfarin"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:386874003",
+    "preferred_label": "Bisoprolol",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "concor",
+      "bisoprolol fumarate",
+      "chẹn beta concor"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:252465000",
+    "preferred_label": "Holter Monitor",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "holter điện tâm đồ",
+      "holter ecg 24h",
+      "theo dõi điện tim liên tục"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:252466002",
+    "preferred_label": "Cardiac Stress Test",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "nghiệm pháp gắng sức tim mạch",
+      "ecg gắng sức",
+      "treadmill test"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:52448006",
+    "preferred_label": "Measles",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "bệnh sởi",
+      "sởi",
+      "rubeola"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:3738000",
+    "preferred_label": "Viral Hepatitis",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "viêm gan siêu vi",
+      "viêm gan virus"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:25225006",
+    "preferred_label": "Rabies",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "bệnh dại",
+      "dại"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:80394007",
+    "preferred_label": "Rigors",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "cơn rét run dữ dội",
+      "run rẩy do sốt",
+      "shaking chills"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:30746008",
+    "preferred_label": "Lymphadenopathy",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "nổi hạch",
+      "sưng hạch bạch huyết",
+      "swollen lymph nodes"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:387309007",
+    "preferred_label": "Acyclovir",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "zovirax",
+      "acyclovir",
+      "thuốc kháng virus herpes"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:387406002",
+    "preferred_label": "Doxycycline",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "doxycyclin",
+      "vibramycin",
+      "kháng sinh tetracycline"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:387435002",
+    "preferred_label": "Meropenem",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "meronem",
+      "kháng sinh carbapenem"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:1240461000000109",
+    "preferred_label": "COVID-19 RT-PCR",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "pcr covid",
+      "xét nghiệm realtime pcr sars-cov-2",
+      "pcr corona"
+    ]
+  },
+  {
+    "canonical_id": "SNOMED:27171005",
+    "preferred_label": "Urinalysis",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "tổng phân tích nước tiểu",
+      "xét nghiệm nước tiểu 10 thông số",
+      "urine dipstick"
+    ]
+  }
+]

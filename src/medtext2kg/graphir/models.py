@@ -47,6 +47,20 @@ class GraphNode(BaseModel):
         description="Ontology label such as Disease, Symptom, Drug, Anatomy, Test, Patient",
     )
     name: str = Field(..., description="Canonical or display entity name")
+    canonical_id: str | None = Field(
+        default=None,
+        description="Standard medical vocabulary identifier, e.g. SNOMED:25064002 or ICD10:R51",
+    )
+    raw_mention: str | None = Field(
+        default=None,
+        description="Original clinical text mention prior to entity resolution",
+    )
+    resolution_confidence: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Confidence score of entity resolution matching",
+    )
     properties: dict[str, Any] = Field(
         default_factory=dict,
         description="Additional entity properties",
@@ -150,6 +164,9 @@ class GraphIRDocument(BaseModel):
                         id=nid,
                         label=lbl,
                         name=nm,
+                        canonical_id=raw_node.get("canonical_id"),
+                        raw_mention=raw_node.get("raw_mention"),
+                        resolution_confidence=raw_node.get("resolution_confidence"),
                         properties=raw_node.get("properties") or {},
                         provenance_span=raw_node.get("provenance_span"),
                     )
@@ -177,9 +194,8 @@ class GraphIRDocument(BaseModel):
                         props["concept_id"] = raw_ent["concept_id"]
 
                     prov = raw_ent.get("provenance")
-                    prov_str = (
-                        raw_ent.get("surface_form")
-                        or (prov if isinstance(prov, str) else None)
+                    prov_str = raw_ent.get("surface_form") or (
+                        prov if isinstance(prov, str) else None
                     )
 
                     nodes.append(
@@ -187,6 +203,9 @@ class GraphIRDocument(BaseModel):
                             id=nid,
                             label=lbl,
                             name=nm,
+                            canonical_id=raw_ent.get("canonical_id") or raw_ent.get("concept_id"),
+                            raw_mention=raw_ent.get("raw_mention") or raw_ent.get("surface_form"),
+                            resolution_confidence=raw_ent.get("resolution_confidence"),
                             properties=props,
                             provenance_span=prov_str,
                         )
