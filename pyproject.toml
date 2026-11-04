@@ -14,6 +14,7 @@ dependencies = [
     "neo4j>=5.18.0",
     "httpx>=0.27.0",
     "redis>=5.0.0",
+    "psutil>=5.9.0",
 ]
 
 [project.optional-dependencies]

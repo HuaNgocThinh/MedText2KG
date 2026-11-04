@@ -716,6 +716,78 @@ class Neo4jSink:
 
         return success
 
+    def get_quarantine_records(self, status: str = "PENDING") -> list[dict[str, Any]]:
+        """Retrieve quarantined records pending review or with matching status."""
+        self._ensure_open()
+
+        def _get_tx(tx: ManagedTransaction) -> list[dict[str, Any]]:
+            query = (
+                "MATCH (q:QuarantineEntity) "
+                "OPTIONAL MATCH (d:Document)-[:QUARANTINED_MENTIONS]->(q) "
+                "WHERE $status = 'ALL' "
+                "   OR coalesce(q.review_status, 'PENDING') = $status "
+                "RETURN q.id AS record_id, "
+                "       coalesce(d.id, 'UNKNOWN') AS document_id, "
+                "       coalesce(q.created_at, datetime().epochMillis) AS quarantined_at, "
+                "       coalesce(q.review_status, 'PENDING') AS status, "
+                "       coalesce(q.confidence_score, 0.0) AS confidence_score, "
+                "       1 AS entity_count, "
+                "       0 AS relationship_count, "
+                "       coalesce(q.quarantine_reason, 'Low extraction confidence score') AS reason "
+                "ORDER BY quarantined_at DESC "
+                "LIMIT 100"
+            )
+            res = tx.run(query, status=status)
+            return [dict(record) for record in res]
+
+        with self._driver.session(**self._session_options()) as session:
+            return session.execute_read(_get_tx)
+
+    def reject_quarantined_record(
+        self,
+        record_id: str,
+        reviewer_id: str = "HUMAN_REVIEWER",
+        reason: str = "",
+        audit_logger: Any | None = None,
+    ) -> bool:
+        """Mark a quarantined record as rejected during clinical review."""
+        self._ensure_open()
+        timestamp = datetime.now(timezone.utc).isoformat()
+
+        def _reject_tx(tx: ManagedTransaction) -> bool:
+            query = (
+                "MATCH (q:QuarantineEntity {id: $record_id}) "
+                "SET q.review_status = 'REJECTED', "
+                "    q.reviewed_by = $reviewer_id, "
+                "    q.rejection_reason = $reason, "
+                "    q.reviewed_at = $timestamp "
+                "RETURN count(q) AS entity_rejected"
+            )
+            res = tx.run(
+                query,
+                record_id=record_id,
+                reviewer_id=reviewer_id,
+                reason=reason,
+                timestamp=timestamp,
+            ).single()
+            return bool(res and res["entity_rejected"] > 0)
+
+        with self._driver.session(**self._session_options()) as session:
+            success = session.execute_write(_reject_tx)
+
+        if success and audit_logger is not None:
+            audit_logger.log(
+                document_id=record_id,
+                actor=reviewer_id,
+                action="MANUAL_REJECTED",
+                details={
+                    "record_id": record_id,
+                    "rejection_reason": reason,
+                    "reviewed_at": timestamp,
+                },
+            )
+        return success
+
     def close(self) -> None:
         """Close driver if owned."""
         if self._closed:

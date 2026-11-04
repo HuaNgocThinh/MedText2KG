@@ -357,3 +357,10 @@ class ClinicalDeidentifier:
         }
 
         return sanitized, stats
+
+    def mask(self, text: str) -> Any:
+        """Convenience method returning masked_text attribute for testing compatibility."""
+        sanitized, stats = self.sanitize(text)
+        from types import SimpleNamespace
+
+        return SimpleNamespace(masked_text=sanitized, stats=stats)
