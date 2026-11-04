@@ -238,4 +238,70 @@ def test_graph_subgraph_query_param_contract_enforces_404_not_found(
         assert data["detail"]["code"] == "DOCUMENT_NOT_FOUND"
 
 
+def test_graph_subgraph_shared_clinical_kg_document_without_owner_id(client: TestClient):
+    """Situation 4: Document without owner_id follows Shared Clinical KG policy.
 
+    It is accessible without exposing raw text or private identifiers.
+    """
+    headers = {"Authorization": "Bearer test_token_researcher"}
+    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
+        mock_sink = MagicMock()
+        mock_session = MagicMock()
+        mock_sink.driver.session.return_value.__enter__.return_value = mock_session
+        # Document exists in shared KG without owner_id
+        mock_session.run.return_value.single.return_value = {
+            "id": "doc-shared-01",
+            "owner_id": None,
+        }
+        mock_session.run.return_value.data.return_value = [
+            {
+                "d": {"id": "doc-shared-01", "created_at": "2026-11-04"},
+                "e": {"id": "Entity_Flu", "name": "Flu", "label": "Disease"},
+                "target": None,
+                "r": None,
+            }
+        ]
+        mock_sink_fn.return_value = mock_sink
+
+        response = client.get("/api/v1/graph/subgraph/doc-shared-01", headers=headers)
+        assert response.status_code == status.HTTP_200_OK
+        data = response.json()
+        assert data["document_id"] == "doc-shared-01"
+        for node in data["nodes"]:
+            # Ensure raw text is never leaked in properties
+            assert "raw_text" not in (node.get("properties") or {})
+
+
+def test_graph_overview_contains_no_document_nodes_or_raw_text(client: TestClient):
+    """General graph overview must only return Entity nodes, never Document nodes or raw text."""
+    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
+        mock_sink = MagicMock()
+        mock_session = MagicMock()
+        mock_sink.driver.session.return_value.__enter__.return_value = mock_session
+        mock_session.run.return_value.data.return_value = [
+            {
+                "e": {
+                    "id": "Entity_Bronchitis",
+                    "name": "Bronchitis",
+                    "label": "Disease",
+                    "canonical_id": "SNOMED:32398004",
+                },
+                "r": {"type": "CAUSES"},
+                "target": {
+                    "id": "Entity_Cough",
+                    "name": "Cough",
+                    "label": "Symptom",
+                    "canonical_id": "SNOMED:49727002",
+                },
+            }
+        ]
+        mock_sink_fn.return_value = mock_sink
+
+        response = client.get("/api/v1/graph/subgraph?depth=2&limit_nodes=50")
+        assert response.status_code == status.HTTP_200_OK
+        data = response.json()
+        assert data["document_id"] == "ALL"
+        # Verify no Document nodes returned in overview
+        for node in data["nodes"]:
+            assert node["label"] != "Document"
+            assert "raw_text" not in (node.get("properties") or {})

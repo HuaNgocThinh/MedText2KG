@@ -115,3 +115,4 @@ __init__.py
 /data/audit/**
 !/data/audit/.gitkeep
 
+CLAUDE.md
