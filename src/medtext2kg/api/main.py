@@ -1,5 +1,6 @@
 """FastAPI entrypoint for the MedText2KG pipeline and Clinical Workstation."""
 
+import os
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -224,11 +225,23 @@ def create_app(
     # Mount V4 API Routes (10 endpoints)
     application.include_router(router_v4)
 
-    # Mount Static Web Workstation
-    static_dir = Path(__file__).resolve().parent / "static"
-    if static_dir.exists():
-        application.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
-        application.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")
+    # Mount Static Web Workstation (SPA Frontend)
+    frontend_dir: Path | None = None
+    env_frontend = os.getenv("FRONTEND_DIR")
+    if env_frontend and Path(env_frontend).is_dir():
+        frontend_dir = Path(env_frontend).resolve()
+    else:
+        candidate_frontend = Path(__file__).resolve().parents[3] / "frontend"
+        if candidate_frontend.is_dir():
+            frontend_dir = candidate_frontend
+        else:
+            legacy_static = Path(__file__).resolve().parent / "static"
+            if legacy_static.is_dir():
+                frontend_dir = legacy_static
+
+    if frontend_dir and frontend_dir.is_dir():
+        application.mount("/static", StaticFiles(directory=str(frontend_dir)), name="static")
+        application.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 
     return application
 

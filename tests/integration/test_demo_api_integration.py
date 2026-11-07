@@ -157,15 +157,22 @@ def test_legacy_endpoints_backward_compatibility(client: TestClient):
     assert h_res.status_code == status.HTTP_200_OK
     assert h_res.json() == {"status": "ok", "service": "medtext2kg"}
 
-    # Legacy extract (accepts 200 or 502/503 when live external LLM API key is unconfigured)
+    # Legacy extract (accepts 200 or 502/503/504 when live external LLM API key is unconfigured)
     ext_payload = {"text": "Patient has hypertension and takes amlodipine."}
     ext_res = client.post("/api/v1/extract", json=ext_payload)
     assert ext_res.status_code in (
         status.HTTP_200_OK,
         status.HTTP_502_BAD_GATEWAY,
         status.HTTP_503_SERVICE_UNAVAILABLE,
+        status.HTTP_504_GATEWAY_TIMEOUT,
     )
     if ext_res.status_code == status.HTTP_200_OK:
         data = ext_res.json()
         assert "graph" in data
         assert "entities" in data["graph"]
+    else:
+        data = ext_res.json()
+        assert "detail" in data
+        assert isinstance(data["detail"], dict)
+        assert "code" in data["detail"]
+        assert "message" in data["detail"]

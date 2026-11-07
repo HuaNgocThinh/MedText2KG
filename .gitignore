@@ -116,3 +116,19 @@ __init__.py
 !/data/audit/.gitkeep
 
 CLAUDE.md
+/artifacts
+
+# Node.js dependencies
+node_modules/
+**/node_modules/
+
+# Test artifacts
+test-results/
+playwright-report/
+playwright/.cache/
+
+# Playwright temporary artifacts
+tests/e2e/artifacts/
+
+# Generated E2E reports
+artifacts/*/e2e-report.json

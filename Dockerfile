@@ -52,15 +52,17 @@ WORKDIR /app
 RUN mkdir -p /app/data/audit /app/data/dlq /app/logs /app/audit /app/dlq && \
     chown -R medtext2kg:medtext2kg /app
 
-# Copy application code and configurations
+# Copy application code, frontend workstation, and configurations
 COPY --chown=medtext2kg:medtext2kg src/ /app/src/
+COPY --chown=medtext2kg:medtext2kg frontend/ /app/frontend/
 COPY --chown=medtext2kg:medtext2kg configs/ /app/configs/
 COPY --chown=medtext2kg:medtext2kg pyproject.toml /app/
 
 # Environment configurations
 ENV PYTHONPATH=/app/src \
     PYTHONUNBUFFERED=1 \
-    APP_ENV=production
+    APP_ENV=production \
+    FRONTEND_DIR=/app/frontend
 
 # Switch to non-root user
 USER 10001:10001
