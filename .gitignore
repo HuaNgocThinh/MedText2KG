@@ -131,4 +131,6 @@ playwright/.cache/
 tests/e2e/artifacts/
 
 # Generated E2E reports
-artifacts/*/e2e-report.json
+artifacts/*/e2e-report.jsonartifacts/
+reports/
+docs/
