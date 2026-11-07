@@ -353,6 +353,7 @@ class EndToEndPipeline:
         text: str,
         document_id: str | None = None,
         *,
+        tenant_id: str | None = None,
         ingest: bool = True,
     ) -> GraphIRDocument:
         """Run the end-to-end pipeline on clinical text.
@@ -468,6 +469,9 @@ class EndToEndPipeline:
                 scored_doc = _execute_resolution()
         else:
             scored_doc = _execute_resolution()
+
+        effective_tenant = tenant_id or scored_doc.metadata.get("tenant_id") or "default_tenant"
+        scored_doc.metadata["tenant_id"] = effective_tenant
 
         quarantine_needed = scored_doc.metadata.get("confidence_summary", {}).get(
             "quarantine_required", False

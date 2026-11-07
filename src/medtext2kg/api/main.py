@@ -6,10 +6,10 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import redis
-from fastapi import FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from neo4j.exceptions import GqlError
@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from medtext2kg.api.models import ExtractRequest, ProcessRequest
 from medtext2kg.api.routes_v4 import router as router_v4
+from medtext2kg.api.security import AuthenticatedUser, UserRole, get_current_user
 from medtext2kg.config import Settings
 from medtext2kg.cypher.generator import CypherGenerationError
 from medtext2kg.graph.client import Neo4jClient, Neo4jConfigurationError
@@ -173,8 +174,19 @@ def create_app(
 
     # Legacy V1 endpoints
     @application.post("/api/v1/extract", response_model=ExtractionResult)
-    def extract(request: ExtractRequest) -> ExtractionResult:
+    def extract(
+        request: ExtractRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    ) -> ExtractionResult:
         """Extract and validate Graph IR without generating database commands."""
+        if not user.has_role(UserRole.CLINICIAN, UserRole.SYSTEM_ADMIN):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "FORBIDDEN_INSUFFICIENT_PERMISSIONS",
+                    "message": "Clinician or administrator privileges required.",
+                },
+            )
         try:
             with extraction_service_factory() as service:
                 return service.extract(request.text, document_id=request.document_id)
@@ -187,8 +199,19 @@ def create_app(
             ) from exc
 
     @application.post("/api/v1/process", response_model=Text2KGResult)
-    def process(request: ProcessRequest) -> Text2KGResult:
+    def process(
+        request: ProcessRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    ) -> Text2KGResult:
         """Run extraction through deterministic Cypher and optional persistence."""
+        if not user.has_role(UserRole.CLINICIAN, UserRole.SYSTEM_ADMIN):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "FORBIDDEN_INSUFFICIENT_PERMISSIONS",
+                    "message": "Clinician or administrator privileges required.",
+                },
+            )
         try:
             with text2kg_service_factory(request.persist) as service:
                 return service.process(

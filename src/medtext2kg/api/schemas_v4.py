@@ -370,3 +370,24 @@ class AuditListResponse(BaseModel):
 
     total_records: int
     records: list[AuditRecordResponse]
+
+
+class AuditLogItemResponse(BaseModel):
+    """Immutable enterprise audit log record."""
+
+    event_id: str
+    timestamp: str
+    user_id: str
+    tenant_id: str
+    role: str
+    action: str
+    resource_id: str
+    status: str
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class AuditLogListResponse(BaseModel):
+    """Paginated list of enterprise audit logs."""
+
+    total_logs: int
+    logs: list[AuditLogItemResponse]
