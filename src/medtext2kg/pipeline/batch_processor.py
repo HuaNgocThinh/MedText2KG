@@ -87,6 +87,7 @@ class BatchPipelineProcessor:
         texts: list[str],
         document_ids: list[str] | None = None,
         *,
+        tenant_id: str | None = None,
         batch_size: int | None = None,
         ingest: bool = True,
         skip_unchanged: bool = True,
@@ -127,8 +128,14 @@ class BatchPipelineProcessor:
             for text, doc_id in batch:
                 try:
                     c_hash = compute_content_sha256(text)
-                    doc = self.pipeline.process_text(text, document_id=doc_id, ingest=False)
+                    doc = self.pipeline.process_text(
+                        text,
+                        document_id=doc_id,
+                        tenant_id=tenant_id,
+                        ingest=False,
+                    )
                     doc.metadata["content_sha256"] = c_hash
+                    doc.metadata["tenant_id"] = tenant_id or "default_tenant"
                     batch_docs.append(doc)
                     all_documents.append(doc)
 

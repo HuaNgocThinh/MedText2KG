@@ -12,6 +12,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, s
 
 from medtext2kg.api.schemas_v4 import (
     AuditListResponse,
+    AuditLogItemResponse,
+    AuditLogListResponse,
     AuditRecordResponse,
     ConfidenceSummaryResponse,
     DeidRequest,
@@ -47,6 +49,7 @@ from medtext2kg.resolution.entity_resolver import EntityResolver
 from medtext2kg.safety.audit import AuditLogger
 from medtext2kg.safety.deid import ClinicalDeidentifier
 from medtext2kg.storage.neo4j_sink import Neo4jSink
+from medtext2kg.storage.query_guard import CypherQueryGuard
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +120,10 @@ def get_task_queue() -> TaskQueue:
 )
 def process_pipeline(
     request: PipelineProcessRequest,
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    user: Annotated[
+        AuthenticatedUser,
+        Depends(require_role(UserRole.CLINICIAN, UserRole.SYSTEM_ADMIN)),
+    ],
 ) -> PipelineProcessResponse:
     """Execute synchronous end-to-end processing of a single clinical narrative text."""
     if not request.text or not request.text.strip():
@@ -136,6 +142,7 @@ def process_pipeline(
             request.text,
             document_id=doc_id,
             ingest=request.persist_to_graph,
+            tenant_id=user.tenant_id,
         )
     except Exception as exc:
         logger.error("Pipeline execution failed for doc %s: %s", doc_id, exc)
@@ -182,6 +189,17 @@ def process_pipeline(
     neo4j_status = "SUCCESS" if request.persist_to_graph else "SKIPPED_PERSISTENCE"
     if scored_doc.metadata.get("neo4j_ingestion_error"):
         neo4j_status = f"FAILED: {scored_doc.metadata['neo4j_ingestion_error']}"
+
+    audit = get_audit_logger()
+    audit.log(
+        user_id=user.user_id,
+        tenant_id=user.tenant_id,
+        role=user.role.value,
+        action="PIPELINE_PROCESS",
+        resource_id=doc_id,
+        status="SUCCESS",
+        details={"node_count": len(nodes_out), "edge_count": len(edges_out)},
+    )
 
     return PipelineProcessResponse(
         document_id=doc_id,
@@ -279,6 +297,7 @@ def _background_batch_worker(
     texts: list[str],
     doc_ids: list[str],
     batch_size: int,
+    tenant_id: str = "default_tenant",
 ) -> None:
     """Background worker executing batch pipeline processing asynchronously."""
     t0 = time.perf_counter()
@@ -294,6 +313,7 @@ def _background_batch_worker(
         docs, report = processor.process_texts(
             texts,
             document_ids=doc_ids,
+            tenant_id=tenant_id,
             batch_size=batch_size,
             ingest=True,
             skip_unchanged=False,
@@ -325,7 +345,10 @@ def _background_batch_worker(
 def submit_batch_job(
     request: JobSubmitRequest,
     background_tasks: BackgroundTasks,
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    user: Annotated[
+        AuthenticatedUser,
+        Depends(require_role(UserRole.CLINICIAN, UserRole.SYSTEM_ADMIN)),
+    ],
 ) -> JobSubmitResponse:
     """Submit up to 500 clinical documents for asynchronous background processing."""
     raw_texts: list[str] = []
@@ -375,6 +398,7 @@ def submit_batch_job(
 
     ACTIVE_JOBS[job_id] = {
         "job_id": job_id,
+        "tenant_id": user.tenant_id,
         "status": "PROCESSING",
         "total_documents": len(raw_texts),
         "total_items": len(raw_texts),
@@ -394,6 +418,18 @@ def submit_batch_job(
         raw_texts,
         doc_ids,
         request.batch_size,
+        user.tenant_id,
+    )
+
+    audit = get_audit_logger()
+    audit.log(
+        user_id=user.user_id,
+        tenant_id=user.tenant_id,
+        role=user.role.value,
+        action="BATCH_SUBMIT",
+        resource_id=job_id,
+        status="SUCCESS",
+        details={"total_documents": len(raw_texts), "batch_size": request.batch_size},
     )
 
     return JobSubmitResponse(
@@ -424,6 +460,15 @@ def get_job_status(
         )
 
     data = ACTIVE_JOBS[job_id]
+    job_tenant = data.get("tenant_id")
+    if job_tenant and not user.has_tenant_access(job_tenant):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "TENANT_ACCESS_DENIED",
+                "message": "Access to this batch job is denied.",
+            },
+        )
     return JobStatusResponse(**data)
 
 
@@ -448,7 +493,7 @@ def get_job_status(
 def list_quarantine_records(
     user: Annotated[
         AuthenticatedUser,
-        Depends(require_role(UserRole.PHYSICIAN_REVIEWER, UserRole.SYSTEM_ADMIN)),
+        Depends(require_role(UserRole.REVIEWER, UserRole.SYSTEM_ADMIN)),
     ],
     status_filter: str = Query(default="PENDING", alias="status"),
     limit: int = Query(default=50, ge=1, le=100),
@@ -456,8 +501,18 @@ def list_quarantine_records(
 ) -> QuarantineListResponse:
     """Retrieve paginated low-confidence records held in Quarantine Store for physician review."""
     sink = get_neo4j_sink()
+    target_tenant = (
+        None
+        if (user.has_role(UserRole.SYSTEM_ADMIN) or user.tenant_id == "default_tenant")
+        else user.tenant_id
+    )
     try:
-        raw_records = sink.get_quarantine_records(status=status_filter)
+        if target_tenant is not None:
+            raw_records = sink.get_quarantine_records(
+                status=status_filter, tenant_id=target_tenant
+            )
+        else:
+            raw_records = sink.get_quarantine_records(status=status_filter)
     except Exception as exc:
         logger.error("Failed querying quarantine records: %s", exc)
         raw_records = []
@@ -493,7 +548,10 @@ def list_quarantine_records(
 def review_quarantined_record(
     record_id: str,
     request: QuarantineReviewRequest,
-    user: Annotated[AuthenticatedUser, Depends(require_role(UserRole.PHYSICIAN_REVIEWER))],
+    user: Annotated[
+        AuthenticatedUser,
+        Depends(require_role(UserRole.REVIEWER, UserRole.SYSTEM_ADMIN)),
+    ],
 ) -> QuarantineReviewResponse:
     """Execute physician review action on quarantined record.
 
@@ -503,6 +561,7 @@ def review_quarantined_record(
     audit = get_audit_logger()
     reviewer_id = user.username or user.user_id
     action_upper = request.action.upper()
+    target_tenant = None if user.has_role(UserRole.SYSTEM_ADMIN) else user.tenant_id
 
     try:
         if action_upper == "APPROVE":
@@ -510,6 +569,7 @@ def review_quarantined_record(
                 record_id=record_id,
                 reviewer_id=reviewer_id,
                 audit_logger=audit,
+                tenant_id=target_tenant,
             )
             result_status = "APPROVED"
         else:
@@ -518,6 +578,7 @@ def review_quarantined_record(
                 reviewer_id=reviewer_id,
                 reason=request.review_notes or "Rejected during clinical adjudication",
                 audit_logger=audit,
+                tenant_id=target_tenant,
             )
             result_status = "REJECTED"
 
@@ -564,19 +625,40 @@ def get_graph_stats(
 ) -> GraphStatsResponse:
     """Retrieve live aggregate node and relationship counts from Neo4j."""
     sink = get_neo4j_sink()
+    is_admin = bool(user and user.has_role(UserRole.SYSTEM_ADMIN))
+    target_tenant = None if is_admin else (user.tenant_id if user else "default_tenant")
+    queries = CypherQueryGuard.build_stats_query(target_tenant)
     try:
         with sink.driver.session() as s:
-            res_doc = s.run("MATCH (d:Document) RETURN count(d) as c").single()
+            q_doc, p_doc = queries["docs"]
+            res_doc = s.run(q_doc, **p_doc).single()
             r_docs = res_doc["c"] if res_doc and "c" in res_doc else 0
 
-            res_ent = s.run("MATCH (e:Entity) RETURN count(e) as c").single()
+            q_ent, p_ent = queries["entities"]
+            res_ent = s.run(q_ent, **p_ent).single()
             r_ents = res_ent["c"] if res_ent and "c" in res_ent else 0
 
-            res_rel = s.run("MATCH ()-[r]->() RETURN count(r) as c").single()
+            q_rel, p_rel = queries["relationships"]
+            res_rel = s.run(q_rel, **p_rel).single()
             r_rels = res_rel["c"] if res_rel and "c" in res_rel else 0
 
-            res_quar = s.run("MATCH (q:QuarantineEntity) RETURN count(q) as c").single()
+            q_quar, p_quar = queries["quarantine"]
+            res_quar = s.run(q_quar, **p_quar).single()
             r_quar = res_quar["c"] if res_quar and "c" in res_quar else 0
+
+        if user:
+            try:
+                audit = get_audit_logger()
+                audit.log(
+                    user_id=user.user_id,
+                    tenant_id=user.tenant_id,
+                    role=user.role.value,
+                    action="GRAPH_QUERY",
+                    resource_id="stats",
+                    status="SUCCESS",
+                )
+            except Exception:
+                pass
 
         return GraphStatsResponse(
             document_nodes=r_docs,
@@ -624,14 +706,23 @@ def get_document_subgraph(
     truncated = False
     target_doc_id = document_id or "ALL"
     effective_nodes = max_nodes if max_nodes is not None else limit_nodes
+    target_tenant = (user.tenant_id if user else None) or "default_tenant"
+    is_admin = bool(user and user.has_role(UserRole.SYSTEM_ADMIN))
 
     try:
         with sink.driver.session() as s:
             if target_doc_id != "ALL":
                 # Check document existence for document-specific queries
+                doc_query = (
+                    "MATCH (d:Document {id: $doc_id}) "
+                    "WHERE $is_admin OR coalesce(d.tenant_id, 'default_tenant') = $tenant_id "
+                    "RETURN d.id AS id, d.owner_id AS owner_id, d.tenant_id AS tenant_id"
+                )
                 doc_check = s.run(
-                    "MATCH (d:Document {id: $doc_id}) RETURN d.id AS id, d.owner_id AS owner_id",
+                    doc_query,
                     doc_id=target_doc_id,
+                    is_admin=is_admin,
+                    tenant_id=target_tenant,
                 ).single()
                 if not doc_check:
                     raise HTTPException(
@@ -647,7 +738,7 @@ def get_document_subgraph(
                     doc_owner
                     and user
                     and user.user_id != doc_owner
-                    and user.role != UserRole.SYSTEM_ADMIN
+                    and not is_admin
                 ):
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
@@ -660,22 +751,19 @@ def get_document_subgraph(
                         },
                     )
 
-                cypher = (
-                    "MATCH (d:Document {id: $doc_id}) "
-                    "OPTIONAL MATCH (d)-[m:MENTIONS]->(e:Entity) "
-                    "OPTIONAL MATCH (e)-[r]->(target:Entity) "
-                    "RETURN d, m, e, r, target "
-                    "LIMIT $limit"
+                cypher, params = CypherQueryGuard.build_subgraph_query(
+                    target_doc_id,
+                    target_tenant,
+                    effective_nodes + 1,
                 )
-                records = s.run(cypher, doc_id=target_doc_id, limit=effective_nodes + 1).data()
+                records = s.run(cypher, **params).data()
             else:
-                cypher = (
-                    "MATCH (e:Entity) "
-                    "OPTIONAL MATCH (e)-[r]->(target:Entity) "
-                    "RETURN e, r, target "
-                    "LIMIT $limit"
+                cypher, params = CypherQueryGuard.build_subgraph_query(
+                    None,
+                    target_tenant,
+                    effective_nodes + 1,
                 )
-                records = s.run(cypher, limit=effective_nodes + 1).data()
+                records = s.run(cypher, **params).data()
 
             if len(records) > effective_nodes:
                 truncated = True
@@ -752,6 +840,21 @@ def get_document_subgraph(
             detail={"code": "SUBGRAPH_QUERY_ERROR", "message": str(exc)},
         ) from exc
 
+    if user:
+        try:
+            audit = get_audit_logger()
+            audit.log(
+                user_id=user.user_id,
+                tenant_id=user.tenant_id,
+                role=user.role.value,
+                action="SUBGRAPH_READ",
+                resource_id=target_doc_id,
+                status="SUCCESS",
+                details={"node_count": len(nodes), "edge_count": len(edges)},
+            )
+        except Exception:
+            pass
+
     return SubgraphResponse(
         document_id=target_doc_id,
         nodes=list(nodes.values()),
@@ -807,4 +910,77 @@ def list_audit_records(
     return AuditListResponse(
         total_records=len(formatted),
         records=formatted,
+    )
+
+
+@router_v4.get(
+    "/audit/logs",
+    response_model=AuditLogListResponse,
+    summary="Query Immutable Enterprise Audit Trail",
+)
+def list_audit_logs(
+    user: Annotated[
+        AuthenticatedUser,
+        Depends(require_role(UserRole.AUDITOR, UserRole.SYSTEM_ADMIN)),
+    ],
+    action: str | None = Query(default=None, description="Filter by action name"),
+    user_id: str | None = Query(default=None, description="Filter by principal user ID"),
+    resource_id: str | None = Query(default=None, description="Filter by resource ID"),
+    tenant_id: str | None = Query(
+        default=None, description="Filter by tenant ID (SYSTEM_ADMIN only)"
+    ),
+    status_filter: str | None = Query(
+        default=None, alias="status", description="Filter by status (SUCCESS, FAILED, DENIED)"
+    ),
+    limit: int = Query(default=50, ge=1, le=500, description="Max audit entries to retrieve"),
+) -> AuditLogListResponse:
+    """Retrieve immutable enterprise audit logs with strict tenant isolation.
+
+    AUDITOR role may only view audit entries for their own tenant organization.
+    SYSTEM_ADMIN role may inspect audit records across any or all tenants.
+    """
+    if not user.has_role(UserRole.SYSTEM_ADMIN):
+        if tenant_id and tenant_id != user.tenant_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "TENANT_ACCESS_DENIED",
+                    "message": (
+                        f"Auditor principal is not authorized to access "
+                        f"audit trail for tenant '{tenant_id}'."
+                    ),
+                },
+            )
+        effective_tenant = user.tenant_id
+    else:
+        effective_tenant = tenant_id
+
+    audit = get_audit_logger()
+    entries = audit.get_logs(
+        tenant_id=effective_tenant,
+        user_id=user_id,
+        action=action,
+        resource_id=resource_id,
+        status=status_filter,
+        limit=limit,
+    )
+
+    formatted = [
+        AuditLogItemResponse(
+            event_id=entry.event_id,
+            timestamp=entry.timestamp,
+            user_id=entry.user_id,
+            tenant_id=entry.tenant_id,
+            role=entry.role,
+            action=entry.action,
+            resource_id=entry.resource_id,
+            status=entry.status,
+            details=entry.details,
+        )
+        for entry in entries
+    ]
+
+    return AuditLogListResponse(
+        total_logs=len(formatted),
+        logs=formatted,
     )
