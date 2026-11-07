@@ -1,0 +1,913 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MedText2KG — Clinical Workstation</title>
+  <link rel="stylesheet" href="css/style.css">
+  <!-- Local Cytoscape.js bundle (Zero CDN runtime dependency) -->
+  <script src="vendor/cytoscape.min.js"></script>
+</head>
+<body>
+
+  <!-- Skip navigation link for keyboard & screen reader accessibility (G-A11Y-03) -->
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <!-- Top Navigation Header -->
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-icon">M</div>
+      <div>
+        <h1 class="brand-title">MedText2KG</h1>
+      </div>
+      <span class="brand-badge">Clinical Workstation v4.0</span>
+    </div>
+
+    <div class="header-controls">
+      <!-- Live Health Status Bar -->
+      <div class="health-status-bar" id="health-bar" title="Live Database & Cache Connectivity">
+        <div class="health-pill">
+          <span class="status-dot" id="dot-api"></span>
+          <span>API: <strong id="val-api">...</strong></span>
+        </div>
+        <div class="health-pill">
+          <span class="status-dot" id="dot-neo4j"></span>
+          <span>Neo4j: <strong id="val-neo4j">...</strong></span>
+        </div>
+        <div class="health-pill">
+          <span class="status-dot" id="dot-redis"></span>
+          <span>Redis: <strong id="val-redis">...</strong></span>
+        </div>
+      </div>
+
+      <!-- Authentication & Role Selector -->
+      <div class="auth-selector-wrapper">
+        <label for="role-select">Active Role:</label>
+        <select id="role-select" class="role-select">
+          <option value="test_token_physician">Physician Reviewer (Full Review Privileges)</option>
+          <option value="test_token_researcher">Clinical Researcher (Read & Pipeline)</option>
+          <option value="test_token_admin">System Admin (Full Access)</option>
+        </select>
+      </div>
+    </div>
+  </header>
+
+  <!-- 5 Functional Tabs -->
+  <nav class="tabs-navigation" role="tablist" aria-label="Clinical Workstation Workspaces">
+    <button class="tab-btn active" id="tab-btn-workbench" data-tab="workbench" role="tab" aria-selected="true" aria-controls="tab-workbench" tabindex="0">
+      <span>Clinical Narrative Workbench</span>
+    </button>
+    <button class="tab-btn" id="tab-btn-quarantine" data-tab="quarantine" role="tab" aria-selected="false" aria-controls="tab-quarantine" tabindex="-1">
+      <span>Quarantine & Safety Review</span>
+      <span class="tab-count" id="quarantine-count">0</span>
+    </button>
+    <button class="tab-btn" id="tab-btn-batch" data-tab="batch" role="tab" aria-selected="false" aria-controls="tab-batch" tabindex="-1">
+      <span>Batch & Task Queue Monitor</span>
+    </button>
+    <button class="tab-btn" id="tab-btn-graph" data-tab="graph" role="tab" aria-selected="false" aria-controls="tab-graph" tabindex="-1">
+      <span>Knowledge Graph Explorer</span>
+    </button>
+    <button class="tab-btn" id="tab-btn-profiling" data-tab="profiling" role="tab" aria-selected="false" aria-controls="tab-profiling" tabindex="-1">
+      <span>System Profiling & Benchmark</span>
+    </button>
+  </nav>
+
+  <!-- Main Container -->
+  <main class="main-container" id="main-content" tabindex="-1">
+
+    <!-- TAB 1: Clinical Narrative Workbench -->
+    <section class="tab-panel active" id="tab-workbench" role="tabpanel" aria-labelledby="tab-btn-workbench" tabindex="0">
+      <div class="grid-2">
+        <!-- Input Narrative Card -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Clinical Narrative Input</h2>
+              <p class="card-subtitle">Process unstructured patient record with real-time de-identification</p>
+            </div>
+            <label for="narrative-presets" class="sr-only">Clinical Case Presets</label>
+            <select id="narrative-presets" class="form-select" style="max-width: 220px;" aria-label="Clinical Case Presets">
+              <option value="">Load Clinical Case...</option>
+              <option value="bronchitis">Case 1: Acute Bronchitis</option>
+              <option value="pneumonia">Case 2: Severe Pneumonia</option>
+              <option value="influenza">Case 3: Influenza A with Fever</option>
+              <option value="phi_test">Case 4: PHI De-identification Test</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="doc-id-input">Document ID</label>
+            <input type="text" id="doc-id-input" class="form-input" placeholder="e.g. DOC-CLINICAL-2026-001" value="DOC-001">
+          </div>
+
+          <div class="form-group">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
+              <label class="form-label" for="narrative-input" style="margin-bottom: 0;">Unstructured Clinical Note</label>
+              <span id="char-counter" class="char-counter">0 / 10,000</span>
+            </div>
+            <textarea id="narrative-input" class="form-textarea" rows="8" placeholder="Enter clinical narrative, history of present illness, or medical note..."></textarea>
+            <div id="narrative-validation-msg" class="hidden" role="alert" aria-live="assertive" style="margin-top: 0.25rem; font-size: 0.75rem; color: var(--accent-rose);"></div>
+          </div>
+
+          <div style="display: flex; gap: 1.5rem; align-items: center;">
+            <label class="form-checkbox-label">
+              <input type="checkbox" id="chk-deid" checked>
+              <span>Safe Harbor De-identification</span>
+            </label>
+            <label class="form-checkbox-label">
+              <input type="checkbox" id="chk-persist" checked>
+              <span>Persist to Neo4j KG</span>
+            </label>
+          </div>
+
+          <div style="display: flex; gap: 1rem; margin-top: 0.5rem;">
+            <button id="btn-process-narrative" class="btn btn-primary" style="flex: 1;" aria-label="Execute Clinical Pipeline">
+              <span id="process-spinner" class="spinner" style="display: none;"></span>
+              <span>Execute Clinical Pipeline</span>
+            </button>
+            <button id="btn-clear-narrative" class="btn btn-secondary" aria-label="Clear narrative input and results">Clear</button>
+          </div>
+        </div>
+
+        <!-- Extraction Results Card -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Pipeline Output & Provenance</h2>
+              <p class="card-subtitle" id="pipeline-status-text">Awaiting pipeline execution</p>
+            </div>
+            <div id="status-badges" style="display: flex; gap: 0.5rem;"></div>
+          </div>
+
+          <!-- Quarantine & Safety Isolation Warning Banner -->
+          <div id="quarantine-warning-banner" class="quarantine-banner hidden">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem;">
+              <div>
+                <strong style="display: flex; align-items: center; gap: 0.4rem; font-size: 0.88rem; margin-bottom: 0.25rem;">
+                  <span>⚠️</span>
+                  <span>Safety Isolation Required (Quarantined)</span>
+                </strong>
+                <p id="quarantine-warning-reason" style="margin: 0; color: #fde68a; font-size: 0.8rem; line-height: 1.4;">
+                  Confidence or ontology validation failed the minimum safety threshold. This record has been isolated in the Quarantine Graph and will not be promoted to the Main Knowledge Graph until approved by a Physician Reviewer.
+                </p>
+              </div>
+              <button id="btn-goto-quarantine" class="btn btn-secondary btn-sm" style="white-space: nowrap; border-color: var(--accent-amber); color: var(--accent-amber);" aria-label="Review quarantined record">
+                Review in Quarantine &rarr;
+              </button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">De-identified Narrative (HIPAA Safe Harbor)</label>
+            <div id="deid-preview" style="background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 0.75rem; font-family: var(--font-mono); font-size: 0.82rem; min-height: 70px; white-space: pre-wrap; color: var(--text-secondary);">No narrative processed yet.</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Extracted & Standardized Medical Entities</label>
+            <div class="table-responsive" style="max-height: 200px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Entity</th>
+                    <th>Type</th>
+                    <th>Canonical Concept</th>
+                    <th>Confidence</th>
+                    <th>Span</th>
+                  </tr>
+                </thead>
+                <tbody id="entities-tbody">
+                  <tr>
+                    <td colspan="5" class="table-empty-cell">No entities extracted yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Extracted Clinical Relationships Table -->
+          <div class="form-group">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
+              <label class="form-label" style="margin-bottom: 0;">Extracted Clinical Relationships</label>
+              <span id="relations-count-badge" class="badge badge-cyan" style="font-size: 0.7rem;">0 relations</span>
+            </div>
+            <div class="table-responsive" style="max-height: 200px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Source Entity</th>
+                    <th>Relationship</th>
+                    <th>Target Entity</th>
+                    <th>Confidence</th>
+                    <th>Provenance Span</th>
+                  </tr>
+                </thead>
+                <tbody id="relations-tbody">
+                  <tr>
+                    <td colspan="5" class="table-empty-cell">No relationships extracted yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; color: var(--text-muted);">
+            <span id="provenance-summary">Provenance: N/A</span>
+            <button id="btn-view-in-graph" class="btn btn-secondary btn-sm" disabled aria-label="Open extracted document in Knowledge Graph Explorer">
+              Open in Graph Explorer &rarr;
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Quarantine & Safety Review (HITL) -->
+    <section class="tab-panel" id="tab-quarantine" role="tabpanel" aria-labelledby="tab-btn-quarantine" tabindex="0">
+      <div class="grid-2">
+        <!-- Quarantine Records Queue -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Quarantine Queue (HITL)</h2>
+              <p class="card-subtitle">Safety violations, low confidence, or unmapped clinical entities</p>
+            </div>
+            <div style="display: flex; gap: 0.5rem; align-items: center;">
+              <label for="quarantine-filter-status" class="sr-only">Filter quarantine records</label>
+              <select id="quarantine-filter-status" class="form-input" style="font-size: 0.75rem; padding: 4px 8px; width: auto;" title="Filter quarantine records by adjudication status" aria-label="Filter quarantine records by adjudication status">
+                <option value="PENDING">Pending Review (Default)</option>
+                <option value="APPROVED">Approved</option>
+                <option value="REJECTED">Rejected</option>
+                <option value="ALL">All Records</option>
+              </select>
+              <button id="btn-refresh-quarantine" class="btn btn-secondary btn-sm" aria-label="Refresh quarantine queue">
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <!-- Quarantine Error / Retry Banner -->
+          <div id="quarantine-error" class="hidden" role="alert" aria-live="assertive" style="padding: 0.75rem 1rem; background: rgba(244, 63, 94, 0.1); border: 1px solid var(--accent-rose); border-radius: var(--radius-sm); color: var(--accent-rose); font-size: 0.85rem; margin-bottom: 0.75rem;">
+            <span id="quarantine-error-msg">Failed to retrieve quarantine records.</span>
+            <button id="btn-retry-quarantine" class="btn btn-secondary btn-sm" style="margin-left: 1rem;" aria-label="Retry retrieving quarantine records">Retry</button>
+          </div>
+
+          <!-- Quarantine Loading Indicator -->
+          <div id="quarantine-loading" role="status" aria-live="polite" style="padding: 1rem; text-align: center; color: var(--text-secondary); display: none;">
+            <span class="spinner"></span> Querying quarantine store...
+          </div>
+
+          <div class="table-responsive" style="max-height: 480px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Record ID</th>
+                  <th>Document</th>
+                  <th>Reason</th>
+                  <th>Score</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="quarantine-tbody">
+                <tr>
+                  <td colspan="6" class="table-empty-cell">No quarantined records found.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Pagination Controls -->
+          <div id="quarantine-pagination-container" style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--border-subtle); font-size: 0.75rem;">
+            <div id="quarantine-pagination-info" style="color: var(--text-secondary);">Page 1 of 1 (0 records)</div>
+            <div style="display: flex; gap: 0.5rem; align-items: center;">
+              <button id="btn-quarantine-prev" class="btn btn-secondary btn-sm" disabled aria-label="Previous quarantine page">
+                &larr; Previous
+              </button>
+              <button id="btn-quarantine-next" class="btn btn-secondary btn-sm" disabled aria-label="Next quarantine page">
+                Next &rarr;
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- HITL Review Inspector -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Physician Adjudication Panel</h2>
+              <p class="card-subtitle">Review raw draft and record audit trail</p>
+            </div>
+            <span class="badge badge-purple" id="active-reviewer-badge">Reviewer: Authenticated</span>
+          </div>
+
+          <!-- Authorization Warning Notice -->
+          <div id="quarantine-auth-notice" class="hidden" role="status" aria-live="polite" style="padding: 0.5rem 0.75rem; background: rgba(245, 158, 11, 0.1); border: 1px solid var(--accent-amber); border-radius: var(--radius-sm); color: var(--accent-amber); font-size: 0.78rem; margin-bottom: 0.75rem;">
+            Adjudication restricted: Only Physician Reviewers are authorized to approve or reject quarantine records. Read-only view.
+          </div>
+
+          <!-- Conflict or Operation Message -->
+          <div id="quarantine-action-conflict" class="hidden" role="alert" aria-live="assertive" style="padding: 0.5rem 0.75rem; background: rgba(244, 63, 94, 0.1); border: 1px solid var(--accent-rose); border-radius: var(--radius-sm); color: var(--accent-rose); font-size: 0.78rem; margin-bottom: 0.75rem;"></div>
+
+          <div id="quarantine-detail-empty" class="empty-state">
+            <div class="empty-state-title">No Quarantined Record Selected</div>
+            <div class="empty-state-description">Select a quarantined record from the queue to review and adjudicate.</div>
+          </div>
+
+          <div id="quarantine-detail-view" style="display: none; flex-direction: column; gap: 1rem;">
+            <div class="grid-2" style="gap: 0.5rem; font-size: 0.82rem;">
+              <div><strong>Record:</strong> <span id="q-detail-id" class="badge badge-cyan">-</span></div>
+              <div><strong>Status:</strong> <span id="q-detail-status" class="badge badge-amber">-</span></div>
+              <div><strong>Doc ID:</strong> <span id="q-detail-doc">-</span></div>
+              <div><strong>Score:</strong> <span id="q-detail-score">-</span></div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Quarantine Reason</label>
+              <div id="q-detail-reason" style="background: rgba(244, 63, 94, 0.1); border: 1px solid var(--accent-rose); border-radius: var(--radius-sm); padding: 8px 12px; font-size: 0.82rem; color: var(--accent-rose);"></div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Draft Payload (Redacted Preview)</label>
+              <pre id="q-detail-payload" style="background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 8px 12px; font-family: var(--font-mono); font-size: 0.78rem; max-height: 160px; overflow-y: auto; color: var(--text-secondary);"></pre>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="q-reject-reason">Adjudication Notes (Required on rejection)</label>
+              <input type="text" id="q-reject-reason" class="form-input" placeholder="e.g. Ambiguous symptom span, rejected by clinical reviewer">
+            </div>
+
+            <div style="display: flex; gap: 1rem; margin-top: 0.5rem;">
+              <button id="btn-approve-quarantine" class="btn btn-success" style="flex: 1;" aria-label="Approve record and ingest to Knowledge Graph">
+                <span id="approve-spinner" class="spinner" style="display: none;"></span>
+                <span>Approve & Ingest to KG</span>
+              </button>
+              <button id="btn-reject-quarantine" class="btn btn-danger" style="flex: 1;" aria-label="Reject quarantined record">
+                <span id="reject-spinner" class="spinner" style="display: none;"></span>
+                <span>Reject Record</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Batch & Task Queue Monitor -->
+    <section class="tab-panel" id="tab-batch" role="tabpanel" aria-labelledby="tab-btn-batch" tabindex="0">
+      <div class="grid-2">
+        <!-- Batch Job Submitter -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Submit Batch Processing Job</h2>
+              <p class="card-subtitle">Asynchronous ingestion queue with exponential backoff & DLQ</p>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="batch-input">Batch Clinical Narratives (JSON Array of strings or objects)</label>
+            <textarea id="batch-input" class="form-textarea" rows="10" placeholder='[
+  "Patient diagnosed with Acute Bronchitis and persistent cough.",
+  "Patient exhibits high fever, headache and acute fatigue.",
+  "Individual reports chest pain and was prescribed amlodipine."
+]'></textarea>
+          </div>
+
+          <div style="display: flex; gap: 1rem;">
+            <div class="form-group" style="flex: 1;">
+              <label class="form-label" for="batch-priority">Priority</label>
+              <select id="batch-priority" class="form-select">
+                <option value="normal">NORMAL</option>
+                <option value="high">HIGH</option>
+                <option value="low">LOW</option>
+              </select>
+            </div>
+            <div class="form-group" style="flex: 1;">
+              <label class="form-label" for="batch-doc-prefix">ID Prefix</label>
+              <input type="text" id="batch-doc-prefix" class="form-input" value="BATCH-DOC-">
+            </div>
+          </div>
+
+          <button id="btn-submit-batch" class="btn btn-primary" style="margin-top: 0.5rem;" aria-label="Enqueue asynchronous batch job">
+            Enqueue Asynchronous Batch Job
+          </button>
+        </div>
+
+        <!-- Task Queue Monitor & Active Jobs -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Task Queue & Dead-Letter Monitor</h2>
+              <p class="card-subtitle">Real-time Redis worker queue status</p>
+            </div>
+            <button id="btn-poll-jobs" class="btn btn-secondary btn-sm" aria-label="Refresh batch queue status">
+              Refresh Status
+            </button>
+          </div>
+
+          <div class="grid-4" style="margin-bottom: 0.5rem; gap: 0.75rem;">
+            <div class="metric-card">
+              <span class="metric-scope-badge scope-session">SESSION</span>
+              <div class="metric-value" id="val-queue-pending">0</div>
+              <div class="metric-label">Enqueued (Session)</div>
+            </div>
+            <div class="metric-card">
+              <span class="metric-scope-badge scope-session">SESSION</span>
+              <div class="metric-value" id="val-queue-completed">0</div>
+              <div class="metric-label">Completed (Session)</div>
+            </div>
+            <div class="metric-card">
+              <span class="metric-scope-badge scope-session">SESSION</span>
+              <div class="metric-value" id="val-queue-dlq" style="color: var(--accent-rose);">0</div>
+              <div class="metric-label">Failed (Session)</div>
+            </div>
+            <div class="metric-card">
+              <span class="metric-scope-badge scope-session">SESSION</span>
+              <div class="metric-value" id="val-queue-notfound" style="color: var(--accent-amber);">0</div>
+              <div class="metric-label">Not Found (Session)</div>
+            </div>
+          </div>
+          <p style="font-size: 0.73rem; color: var(--text-muted); margin-top: -0.25rem; margin-bottom: 0.75rem;">
+            Telemetry Scope: Counters track job requests dispatched and inspected within the current browser session. Confirmed failures reflect backend error responses. HTTP 404 responses (e.g. server restart) are tracked separately as Not Found. Live distributed Redis worker queue telemetry requires backend queue stats API (documented backend gap).
+          </p>
+
+          <div class="form-group">
+            <label class="form-label" for="inspect-job-id">Job Status Inspector</label>
+            <div style="display: flex; gap: 0.5rem;">
+              <input type="text" id="inspect-job-id" class="form-input" placeholder="Enter Job ID to poll...">
+              <button id="btn-inspect-job" class="btn btn-secondary btn-sm" aria-label="Inspect batch job status">Inspect</button>
+            </div>
+            <div id="job-inspect-result" class="empty-state" style="margin-top: 0.5rem; padding: 1.5rem; font-size: 0.82rem; background: var(--bg-elevated); border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); min-height: 50px;">
+              <div class="empty-state-title" style="font-size: 0.85rem;">No Job Inspected</div>
+              <div class="empty-state-description">Enter a Job ID above and click Inspect to view status.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Session Batch Jobs History -->
+      <div class="card" style="margin-top: 1.5rem;">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+          <div>
+            <h2 class="card-title">Session Batch Jobs History</h2>
+            <p class="card-subtitle">
+              Jobs submitted or queried in this browser session
+              <span id="batch-polling-indicator" class="badge badge-cyan" style="margin-left: 0.5rem; display: none;">
+                <span class="spinner" style="width: 10px; height: 10px; margin-right: 4px;"></span> Polling (1.5s)
+              </span>
+            </p>
+          </div>
+          <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+            <label class="form-label" for="batch-status-filter" style="margin: 0; font-size: 0.78rem;">Filter:</label>
+            <select id="batch-status-filter" class="form-select" style="padding: 4px 10px; font-size: 0.78rem; width: auto;">
+              <option value="ALL">All Statuses</option>
+              <option value="ACTIVE">Active (Pending/Processing)</option>
+              <option value="SUCCESS">Success / Completed</option>
+              <option value="FAILED">Failed (Backend Confirmed)</option>
+              <option value="NOT_FOUND">Not Found (HTTP 404)</option>
+            </select>
+            <button id="btn-refresh-batch-table" class="btn btn-secondary btn-sm" aria-label="Refresh batch jobs history">
+              Refresh Jobs
+            </button>
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table" id="batch-jobs-table">
+            <thead>
+              <tr>
+                <th>Job ID</th>
+                <th>Submitted</th>
+                <th>Priority</th>
+                <th>Items / Progress</th>
+                <th>Duration</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="batch-jobs-tbody">
+              <tr id="batch-jobs-empty">
+                <td colspan="7" class="table-empty-cell">
+                  No batch jobs in current session. Enqueue a batch job above to track progress.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Knowledge Graph Explorer -->
+    <section class="tab-panel" id="tab-graph" role="tabpanel" aria-labelledby="tab-btn-graph" tabindex="0">
+      <div class="card" style="margin-bottom: 1rem;">
+        <div style="display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap;">
+          <div class="form-group" style="flex: 2; min-width: 200px;">
+            <label class="form-label" for="graph-doc-id">Filter by Document ID</label>
+            <input type="text" id="graph-doc-id" class="form-input" placeholder="e.g. DOC-001 or leave empty for general KG">
+          </div>
+          <div class="form-group" style="flex: 1; min-width: 100px;">
+            <label class="form-label" for="graph-depth">Depth</label>
+            <select id="graph-depth" class="form-select" aria-label="Graph Traversal Depth">
+              <option value="1">1 Hop</option>
+              <option value="2" selected>2 Hops (Max)</option>
+            </select>
+          </div>
+          <div class="form-group" style="flex: 1; min-width: 100px;">
+            <label class="form-label" for="graph-max-nodes">Max Nodes</label>
+            <select id="graph-max-nodes" class="form-select" aria-label="Maximum Node Limit">
+              <option value="25">25</option>
+              <option value="50" selected>50 (Default Limit)</option>
+              <option value="100">100 (Hard Cap)</option>
+            </select>
+          </div>
+          <button id="btn-fetch-graph" class="btn btn-primary" style="height: 42px;" aria-label="Load Knowledge Subgraph">
+            Load Knowledge Subgraph
+          </button>
+        </div>
+      </div>
+
+      <!-- Graph Status / Truncation Banner -->
+      <div id="graph-status-banner" class="hidden" style="margin-bottom: 1rem;"></div>
+
+      <div class="grid-2">
+        <!-- Interactive Cytoscape Canvas -->
+        <div class="graph-viewport-wrapper">
+          <div id="cy"></div>
+
+          <div class="graph-legend">
+            <div class="legend-item"><span class="legend-color" style="background: #06b6d4;"></span> Document</div>
+            <div class="legend-item"><span class="legend-color" style="background: #f43f5e;"></span> Disease</div>
+            <div class="legend-item"><span class="legend-color" style="background: #f59e0b;"></span> Symptom</div>
+            <div class="legend-item"><span class="legend-color" style="background: #10b981;"></span> Drug</div>
+            <div class="legend-item"><span class="legend-color" style="background: #8b5cf6;"></span> Entity</div>
+          </div>
+
+          <div class="graph-controls" role="toolbar" aria-label="Graph Canvas Controls">
+            <button class="graph-btn" id="graph-btn-zoom-in" title="Zoom In" aria-label="Zoom in">+</button>
+            <button class="graph-btn" id="graph-btn-zoom-out" title="Zoom Out" aria-label="Zoom out">&minus;</button>
+            <button class="graph-btn" id="graph-btn-fit" title="Fit to Screen" aria-label="Fit graph to canvas">&#x26F6;</button>
+            <button class="graph-btn" id="graph-btn-reset" title="Reset View" aria-label="Reset zoom and center">&#x21BA;</button>
+          </div>
+        </div>
+
+        <!-- Node & Edge Provenance Inspector (Finding FE-02) -->
+        <div class="card" id="graph-inspector-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" id="graph-inspector-title">Concept &amp; Relationship Inspector</h2>
+              <p class="card-subtitle" id="graph-inspector-subtitle">Click any node or relationship edge to inspect details</p>
+            </div>
+            <button id="btn-clear-inspector" class="btn btn-secondary btn-sm" title="Deselect and reset inspector" aria-label="Clear concept inspector">
+              Clear
+            </button>
+          </div>
+
+          <div id="graph-node-detail" style="display: flex; flex-direction: column; gap: 0.75rem;">
+            <div id="graph-inspector-empty" class="empty-state">
+              <div class="empty-state-title">No Concept Selected</div>
+              <div class="empty-state-description">Click an entity node or relationship edge on the canvas to inspect ontology mapping and provenance.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: System Profiling & Benchmark Dashboard -->
+    <section class="tab-panel" id="tab-profiling" role="tabpanel" aria-labelledby="tab-btn-profiling" tabindex="0">
+      <!-- High Level Metrics with Scopes -->
+      <div class="grid-4" style="margin-bottom: 1.5rem;">
+        <div class="metric-card">
+          <span class="metric-scope-badge scope-session">SESSION</span>
+          <div class="metric-value" id="prof-live-latency">-- ms</div>
+          <div class="metric-label">Last Pipeline Latency (Workbench Session)</div>
+          <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 4px;">Client timer of last narrative processed in Workbench</div>
+        </div>
+
+        <div class="metric-card">
+          <span class="metric-scope-badge scope-session">SESSION</span>
+          <div class="metric-value" id="prof-session-docs">0</div>
+          <div class="metric-label">Processed Narratives (Session)</div>
+          <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 4px;">Total client documents processed in active session</div>
+        </div>
+
+        <div class="metric-card">
+          <span class="metric-scope-badge scope-historical">HISTORICAL — R4-05</span>
+          <div class="metric-value">134.44 doc/s</div>
+          <div class="metric-label">Benchmark Throughput (2,000 Cohort)</div>
+          <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 4px;">Frozen batch size 32 offline benchmark run</div>
+        </div>
+
+        <div class="metric-card">
+          <span class="metric-scope-badge scope-historical">HISTORICAL — R4-05</span>
+          <div class="metric-value">97.55%</div>
+          <div class="metric-label">Ontology Semantic Exact Match</div>
+          <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 4px;">Distilled Student C validated against test cohort</div>
+        </div>
+      </div>
+
+      <!-- Live Knowledge Graph Global Telemetry -->
+      <div class="card" style="margin-bottom: 1.5rem;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">
+              <span>Knowledge Graph Live Telemetry</span>
+              <span class="metric-scope-badge scope-live" style="position: static; margin-left: 0.5rem;">LIVE</span>
+            </h2>
+            <p class="card-subtitle">Real-time aggregate Neo4j node and relationship inventory (/api/v1/graph/stats)</p>
+          </div>
+          <button id="btn-refresh-graph-stats" class="btn btn-secondary btn-sm" aria-label="Refresh graph statistics">
+            Refresh Stats
+          </button>
+        </div>
+
+        <!-- Loading State -->
+        <div id="graph-stats-loading" role="status" aria-live="polite" style="padding: 1rem; text-align: center; color: var(--text-secondary); display: none;">
+          <span class="spinner"></span> Querying live Neo4j graph inventory...
+        </div>
+
+        <!-- Error / Unauthorized State -->
+        <div id="graph-stats-error" class="hidden" role="alert" aria-live="assertive" style="padding: 0.75rem 1rem; background: rgba(244, 63, 94, 0.1); border: 1px solid var(--accent-rose); border-radius: var(--radius-sm); color: var(--accent-rose); font-size: 0.85rem;">
+          <span id="graph-stats-error-msg">Failed to retrieve graph statistics.</span>
+          <button id="btn-retry-graph-stats" class="btn btn-secondary btn-sm" style="margin-left: 1rem;" aria-label="Retry loading graph statistics">Retry</button>
+        </div>
+
+        <!-- Empty State Banner -->
+        <div id="graph-stats-empty" class="hidden" role="status" aria-live="polite" style="padding: 0.75rem 1rem; background: rgba(245, 158, 11, 0.1); border: 1px solid var(--accent-amber); border-radius: var(--radius-sm); color: var(--accent-amber); font-size: 0.85rem;">
+          Knowledge Graph is currently empty (0 nodes, 0 relationships). Ingest clinical documents via Workbench or Batch Monitor to populate Neo4j.
+        </div>
+
+        <!-- Stats Grid -->
+        <div id="graph-stats-grid" class="grid-4">
+          <div class="metric-card" style="background: var(--bg-surface);">
+            <div class="metric-value" id="graph-stat-nodes">--</div>
+            <div class="metric-label">Total Graph Nodes</div>
+            <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Document + Entity nodes</div>
+          </div>
+          <div class="metric-card" style="background: var(--bg-surface);">
+            <div class="metric-value" id="graph-stat-edges">--</div>
+            <div class="metric-label">Total Relationships</div>
+            <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Semantic predicate links</div>
+          </div>
+          <div class="metric-card" style="background: var(--bg-surface);">
+            <div class="metric-value" id="graph-stat-entities">--</div>
+            <div class="metric-label">Canonical Entities</div>
+            <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Resolved medical concepts</div>
+          </div>
+          <div class="metric-card" style="background: var(--bg-surface);">
+            <div class="metric-value" id="graph-stat-quarantine" style="color: var(--accent-amber);">--</div>
+            <div class="metric-label">Pending Quarantine</div>
+            <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Isolated safety records</div>
+          </div>
+        </div>
+
+        <!-- Metadata Status Footer -->
+        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; color: var(--text-secondary); border-top: 1px solid var(--border-subtle); padding-top: 0.5rem; margin-top: 0.25rem;">
+          <div>Database Status: <span id="graph-stat-db-status" class="badge badge-emerald">ONLINE</span></div>
+          <div>Last Synchronized: <span id="graph-stat-timestamp">--</span></div>
+        </div>
+      </div>
+
+      <!-- Immutable Clinical Audit Trail Viewer -->
+      <div class="card" style="margin-bottom: 1.5rem;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">
+              <span>Immutable Clinical Audit Trail</span>
+              <span class="metric-scope-badge scope-live" style="position: static; margin-left: 0.5rem;">LIVE</span>
+            </h2>
+            <p class="card-subtitle">Cryptographically verified compliance and provenance event records (/api/v1/audit/records)</p>
+          </div>
+          <div style="display: flex; gap: 0.5rem; align-items: center;">
+            <label for="audit-filter-action" class="sr-only">Filter by audit action</label>
+            <select id="audit-filter-action" class="form-input" style="font-size: 0.75rem; padding: 4px 8px; width: auto;" aria-label="Filter by audit action">
+              <option value="">All Actions</option>
+              <option value="DEMO_ACT1_SUCCESS">DEMO_ACT1_SUCCESS</option>
+              <option value="PIPELINE_EXECUTION">PIPELINE_EXECUTION</option>
+              <option value="QUARANTINE_REVIEW_APPROVED">QUARANTINE_REVIEW_APPROVED</option>
+              <option value="QUARANTINE_REVIEW_REJECTED">QUARANTINE_REVIEW_REJECTED</option>
+            </select>
+            <label for="audit-filter-doc" class="sr-only">Filter by document ID</label>
+            <input type="text" id="audit-filter-doc" class="form-input" placeholder="Filter Document ID..." style="font-size: 0.75rem; padding: 4px 8px; width: 140px;" aria-label="Filter audit by document ID">
+            <button id="btn-refresh-audit" class="btn btn-secondary btn-sm" aria-label="Refresh audit trail">
+              Refresh Audit
+            </button>
+          </div>
+        </div>
+
+        <!-- Loading State -->
+        <div id="audit-loading" role="status" aria-live="polite" style="padding: 1rem; text-align: center; color: var(--text-secondary); display: none;">
+          <span class="spinner"></span> Querying immutable audit records...
+        </div>
+
+        <!-- Error / Unauthorized State -->
+        <div id="audit-error" class="hidden" role="alert" aria-live="assertive" style="padding: 0.75rem 1rem; background: rgba(244, 63, 94, 0.1); border: 1px solid var(--accent-rose); border-radius: var(--radius-sm); color: var(--accent-rose); font-size: 0.85rem;">
+          <span id="audit-error-msg">Failed to retrieve audit records.</span>
+          <button id="btn-retry-audit" class="btn btn-secondary btn-sm" style="margin-left: 1rem;" aria-label="Retry loading audit records">Retry</button>
+        </div>
+
+        <!-- Empty State -->
+        <div id="audit-empty" class="hidden empty-state">
+          <div class="empty-state-title">No Audit Records Found</div>
+          <div class="empty-state-description">No audit records found matching current criteria.</div>
+        </div>
+
+        <!-- Table Responsive -->
+        <div class="table-responsive" id="audit-table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 140px;">Event ID</th>
+                <th style="width: 170px;">Timestamp (UTC)</th>
+                <th style="width: 190px;">Action</th>
+                <th style="width: 130px;">Document ID</th>
+                <th style="width: 130px;">Principal / Actor</th>
+                <th style="width: 120px;">Role</th>
+                <th>Sanitized Details (Zero PHI)</th>
+              </tr>
+            </thead>
+            <tbody id="audit-records-tbody">
+              <!-- Dynamically populated via app.js -->
+            </tbody>
+          </table>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; color: var(--text-muted); margin-top: 0.25rem;">
+          <div>Displaying up to <span id="audit-total-shown">0</span> records (Audit Trail limit: 50). Note: Pagination offset is a documented backend gap.</div>
+          <div style="font-style: italic;">All events cryptographically signed and stored in immutable append-only trail.</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Pipeline Stage Breakdown -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Execution Profile Breakdown</h2>
+              <p class="card-subtitle">Stage-by-stage latency distribution from 2,000-cohort offline profiling benchmark</p>
+            </div>
+            <span class="metric-scope-badge scope-historical" style="position: static;">HISTORICAL PROFILE</span>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 1rem; font-size: 0.85rem;">
+            <div>
+              <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                <span>1. Preprocessing & Safe Harbor De-ID (t_deid)</span>
+                <strong id="bar-val-deid">mean ~0.36 ms (p50: 0.27 ms)</strong>
+              </div>
+              <div style="height: 6px; background: var(--bg-elevated); border-radius: 3px; overflow: hidden;">
+                <div style="width: 5%; height: 100%; background: var(--accent-cyan);"></div>
+              </div>
+            </div>
+
+            <div>
+              <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                <span>2. Medical Concept Extraction (Student C - t_inference)</span>
+                <strong id="bar-val-extract">mean ~0.13 ms (p50: 0.06 ms)</strong>
+              </div>
+              <div style="height: 6px; background: var(--bg-elevated); border-radius: 3px; overflow: hidden;">
+                <div style="width: 15%; height: 100%; background: var(--accent-purple);"></div>
+              </div>
+            </div>
+
+            <div>
+              <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                <span>3. Multi-Specialty Entity Resolution (FAISS + Levenshtein - t_resolution)</span>
+                <strong id="bar-val-resolve">mean ~1.86 ms (p50: 1.12 ms)</strong>
+              </div>
+              <div style="height: 6px; background: var(--bg-elevated); border-radius: 3px; overflow: hidden;">
+                <div style="width: 35%; height: 100%; background: var(--accent-amber);"></div>
+              </div>
+            </div>
+
+            <div>
+              <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                <span>4. Graph Ingestion & Invariant Check (Neo4j Sink - t_neo4j_sink)</span>
+                <strong id="bar-val-ingest">mean ~4.89 ms (p50: 3.65 ms)</strong>
+              </div>
+              <div style="height: 6px; background: var(--bg-elevated); border-radius: 3px; overflow: hidden;">
+                <div style="width: 45%; height: 100%; background: var(--accent-emerald);"></div>
+              </div>
+            </div>
+          </div>
+
+          <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.75rem; font-style: italic; border-top: 1px solid var(--border-subtle); padding-top: 0.5rem;">
+            These values are from a frozen R4-05 benchmark and do not represent current runtime performance.
+          </div>
+        </div>
+
+        <!-- System Infrastructure Health & Connectivity -->
+        <div class="card" id="system-health-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">
+                <span>System Infrastructure Health</span>
+                <span class="metric-scope-badge scope-live" style="position: static; margin-left: 0.5rem;">LIVE</span>
+              </h2>
+              <p class="card-subtitle">Real-time probe of API, Neo4j, Redis and background daemon availability</p>
+            </div>
+            <button id="btn-refresh-system-health" class="btn btn-secondary btn-sm" aria-label="Refresh system health">
+              Refresh Health
+            </button>
+          </div>
+
+          <!-- Loading state -->
+          <div id="system-health-loading" role="status" aria-live="polite" style="padding: 0.5rem; text-align: center; color: var(--text-secondary); display: none;">
+            <span class="spinner"></span> Checking infrastructure components...
+          </div>
+
+          <!-- Error / Unreachable Banner -->
+          <div id="system-health-error" class="hidden" role="alert" aria-live="assertive" style="padding: 0.75rem 1rem; background: rgba(244, 63, 94, 0.1); border: 1px solid var(--accent-rose); border-radius: var(--radius-sm); color: var(--accent-rose); font-size: 0.85rem;">
+            <span id="system-health-error-msg">Failed to query /health/ready probe.</span>
+            <button id="btn-retry-system-health" class="btn btn-secondary btn-sm" style="margin-left: 1rem;" aria-label="Retry querying health probe">Retry</button>
+          </div>
+
+          <div id="system-health-container" aria-live="polite" style="display: flex; flex-direction: column; gap: 0.75rem; font-size: 0.82rem;">
+            <!-- API Server -->
+            <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-subtle);">
+              <div>
+                <span style="font-weight: 600; color: var(--text-primary);">FastAPI Server Engine</span>
+                <div style="font-size: 0.7rem; color: var(--text-muted);">Liveness probe (/health/live)</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span class="metric-scope-badge scope-live" style="position: static;">LIVE</span>
+                <span id="health-status-api" class="badge badge-emerald">CHECKING...</span>
+              </div>
+            </div>
+
+            <!-- Neo4j Graph DB -->
+            <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-subtle);">
+              <div>
+                <span style="font-weight: 600; color: var(--text-primary);">Neo4j Graph Database</span>
+                <div style="font-size: 0.7rem; color: var(--text-muted);">Readiness probe &amp; connectivity verification</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span class="metric-scope-badge scope-live" style="position: static;">LIVE</span>
+                <span id="health-status-neo4j" class="badge badge-emerald">CHECKING...</span>
+              </div>
+            </div>
+
+            <!-- Redis Cache Store -->
+            <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-subtle);">
+              <div>
+                <span style="font-weight: 600; color: var(--text-primary);">Redis Cache &amp; State Store</span>
+                <div style="font-size: 0.7rem; color: var(--text-muted);">Readiness probe &amp; PING round-trip latency</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span class="metric-scope-badge scope-live" style="position: static;">LIVE</span>
+                <span id="health-status-redis" class="badge badge-emerald">CHECKING...</span>
+              </div>
+            </div>
+
+            <!-- Task Worker Daemon (Unexposed) -->
+            <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-subtle);">
+              <div>
+                <span style="font-weight: 600; color: var(--text-primary);">Async Background Task Worker</span>
+                <div style="font-size: 0.7rem; color: var(--text-muted);">Worker process health &amp; heartbeat</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span class="metric-scope-badge scope-unavailable" style="position: static;">UNAVAILABLE</span>
+                <span id="health-status-worker" class="badge badge-amber" title="Worker heartbeat is not exposed via REST API">Not Exposed by API</span>
+              </div>
+            </div>
+
+            <!-- Queue Depth & DLQ (Unexposed) -->
+            <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-subtle);">
+              <div>
+                <span style="font-weight: 600; color: var(--text-primary);">Async Queue Depth &amp; DLQ</span>
+                <div style="font-size: 0.7rem; color: var(--text-muted);">Redis task backlog &amp; dead-letter queue metrics</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span class="metric-scope-badge scope-unavailable" style="position: static;">UNAVAILABLE</span>
+                <span id="health-status-queue" class="badge badge-amber" title="Queue depth endpoint is not exposed by backend API">Not Exposed by API</span>
+              </div>
+            </div>
+
+            <!-- Runtime Latency (Unexposed) -->
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div>
+                <span style="font-weight: 600; color: var(--text-primary);">Server-Wide Runtime Latency</span>
+                <div style="font-size: 0.7rem; color: var(--text-muted);">Global multi-tenant p50/p95 request metrics</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span class="metric-scope-badge scope-unavailable" style="position: static;">UNAVAILABLE</span>
+                <span id="health-status-latency" class="badge badge-amber" title="Runtime request latency telemetry is not exposed by API">Not Exposed by API</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Metadata Status Footer -->
+          <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; color: var(--text-secondary); border-top: 1px solid var(--border-subtle); padding-top: 0.5rem; margin-top: 0.25rem;">
+            <div>Overall Readiness: <span id="health-overall-readiness" class="badge badge-emerald">CHECKING...</span></div>
+            <div>Last Probed: <span id="system-health-timestamp">--</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Toast Notification Container -->
+  <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true" role="region" aria-label="Notifications"></div>
+
+  <!-- Main ES6 Application Logic -->
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -85,11 +85,13 @@ def record(
     text: str = "The patient has flu and cough.",
     target: GraphIR | None = None,
 ) -> RobustTrainingRecord:
+    is_ood = family in ("lexical_ood", "domain_shift")
     return RobustTrainingRecord(
         sample_id=sample_id,
         source_sample_id=sample_id,
-        source_dataset_id="r3_hard_dataset_v1",
+        source_dataset_id="r3_ood_evaluation_v1" if is_ood else "r3_hard_dataset_v1",
         source_family=family,
+        shift_family=family if is_ood else None,
         difficulty_tags=("clean",) if family == "base_clean" else ("typo",),
         text=text,
         gold_graph=target or graph(sample_id),
@@ -361,10 +363,19 @@ def test_training_data_record_preserves_gold_graph_and_provenance():
 def test_text_only_and_ontology_aware_share_mixture_hash_in_dry_run(tmp_path):
     text = load_training_config(TEXT_CONFIG)
     ontology = load_training_config(ONTOLOGY_CONFIG)
+    smoke_file = tmp_path / "r3_06_smoke.jsonl"
+    counts = {"base_clean": 5, "hard_noisy": 5, "lexical_ood": 4, "domain_shift": 6}
+    sample_idx = 0
+    with smoke_file.open("w", encoding="utf-8") as f:
+        for family, count in counts.items():
+            for _ in range(count):
+                r = record(f"sample-{sample_idx}", family=family)
+                f.write(r.model_dump_json() + "\n")
+                sample_idx += 1
     text_result = validate_dry_run(
         config=text,
         config_path=TEXT_CONFIG,
-        train_data=Path("/tmp/r3_06_smoke.jsonl"),
+        train_data=smoke_file,
         mixture_config_path=MIXTURE_CONFIG,
         output_dir=tmp_path / "text",
         resume=False,
@@ -372,7 +383,7 @@ def test_text_only_and_ontology_aware_share_mixture_hash_in_dry_run(tmp_path):
     ontology_result = validate_dry_run(
         config=ontology,
         config_path=ONTOLOGY_CONFIG,
-        train_data=Path("/tmp/r3_06_smoke.jsonl"),
+        train_data=smoke_file,
         mixture_config_path=MIXTURE_CONFIG,
         output_dir=tmp_path / "ontology",
         resume=False,

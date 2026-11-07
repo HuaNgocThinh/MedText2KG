@@ -1,0 +1,2076 @@
+[
+  {
+    "canonical_id": "SNOMED:195967001",
+    "preferred_label": "Asthma",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "asthma",
+      "bronchial asthma",
+      "chronic asthma",
+      "hyperreactive airway disease"
+    ],
+    "description": "Chronic inflammatory disease of the airways causing wheezing and dyspnea"
+  },
+  {
+    "canonical_id": "SNOMED:233604007",
+    "preferred_label": "Pneumonia",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "pneumonia",
+      "lung infection",
+      "bronchopneumonia",
+      "lobar pneumonia",
+      "pneumonitis"
+    ],
+    "description": "Infection that inflames air sacs in one or both lungs with exudate"
+  },
+  {
+    "canonical_id": "SNOMED:13645005",
+    "preferred_label": "Chronic Obstructive Pulmonary Disease",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "copd",
+      "chronic obstructive lung disease",
+      "chronic bronchitis and emphysema"
+    ],
+    "description": "Progressive lung disease causing breathing difficulty and airflow obstruction"
+  },
+  {
+    "canonical_id": "SNOMED:32398004",
+    "preferred_label": "Bronchitis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "bronchitis",
+      "acute bronchitis",
+      "chest cold",
+      "bronchial inflammation",
+      "tracheobronchitis"
+    ],
+    "description": "Inflammation of the lining of bronchial tubes with coughing and mucus"
+  },
+  {
+    "canonical_id": "SNOMED:82272006",
+    "preferred_label": "Cold",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "cold",
+      "common cold",
+      "acute coryza",
+      "head cold",
+      "rhinopharyngitis",
+      "upper respiratory infection"
+    ],
+    "description": "Viral infectious disease of the upper respiratory tract primarily affecting the nose"
+  },
+  {
+    "canonical_id": "SNOMED:56717001",
+    "preferred_label": "Tuberculosis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "tuberculosis",
+      "tb",
+      "pulmonary tuberculosis",
+      "mycobacterial lung disease"
+    ],
+    "description": "Infectious bacterial disease caused by Mycobacterium tuberculosis"
+  },
+  {
+    "canonical_id": "SNOMED:12295008",
+    "preferred_label": "Bronchiectasis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "bronchiectasis",
+      "chronic bronchiectasis",
+      "abnormal bronchial dilation"
+    ],
+    "description": "Condition where the airways become abnormally dilated and chronically infected"
+  },
+  {
+    "canonical_id": "SNOMED:60046008",
+    "preferred_label": "Pleural Effusion",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "pleural effusion",
+      "fluid around lungs",
+      "pleural fluid accumulation",
+      "hydrothorax"
+    ],
+    "description": "Excess fluid that accumulates in the pleural cavity surrounding the lungs"
+  },
+  {
+    "canonical_id": "SNOMED:363358000",
+    "preferred_label": "Lung Cancer",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "lung cancer",
+      "pulmonary neoplasm",
+      "carcinoma of lung",
+      "bronchogenic carcinoma"
+    ],
+    "description": "Malignant lung tumor characterized by uncontrolled cell growth in lung tissues"
+  },
+  {
+    "canonical_id": "SNOMED:59282003",
+    "preferred_label": "Pulmonary Embolism",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "pulmonary embolism",
+      "pulmonary thromboembolism",
+      "pe",
+      "lung blood clot"
+    ],
+    "description": "Blockage in one of the pulmonary arteries in the lungs by a thrombus"
+  },
+  {
+    "canonical_id": "SNOMED:36118008",
+    "preferred_label": "Pneumothorax",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "pneumothorax",
+      "collapsed lung",
+      "pleural air leak",
+      "intrapleural air"
+    ],
+    "description": "Presence of air or gas in the pleural cavity resulting in lung collapse"
+  },
+  {
+    "canonical_id": "SNOMED:73430006",
+    "preferred_label": "Sleep Apnea",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "sleep apnea",
+      "obstructive sleep apnea",
+      "osa",
+      "hypopnea syndrome"
+    ],
+    "description": "Sleep disorder characterized by repeated pauses in breathing during sleep"
+  },
+  {
+    "canonical_id": "SNOMED:51615001",
+    "preferred_label": "Pulmonary Fibrosis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "pulmonary fibrosis",
+      "idiopathic pulmonary fibrosis",
+      "ipf",
+      "lung tissue scarring"
+    ],
+    "description": "Respiratory disease in which scars are formed in lung tissues"
+  },
+  {
+    "canonical_id": "SNOMED:386667000",
+    "preferred_label": "Laryngitis",
+    "specialty": "Respiratory",
+    "category": "Disease",
+    "aliases": [
+      "laryngitis",
+      "acute laryngitis",
+      "vocal cord inflammation",
+      "hoarseness"
+    ],
+    "description": "Inflammation of the larynx typically causing hoarseness or loss of voice"
+  },
+  {
+    "canonical_id": "SNOMED:267036007",
+    "preferred_label": "Shortness of breath",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "shortness of breath",
+      "dyspnea",
+      "breathlessness",
+      "labored breathing",
+      "difficulty breathing",
+      "sob"
+    ],
+    "description": "Subjective feeling of difficult, uncomfortable, or labored breathing"
+  },
+  {
+    "canonical_id": "SNOMED:49727002",
+    "preferred_label": "Cough",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "cough",
+      "tussis",
+      "coughing",
+      "dry cough",
+      "productive cough",
+      "chronic cough"
+    ],
+    "description": "Sudden, repetitive reflex that helps to clear the large breathing passages"
+  },
+  {
+    "canonical_id": "SNOMED:162397003",
+    "preferred_label": "Sore throat",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "sore throat",
+      "pharyngitis",
+      "throat pain",
+      "scratchy throat",
+      "raw throat",
+      "painful swallowing"
+    ],
+    "description": "Pain, scratchiness, or irritation of the throat that often worsens when swallowing"
+  },
+  {
+    "canonical_id": "SNOMED:64531003",
+    "preferred_label": "Runny nose",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "runny nose",
+      "rhinorrhea",
+      "nasal discharge",
+      "runny nostrils",
+      "coryza",
+      "nasal drip"
+    ],
+    "description": "Excess drainage produced by nasal tissues ranging from clear fluid to thick mucus"
+  },
+  {
+    "canonical_id": "SNOMED:66857006",
+    "preferred_label": "Hemoptysis",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "hemoptysis",
+      "coughing up blood",
+      "blood-tinged sputum",
+      "pulmonary bleeding"
+    ],
+    "description": "Coughing up of blood or blood-stained mucus from the bronchi or lungs"
+  },
+  {
+    "canonical_id": "SNOMED:56018004",
+    "preferred_label": "Wheezing",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "wheezing",
+      "wheeze",
+      "whistling breath sound",
+      "expiratory sibilant rhonchi"
+    ],
+    "description": "High-pitched whistling sound made while breathing due to narrowed airways"
+  },
+  {
+    "canonical_id": "SNOMED:248595008",
+    "preferred_label": "Chest Tightness",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "chest tightness",
+      "tight chest sensation",
+      "constriction of chest",
+      "chest pressure sensation"
+    ],
+    "description": "Sensation of constriction, pressure, or band-like tightness around the chest"
+  },
+  {
+    "canonical_id": "SNOMED:289133003",
+    "preferred_label": "Sputum Production",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "sputum production",
+      "phlegm",
+      "productive expectoration",
+      "mucus expectoration"
+    ],
+    "description": "Matter expectorated from the respiratory tract, such as mucus or phlegm"
+  },
+  {
+    "canonical_id": "SNOMED:70407001",
+    "preferred_label": "Stridor",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "stridor",
+      "inspiratory stridor",
+      "high pitched airway sound",
+      "laryngeal stridor"
+    ],
+    "description": "High-pitched, wheezing sound caused by disrupted airflow in the upper trachea"
+  },
+  {
+    "canonical_id": "SNOMED:271823003",
+    "preferred_label": "Tachypnea",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "tachypnea",
+      "rapid breathing",
+      "elevated respiratory rate",
+      "hyperventilation"
+    ],
+    "description": "Abnormally rapid breathing rate typically exceeding 20 breaths per minute"
+  },
+  {
+    "canonical_id": "SNOMED:3415004",
+    "preferred_label": "Cyanosis",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "cyanosis",
+      "bluish skin discoloration",
+      "peripheral cyanosis",
+      "hypoxemic cyanosis"
+    ],
+    "description": "Bluish or purplish discoloration of the skin and mucous membranes due to low oxygen"
+  },
+  {
+    "canonical_id": "SNOMED:405737000",
+    "preferred_label": "Nasal Congestion",
+    "specialty": "Respiratory",
+    "category": "Symptom",
+    "aliases": [
+      "nasal congestion",
+      "stuffy nose",
+      "blocked nose",
+      "nasal obstruction"
+    ],
+    "description": "Blockage of the nasal passages usually due to inflamed membranes"
+  },
+  {
+    "canonical_id": "SNOMED:370847001",
+    "preferred_label": "Rest and fluids",
+    "specialty": "Respiratory",
+    "category": "Treatment",
+    "aliases": [
+      "rest and fluids",
+      "fluid intake and bed rest",
+      "rest and hydration",
+      "oral fluids and rest",
+      "conservative rest"
+    ],
+    "description": "Conservative supportive care involving adequate bed rest and oral fluid hydration"
+  },
+  {
+    "canonical_id": "SNOMED:32485007",
+    "preferred_label": "Hospitalization and medication",
+    "specialty": "Respiratory",
+    "category": "Treatment",
+    "aliases": [
+      "hospitalization and medication",
+      "inpatient care and medication",
+      "hospital admission and intravenous therapy",
+      "inpatient pharmacotherapy"
+    ],
+    "description": "Inpatient admission requiring continuous monitoring and parenteral medication"
+  },
+  {
+    "canonical_id": "SNOMED:372897005",
+    "preferred_label": "Albuterol",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "albuterol",
+      "salbutamol",
+      "ventolin",
+      "proair",
+      "short-acting beta agonist"
+    ],
+    "description": "Short-acting beta-2 adrenergic receptor agonist used for bronchospasm relief"
+  },
+  {
+    "canonical_id": "SNOMED:372898000",
+    "preferred_label": "Fluticasone",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "fluticasone",
+      "flovent",
+      "flonase",
+      "inhaled corticosteroid fluticasone"
+    ],
+    "description": "Potent glucocorticoid used topically and inhaled to reduce airway inflammation"
+  },
+  {
+    "canonical_id": "SNOMED:372899008",
+    "preferred_label": "Ipratropium",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "ipratropium",
+      "atrovent",
+      "anticholinergic bronchodilator",
+      "ipratropium bromide"
+    ],
+    "description": "Short-acting anticholinergic bronchodilator used for asthma and COPD management"
+  },
+  {
+    "canonical_id": "SNOMED:372900003",
+    "preferred_label": "Budesonide",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "budesonide",
+      "pulmicort",
+      "rhinocort",
+      "inhaled budesonide"
+    ],
+    "description": "Inhaled anti-inflammatory corticosteroid for long-term asthma control"
+  },
+  {
+    "canonical_id": "SNOMED:372901004",
+    "preferred_label": "Montelukast",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "montelukast",
+      "singulair",
+      "leukotriene receptor antagonist"
+    ],
+    "description": "Oral leukotriene receptor antagonist for maintenance therapy of asthma"
+  },
+  {
+    "canonical_id": "SNOMED:386864001-P",
+    "preferred_label": "Prednisolone",
+    "specialty": "Respiratory",
+    "category": "Drug",
+    "aliases": [
+      "prednisolone",
+      "prednisone",
+      "oral steroid",
+      "millipred",
+      "corticosteroid tablet"
+    ],
+    "description": "Synthetic glucocorticoid corticosteroid with substantial immunosuppressive potency"
+  },
+  {
+    "canonical_id": "SNOMED:399208008",
+    "preferred_label": "Chest X-Ray",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "chest x-ray",
+      "cxr",
+      "chest radiograph",
+      "thoracic roentgenogram",
+      "roentgenography"
+    ],
+    "description": "Projection radiograph of the chest used to diagnose conditions affecting the thoracic cavity"
+  },
+  {
+    "canonical_id": "SNOMED:127783003",
+    "preferred_label": "Spirometry",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "spirometry",
+      "pulmonary function test",
+      "pft",
+      "lung volume measurement"
+    ],
+    "description": "Most common pulmonary function test measuring airflow and lung volumes over time"
+  },
+  {
+    "canonical_id": "SNOMED:104177005",
+    "preferred_label": "Arterial Blood Gas",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "arterial blood gas",
+      "abg",
+      "blood gas analysis",
+      "blood gas tension"
+    ],
+    "description": "Test measuring amounts of arterial oxygen and carbon dioxide and blood pH"
+  },
+  {
+    "canonical_id": "SNOMED:113091000",
+    "preferred_label": "Bronchoscopy",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "bronchoscopy",
+      "fiberoptic bronchoscopy",
+      "endoscopic airway examination"
+    ],
+    "description": "Endoscopic visual examination of the interior of the tracheobronchial tree"
+  },
+  {
+    "canonical_id": "SNOMED:169069000",
+    "preferred_label": "CT Chest",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "ct chest",
+      "chest computed tomography",
+      "thoracic ct scan",
+      "hrct chest"
+    ],
+    "description": "Cross-sectional computed tomography scan of the thorax for high-resolution imaging"
+  },
+  {
+    "canonical_id": "SNOMED:252472004",
+    "preferred_label": "Peak Flow Measurement",
+    "specialty": "Respiratory",
+    "category": "Test",
+    "aliases": [
+      "peak flow measurement",
+      "pef",
+      "peak expiratory flow rate",
+      "spirometric peak flow"
+    ],
+    "description": "Measurement of maximum speed of expiration to monitor asthma exacerbations"
+  },
+  {
+    "canonical_id": "SNOMED:235595009",
+    "preferred_label": "Gastroesophageal Reflux Disease",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "gastroesophageal reflux disease",
+      "gerd",
+      "acid reflux",
+      "reflux esophagitis"
+    ],
+    "description": "Chronic condition where stomach acid flows back into the esophagus irritating its lining"
+  },
+  {
+    "canonical_id": "SNOMED:13200003",
+    "preferred_label": "Peptic Ulcer Disease",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "peptic ulcer disease",
+      "pud",
+      "gastric ulcer",
+      "duodenal ulcer",
+      "stomach ulcer"
+    ],
+    "description": "Sores that develop on the inside lining of the stomach and upper portion of small intestine"
+  },
+  {
+    "canonical_id": "SNOMED:396332003",
+    "preferred_label": "Gastritis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "gastritis",
+      "acute gastritis",
+      "chronic gastritis",
+      "stomach inflammation"
+    ],
+    "description": "Inflammation, irritation, or erosion of the lining of the stomach"
+  },
+  {
+    "canonical_id": "SNOMED:19943007",
+    "preferred_label": "Cirrhosis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "cirrhosis",
+      "hepatic cirrhosis",
+      "liver cirrhosis",
+      "end-stage liver disease"
+    ],
+    "description": "Late stage of scarring of the liver caused by many forms of liver diseases and conditions"
+  },
+  {
+    "canonical_id": "SNOMED:66071002",
+    "preferred_label": "Hepatitis B",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "hepatitis b",
+      "hbv",
+      "viral hepatitis b",
+      "chronic hepatitis b"
+    ],
+    "description": "Serious liver infection caused by the hepatitis B virus"
+  },
+  {
+    "canonical_id": "SNOMED:75694006",
+    "preferred_label": "Acute Pancreatitis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "acute pancreatitis",
+      "pancreatic inflammation",
+      "pancreatitis"
+    ],
+    "description": "Sudden inflammation of the pancreas that may be mild or life-threatening"
+  },
+  {
+    "canonical_id": "SNOMED:74400008",
+    "preferred_label": "Appendicitis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "appendicitis",
+      "acute appendicitis",
+      "appendiceal inflammation"
+    ],
+    "description": "Inflammation of the appendix typically causing lower right quadrant abdominal pain"
+  },
+  {
+    "canonical_id": "SNOMED:235919008",
+    "preferred_label": "Cholelithiasis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "cholelithiasis",
+      "gallstones",
+      "gallbladder stones",
+      "biliary calculi"
+    ],
+    "description": "Hardened deposits of digestive fluid that can form in the gallbladder"
+  },
+  {
+    "canonical_id": "SNOMED:10743008",
+    "preferred_label": "Irritable Bowel Syndrome",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "irritable bowel syndrome",
+      "ibs",
+      "spastic colon",
+      "mucous colitis"
+    ],
+    "description": "Common gastrointestinal disorder that affects the large intestine causing cramps and gas"
+  },
+  {
+    "canonical_id": "SNOMED:197321007",
+    "preferred_label": "Non-alcoholic Fatty Liver Disease",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "non-alcoholic fatty liver disease",
+      "nafld",
+      "hepatic steatosis",
+      "fatty liver"
+    ],
+    "description": "Umbrella term for liver conditions affecting people who drink little to no alcohol"
+  },
+  {
+    "canonical_id": "SNOMED:64766004",
+    "preferred_label": "Ulcerative Colitis",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "ulcerative colitis",
+      "uc",
+      "inflammatory bowel disease uc"
+    ],
+    "description": "Inflammatory bowel disease that causes long-lasting inflammation and ulcers in digestive tract"
+  },
+  {
+    "canonical_id": "SNOMED:34000006",
+    "preferred_label": "Crohn Disease",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "crohn disease",
+      "regional enteritis",
+      "crohns colitis",
+      "ibd crohn"
+    ],
+    "description": "Type of inflammatory bowel disease causing inflammation of the digestive tract lining"
+  },
+  {
+    "canonical_id": "SNOMED:50711007",
+    "preferred_label": "Hepatitis C",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "hepatitis c",
+      "hcv",
+      "viral hepatitis c",
+      "chronic hepatitis c"
+    ],
+    "description": "Viral infection that causes liver inflammation, sometimes leading to serious liver damage"
+  },
+  {
+    "canonical_id": "SNOMED:396331005",
+    "preferred_label": "Celiac Disease",
+    "specialty": "Gastrointestinal",
+    "category": "Disease",
+    "aliases": [
+      "celiac disease",
+      "gluten enteropathy",
+      "celiac sprue",
+      "gluten intolerance"
+    ],
+    "description": "Immune reaction to eating gluten, a protein found in wheat, barley and rye"
+  },
+  {
+    "canonical_id": "SNOMED:21522001",
+    "preferred_label": "Abdominal Pain",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "abdominal pain",
+      "stomach ache",
+      "belly pain",
+      "abdominal cramp",
+      "epigastric pain"
+    ],
+    "description": "Discomfort or pain felt anywhere in the region between the chest and groin"
+  },
+  {
+    "canonical_id": "SNOMED:698065002",
+    "preferred_label": "Heartburn",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "heartburn",
+      "pyrosis",
+      "acid indigestion",
+      "substernal burning"
+    ],
+    "description": "Burning feeling in the chest caused by stomach acid regurgitating into the esophagus"
+  },
+  {
+    "canonical_id": "SNOMED:422587007-N",
+    "preferred_label": "Nausea",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "nausea",
+      "queasiness",
+      "upset stomach",
+      "sickness to stomach"
+    ],
+    "description": "Sensation of unease and discomfort in the upper stomach with an urge to vomit"
+  },
+  {
+    "canonical_id": "SNOMED:422400008",
+    "preferred_label": "Vomiting",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "vomiting",
+      "emesis",
+      "throwing up",
+      "regurgitation of stomach contents"
+    ],
+    "description": "Involuntary, forceful expulsion of the contents of stomach through the mouth"
+  },
+  {
+    "canonical_id": "SNOMED:62315008",
+    "preferred_label": "Diarrhea",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "diarrhea",
+      "loose stools",
+      "watery stools",
+      "frequent bowel movements"
+    ],
+    "description": "Condition of having at least three loose, liquid, or watery bowel movements each day"
+  },
+  {
+    "canonical_id": "SNOMED:14760008",
+    "preferred_label": "Constipation",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "constipation",
+      "infrequent bowel movement",
+      "hard stools",
+      "dyschezia"
+    ],
+    "description": "Bowel dysfunction characterized by infrequent stools or difficulty with elimination"
+  },
+  {
+    "canonical_id": "SNOMED:18165001",
+    "preferred_label": "Jaundice",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "jaundice",
+      "icterus",
+      "yellowing of skin",
+      "hyperbilirubinemia"
+    ],
+    "description": "Yellowish pigmentation of the skin and the whites of the eyes caused by high bilirubin"
+  },
+  {
+    "canonical_id": "SNOMED:54586004",
+    "preferred_label": "Dyspepsia",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "dyspepsia",
+      "indigestion",
+      "impaired digestion",
+      "bloating after meals"
+    ],
+    "description": "Condition of impaired digestion characterized by upper abdominal fullness and discomfort"
+  },
+  {
+    "canonical_id": "SNOMED:46329007",
+    "preferred_label": "Hematemesis",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "hematemesis",
+      "vomiting blood",
+      "coffee ground emesis",
+      "gastric hemorrhage"
+    ],
+    "description": "Vomiting of blood indicating bleeding from the upper gastrointestinal tract"
+  },
+  {
+    "canonical_id": "SNOMED:2901004",
+    "preferred_label": "Melena",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "melena",
+      "black tarry stools",
+      "upper gastrointestinal bleeding",
+      "altered blood in stool"
+    ],
+    "description": "Dark, tarry feces associated with upper gastrointestinal bleeding"
+  },
+  {
+    "canonical_id": "SNOMED:248490000",
+    "preferred_label": "Abdominal Bloating",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "abdominal bloating",
+      "gaseous distension",
+      "tympanites",
+      "belly fullness"
+    ],
+    "description": "Abnormal general swelling or increase in diameter of the abdominal area"
+  },
+  {
+    "canonical_id": "SNOMED:249497008",
+    "preferred_label": "Anorexia",
+    "specialty": "Gastrointestinal",
+    "category": "Symptom",
+    "aliases": [
+      "anorexia",
+      "loss of appetite",
+      "poor oral intake",
+      "hyporexia"
+    ],
+    "description": "Decreased appetite or aversion to food resulting in reduced caloric intake"
+  },
+  {
+    "canonical_id": "SNOMED:387458008",
+    "preferred_label": "Omeprazole",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "omeprazole",
+      "prilosec",
+      "proton pump inhibitor omeprazole"
+    ],
+    "description": "Proton-pump inhibitor medication used in treatment of gastroesophageal reflux and ulcers"
+  },
+  {
+    "canonical_id": "SNOMED:387459000",
+    "preferred_label": "Esomeprazole",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "esomeprazole",
+      "nexium",
+      "s-omeprazole"
+    ],
+    "description": "Proton pump inhibitor reducing gastric acid secretion for reflux treatment"
+  },
+  {
+    "canonical_id": "SNOMED:387460005",
+    "preferred_label": "Pantoprazole",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "pantoprazole",
+      "protonix",
+      "iv pantoprazole"
+    ],
+    "description": "Proton pump inhibitor used for short-term treatment of erosive esophagitis"
+  },
+  {
+    "canonical_id": "SNOMED:387461001",
+    "preferred_label": "Famotidine",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "famotidine",
+      "pepcid",
+      "h2 receptor antagonist"
+    ],
+    "description": "Histamine H2 receptor antagonist that decreases stomach acid production"
+  },
+  {
+    "canonical_id": "SNOMED:387462008",
+    "preferred_label": "Metoclopramide",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "metoclopramide",
+      "reglan",
+      "prokinetic agent"
+    ],
+    "description": "Medication used mostly for stomach and esophageal problems as an antiemetic"
+  },
+  {
+    "canonical_id": "SNOMED:387463003",
+    "preferred_label": "Loperamide",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "loperamide",
+      "imodium",
+      "antidiarrheal loperamide"
+    ],
+    "description": "Medication used to decrease the frequency of diarrhea by slowing motility"
+  },
+  {
+    "canonical_id": "SNOMED:387464009",
+    "preferred_label": "Lactulose",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "lactulose",
+      "duphalac",
+      "osmotic laxative"
+    ],
+    "description": "Synthetic non-absorbable sugar used in the treatment of constipation and hepatic encephalopathy"
+  },
+  {
+    "canonical_id": "SNOMED:387465005",
+    "preferred_label": "Sucralfate",
+    "specialty": "Gastrointestinal",
+    "category": "Drug",
+    "aliases": [
+      "sucralfate",
+      "carafate",
+      "mucosal protectant"
+    ],
+    "description": "Medication used to treat active duodenal ulcers by forming an adherent protective barrier"
+  },
+  {
+    "canonical_id": "SNOMED:423827005",
+    "preferred_label": "Upper Endoscopy",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "upper endoscopy",
+      "esophagogastroduodenoscopy",
+      "egd",
+      "gastroscopy"
+    ],
+    "description": "Procedure that uses an endoscope to visually examine the upper GI tract"
+  },
+  {
+    "canonical_id": "SNOMED:73761001",
+    "preferred_label": "Colonoscopy",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "colonoscopy",
+      "lower gi endoscopy",
+      "colonic screening"
+    ],
+    "description": "Endoscopic examination of the large bowel and the distal part of small bowel"
+  },
+  {
+    "canonical_id": "SNOMED:45036003",
+    "preferred_label": "Abdominal Ultrasound",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "abdominal ultrasound",
+      "us abdomen",
+      "abdominal sonogram",
+      "sonography of abdomen"
+    ],
+    "description": "Diagnostic medical ultrasound used to visualize abdominal organs including liver and gallbladder"
+  },
+  {
+    "canonical_id": "SNOMED:26958001",
+    "preferred_label": "Liver Function Test",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "liver function test",
+      "lft",
+      "hepatic panel",
+      "ast alt bilirubin"
+    ],
+    "description": "Groups of clinical biochemistry laboratory blood assays designed to give information about liver state"
+  },
+  {
+    "canonical_id": "SNOMED:36814009",
+    "preferred_label": "Serum Amylase",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "serum amylase",
+      "pancreatic amylase",
+      "blood amylase level"
+    ],
+    "description": "Blood test that measures the amount of amylase in the body to detect pancreatitis"
+  },
+  {
+    "canonical_id": "SNOMED:443423000-L",
+    "preferred_label": "Lipase Assay",
+    "specialty": "Gastrointestinal",
+    "category": "Test",
+    "aliases": [
+      "lipase assay",
+      "serum lipase",
+      "pancreatic lipase test",
+      "blood lipase level"
+    ],
+    "description": "Blood test measuring the concentration of lipase, sensitive for pancreatic disorders"
+  },
+  {
+    "canonical_id": "SNOMED:59621000",
+    "preferred_label": "Essential Hypertension",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "essential hypertension",
+      "hypertension",
+      "high blood pressure",
+      "arterial hypertension",
+      "htn"
+    ],
+    "description": "Chronic high blood pressure that doesn't have a known secondary cause"
+  },
+  {
+    "canonical_id": "SNOMED:42343007",
+    "preferred_label": "Congestive Heart Failure",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "congestive heart failure",
+      "chf",
+      "heart failure",
+      "cardiac insufficiency"
+    ],
+    "description": "Chronic progressive condition that affects the pumping power of the heart muscle"
+  },
+  {
+    "canonical_id": "SNOMED:22298006",
+    "preferred_label": "Myocardial Infarction",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "myocardial infarction",
+      "heart attack",
+      "coronary thrombosis",
+      "acute coronary syndrome"
+    ],
+    "description": "Ischemia of the heart muscle causing cellular death due to blocked coronary flow"
+  },
+  {
+    "canonical_id": "SNOMED:49436004",
+    "preferred_label": "Atrial Fibrillation",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "atrial fibrillation",
+      "afib",
+      "a-fib",
+      "auricular fibrillation"
+    ],
+    "description": "Abnormal heart rhythm characterized by rapid and irregular beating of the atrial chambers"
+  },
+  {
+    "canonical_id": "SNOMED:53741008",
+    "preferred_label": "Coronary Artery Disease",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "coronary artery disease",
+      "cad",
+      "ischemic heart disease",
+      "atherosclerotic heart disease"
+    ],
+    "description": "Reduction of blood flow to the heart muscle due to build-up of plaque in arteries"
+  },
+  {
+    "canonical_id": "SNOMED:194828000",
+    "preferred_label": "Angina Pectoris",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "angina pectoris",
+      "angina",
+      "cardiac chest pain",
+      "ischemic chest pain"
+    ],
+    "description": "Chest pain or pressure, usually caused by insufficient blood flow to the heart muscle"
+  },
+  {
+    "canonical_id": "SNOMED:698247007",
+    "preferred_label": "Cardiac Arrhythmia",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "cardiac arrhythmia",
+      "irregular heartbeat",
+      "dysrhythmia",
+      "cardiac conduction disorder"
+    ],
+    "description": "Improper beating of the heart, whether irregular, too fast, or too slow"
+  },
+  {
+    "canonical_id": "SNOMED:60573004",
+    "preferred_label": "Aortic Stenosis",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "aortic stenosis",
+      "aortic valve stenosis",
+      "calcific aortic stenosis"
+    ],
+    "description": "Narrowing of the exit of the left ventricle where the aorta begins"
+  },
+  {
+    "canonical_id": "SNOMED:128053005",
+    "preferred_label": "Deep Vein Thrombosis",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "deep vein thrombosis",
+      "dvt",
+      "venous thromboembolism",
+      "deep venous thrombosis"
+    ],
+    "description": "Formation of a blood clot in a deep vein, predominantly in the legs"
+  },
+  {
+    "canonical_id": "SNOMED:85898001",
+    "preferred_label": "Cardiomyopathy",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "cardiomyopathy",
+      "dilated cardiomyopathy",
+      "heart muscle disease"
+    ],
+    "description": "Acquired or hereditary disease of the heart muscle making it harder to pump blood"
+  },
+  {
+    "canonical_id": "SNOMED:48724000",
+    "preferred_label": "Mitral Regurgitation",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "mitral regurgitation",
+      "mitral insufficiency",
+      "mitral incompetence"
+    ],
+    "description": "Leakage of blood backward through the mitral valve each time left ventricle contracts"
+  },
+  {
+    "canonical_id": "SNOMED:13580004",
+    "preferred_label": "Infective Endocarditis",
+    "specialty": "Cardiology",
+    "category": "Disease",
+    "aliases": [
+      "infective endocarditis",
+      "bacterial endocarditis",
+      "valvular heart infection"
+    ],
+    "description": "Infection of the endocardial surface of the heart, most commonly affecting heart valves"
+  },
+  {
+    "canonical_id": "SNOMED:29857009",
+    "preferred_label": "Chest Pain",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "chest pain",
+      "thoracic pain",
+      "precordial pain",
+      "anginal discomfort",
+      "retrosternal pain"
+    ],
+    "description": "Discomfort or pain that you feel anywhere along the front of your body between neck and upper abdomen"
+  },
+  {
+    "canonical_id": "SNOMED:80313002",
+    "preferred_label": "Palpitations",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "palpitations",
+      "racing heartbeat",
+      "pounding heart",
+      "heart flutter",
+      "skipped heartbeat"
+    ],
+    "description": "Perceived abnormality of the heartbeat characterized by awareness of cardiac muscle contractions"
+  },
+  {
+    "canonical_id": "SNOMED:271809000",
+    "preferred_label": "Peripheral Edema",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "peripheral edema",
+      "ankle swelling",
+      "leg edema",
+      "pedal edema",
+      "pitting edema"
+    ],
+    "description": "Accumulation of fluid in tissues perfused by the peripheral vascular system"
+  },
+  {
+    "canonical_id": "SNOMED:271594007",
+    "preferred_label": "Syncope",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "syncope",
+      "fainting",
+      "loss of consciousness",
+      "blackout",
+      "vasovagal syncope"
+    ],
+    "description": "Temporary loss of consciousness usually related to insufficient blood flow to the brain"
+  },
+  {
+    "canonical_id": "SNOMED:404640003",
+    "preferred_label": "Dizziness",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "dizziness",
+      "lightheadedness",
+      "vertigo",
+      "giddiness",
+      "presyncope"
+    ],
+    "description": "Impairment in spatial perception and stability, feeling faint or unsteadiness"
+  },
+  {
+    "canonical_id": "SNOMED:70156005",
+    "preferred_label": "Orthopnea",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "orthopnea",
+      "shortness of breath lying flat",
+      "positional dyspnea"
+    ],
+    "description": "Sensation of breathlessness in the recumbent position, relieved by sitting or standing"
+  },
+  {
+    "canonical_id": "SNOMED:3424008",
+    "preferred_label": "Tachycardia",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "tachycardia",
+      "rapid heart rate",
+      "fast pulse",
+      "elevated heart rate"
+    ],
+    "description": "Heart rate that exceeds the normal resting rate, typically over 100 beats per minute"
+  },
+  {
+    "canonical_id": "SNOMED:48867003",
+    "preferred_label": "Bradycardia",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "bradycardia",
+      "slow heart rate",
+      "sluggish pulse",
+      "low heart rate"
+    ],
+    "description": "Slower than normal heart rate, typically falling below 60 beats per minute"
+  },
+  {
+    "canonical_id": "SNOMED:60845006",
+    "preferred_label": "Dyspnea on Exertion",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "dyspnea on exertion",
+      "doe",
+      "exercise breathlessness",
+      "exertional dyspnea"
+    ],
+    "description": "Shortness of breath provoked by physical activity that subsides with rest"
+  },
+  {
+    "canonical_id": "SNOMED:60806004",
+    "preferred_label": "Claudication",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "claudication",
+      "intermittent claudication",
+      "calf cramping on walking"
+    ],
+    "description": "Pain induced by exercise, usually in calves, caused by obstruction of the arteries"
+  },
+  {
+    "canonical_id": "SNOMED:301011002",
+    "preferred_label": "Cold Extremities",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "cold extremities",
+      "cold hands and feet",
+      "poor peripheral perfusion"
+    ],
+    "description": "Reduced skin temperature in distal limbs due to poor peripheral circulation"
+  },
+  {
+    "canonical_id": "SNOMED:8943002",
+    "preferred_label": "Cardiac Murmur",
+    "specialty": "Cardiology",
+    "category": "Symptom",
+    "aliases": [
+      "cardiac murmur",
+      "heart murmur",
+      "systolic murmur",
+      "diastolic murmur"
+    ],
+    "description": "Blowing, whooshing, or rasping sound heard during a heartbeat through a stethoscope"
+  },
+  {
+    "canonical_id": "SNOMED:386864001",
+    "preferred_label": "Amlodipine",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "amlodipine",
+      "norvasc",
+      "calcium channel blocker amlodipine"
+    ],
+    "description": "Dihydropyridine calcium channel blocker used to lower blood pressure and prevent angina"
+  },
+  {
+    "canonical_id": "SNOMED:386865000",
+    "preferred_label": "Lisinopril",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "lisinopril",
+      "prinivil",
+      "zestril",
+      "ace inhibitor lisinopril"
+    ],
+    "description": "Angiotensin-converting enzyme inhibitor used to treat hypertension and heart failure"
+  },
+  {
+    "canonical_id": "SNOMED:386866004",
+    "preferred_label": "Metoprolol",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "metoprolol",
+      "lopressor",
+      "toprol xl",
+      "beta blocker metoprolol"
+    ],
+    "description": "Selective beta-1 receptor blocker used in treatment of high blood pressure and angina"
+  },
+  {
+    "canonical_id": "SNOMED:386867008",
+    "preferred_label": "Atorvastatin",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "atorvastatin",
+      "lipitor",
+      "statin atorvastatin",
+      "lipid lowering agent"
+    ],
+    "description": "Statin medication used to prevent cardiovascular disease and treat abnormal lipid levels"
+  },
+  {
+    "canonical_id": "SNOMED:386868003",
+    "preferred_label": "Clopidogrel",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "clopidogrel",
+      "plavix",
+      "antiplatelet clopidogrel"
+    ],
+    "description": "Antiplatelet medication used to reduce the risk of heart disease and stroke in high-risk patients"
+  },
+  {
+    "canonical_id": "SNOMED:386869006",
+    "preferred_label": "Furosemide",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "furosemide",
+      "lasix",
+      "loop diuretic furosemide"
+    ],
+    "description": "Loop diuretic medication used to treat fluid build-up due to heart failure or liver disease"
+  },
+  {
+    "canonical_id": "SNOMED:386870007",
+    "preferred_label": "Nitroglycerin",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "nitroglycerin",
+      "nitrostat",
+      "sublingual nitroglycerin",
+      "glyceryl trinitrate"
+    ],
+    "description": "Vasodilator medication used for heart conditions such as angina pectoris"
+  },
+  {
+    "canonical_id": "SNOMED:386871006",
+    "preferred_label": "Digoxin",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "digoxin",
+      "lanoxin",
+      "cardiac glycoside"
+    ],
+    "description": "Cardiac glycoside medication used to treat heart failure and atrial fibrillation"
+  },
+  {
+    "canonical_id": "SNOMED:386872004",
+    "preferred_label": "Losartan",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "losartan",
+      "cozaar",
+      "angiotensin receptor blocker losartan"
+    ],
+    "description": "Angiotensin II receptor antagonist medication mainly used to treat high blood pressure"
+  },
+  {
+    "canonical_id": "SNOMED:386873009",
+    "preferred_label": "Warfarin",
+    "specialty": "Cardiology",
+    "category": "Drug",
+    "aliases": [
+      "warfarin",
+      "coumadin",
+      "vitamin k antagonist warfarin",
+      "oral anticoagulant"
+    ],
+    "description": "Anticoagulant used to prevent and treat blood clots in deep veins and atrial fibrillation"
+  },
+  {
+    "canonical_id": "SNOMED:29303009",
+    "preferred_label": "Electrocardiogram",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "electrocardiogram",
+      "ecg",
+      "ekg",
+      "12-lead electrocardiogram",
+      "cardiac tracing"
+    ],
+    "description": "Process of producing an electrocardiogram, a recording of the electrical activity of the heart"
+  },
+  {
+    "canonical_id": "SNOMED:40701008",
+    "preferred_label": "Echocardiogram",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "echocardiogram",
+      "echo",
+      "transthoracic echocardiogram",
+      "tte",
+      "cardiac ultrasound"
+    ],
+    "description": "Ultrasound of the heart providing cross-sectional imaging of chambers and valves"
+  },
+  {
+    "canonical_id": "SNOMED:105021006",
+    "preferred_label": "Cardiac Troponin",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "cardiac troponin",
+      "troponin i",
+      "troponin t",
+      "high-sensitivity troponin",
+      "trop i"
+    ],
+    "description": "Biomarker released into the bloodstream when the heart muscle has been damaged"
+  },
+  {
+    "canonical_id": "SNOMED:390977008",
+    "preferred_label": "B-type Natriuretic Peptide",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "b-type natriuretic peptide",
+      "bnp",
+      "nt-pro-bnp",
+      "brain natriuretic peptide"
+    ],
+    "description": "Hormone secreted by ventricles in response to excessive stretching of heart muscle cells"
+  },
+  {
+    "canonical_id": "SNOMED:33367005",
+    "preferred_label": "Coronary Angiography",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "coronary angiography",
+      "cardiac catheterization",
+      "heart angiogram",
+      "left heart catheterization"
+    ],
+    "description": "Procedure that uses x-ray imaging to see your heart's blood vessels via contrast dye"
+  },
+  {
+    "canonical_id": "SNOMED:252465000",
+    "preferred_label": "Holter Monitor",
+    "specialty": "Cardiology",
+    "category": "Test",
+    "aliases": [
+      "holter monitor",
+      "24-hour ambulatory ecg",
+      "cardiac event monitor",
+      "continuous ecg monitoring"
+    ],
+    "description": "Battery-operated portable device that measures and tapes heart’s activity continuously for 24-48 hours"
+  },
+  {
+    "canonical_id": "SNOMED:102527007",
+    "preferred_label": "Healthy",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "healthy",
+      "normal health",
+      "healthy subject",
+      "no abnormality detected",
+      "unaffected",
+      "normal control"
+    ],
+    "description": "Normal healthy clinical state characterized by absence of active infectious or systemic disease"
+  },
+  {
+    "canonical_id": "SNOMED:6142004",
+    "preferred_label": "Flu",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "flu",
+      "influenza",
+      "seasonal flu",
+      "influenza virus infection",
+      "grippe",
+      "flu illness"
+    ],
+    "description": "Acute viral infection of respiratory tract caused by influenza virus characterized by sudden fever"
+  },
+  {
+    "canonical_id": "SNOMED:38362002",
+    "preferred_label": "Dengue Fever",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "dengue fever",
+      "dengue",
+      "breakbone fever",
+      "dengue viral infection"
+    ],
+    "description": "Mosquito-borne tropical disease caused by the dengue virus causing high fever and joint pain"
+  },
+  {
+    "canonical_id": "SNOMED:840539006",
+    "preferred_label": "COVID-19",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "covid-19",
+      "coronavirus disease 2019",
+      "sars-cov-2 infection",
+      "novel coronavirus"
+    ],
+    "description": "Contagious respiratory illness caused by severe acute respiratory syndrome coronavirus 2"
+  },
+  {
+    "canonical_id": "SNOMED:91302008",
+    "preferred_label": "Sepsis",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "sepsis",
+      "septicemia",
+      "systemic inflammatory response",
+      "blood poisoning"
+    ],
+    "description": "Life-threatening condition that arises when the body's response to infection injures its own tissues"
+  },
+  {
+    "canonical_id": "SNOMED:61462000",
+    "preferred_label": "Malaria",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "malaria",
+      "plasmodium falciparum malaria",
+      "plasmodium infection",
+      "paludism"
+    ],
+    "description": "Mosquito-borne infectious disease caused by parasitic protozoans belonging to the Plasmodium genus"
+  },
+  {
+    "canonical_id": "SNOMED:7180009",
+    "preferred_label": "Meningitis",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "meningitis",
+      "bacterial meningitis",
+      "viral meningitis",
+      "meningeal infection"
+    ],
+    "description": "Acute inflammation of the protective membranes covering the brain and spinal cord"
+  },
+  {
+    "canonical_id": "SNOMED:68566005",
+    "preferred_label": "Urinary Tract Infection",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "urinary tract infection",
+      "uti",
+      "cystitis",
+      "pyelonephritis"
+    ],
+    "description": "Infection that affects part of the urinary tract, usually the bladder or kidneys"
+  },
+  {
+    "canonical_id": "SNOMED:38907003",
+    "preferred_label": "Varicella",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "varicella",
+      "chickenpox",
+      "varicella zoster virus infection"
+    ],
+    "description": "Highly contagious viral infection causing an itchy, blister-like rash on the skin"
+  },
+  {
+    "canonical_id": "SNOMED:385627008",
+    "preferred_label": "Cellulitis",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "cellulitis",
+      "skin bacterial infection",
+      "soft tissue infection"
+    ],
+    "description": "Common, potentially serious bacterial skin infection causing redness and swelling"
+  },
+  {
+    "canonical_id": "SNOMED:25374005",
+    "preferred_label": "Gastroenteritis",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "gastroenteritis",
+      "infectious diarrhea",
+      "stomach flu",
+      "food poisoning"
+    ],
+    "description": "Inflammation of the gastrointestinal tract involving both the stomach and small intestine"
+  },
+  {
+    "canonical_id": "SNOMED:52448006",
+    "preferred_label": "Measles",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "measles",
+      "rubeola",
+      "morbilli virus infection"
+    ],
+    "description": "Highly contagious infectious disease caused by the measles virus characterized by rash"
+  },
+  {
+    "canonical_id": "SNOMED:3738000",
+    "preferred_label": "Viral Hepatitis",
+    "specialty": "Infectious",
+    "category": "Disease",
+    "aliases": [
+      "viral hepatitis",
+      "acute viral hepatitis",
+      "infectious hepatitis"
+    ],
+    "description": "Liver inflammation due to a viral infection, leading to jaundice and elevated transaminases"
+  },
+  {
+    "canonical_id": "SNOMED:84229001",
+    "preferred_label": "Fatigue",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "fatigue",
+      "tiredness",
+      "exhaustion",
+      "lethargy",
+      "weariness",
+      "lack of energy"
+    ],
+    "description": "Feeling of overtiredness, low energy, and physical or mental exhaustion"
+  },
+  {
+    "canonical_id": "SNOMED:386661006",
+    "preferred_label": "Fever",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "fever",
+      "pyrexia",
+      "febrile illness",
+      "elevated temperature",
+      "high temperature",
+      "hyperthermia"
+    ],
+    "description": "Temporary increase in body temperature, often due to an illness or infection"
+  },
+  {
+    "canonical_id": "SNOMED:25064002",
+    "preferred_label": "Headache",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "headache",
+      "cephalalgia",
+      "cranial pain",
+      "head pain",
+      "migraine",
+      "cephalea"
+    ],
+    "description": "Pain arising from the head or upper neck of the body"
+  },
+  {
+    "canonical_id": "SNOMED:68962001",
+    "preferred_label": "Body ache",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "body ache",
+      "body aches",
+      "myalgia",
+      "muscle pain",
+      "generalized aching",
+      "diffuse body ache"
+    ],
+    "description": "Diffuse muscular aching and soreness throughout the body, common in viral infections"
+  },
+  {
+    "canonical_id": "SNOMED:43724002",
+    "preferred_label": "Chills",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "chills",
+      "shivering",
+      "feeling cold",
+      "rigor chills"
+    ],
+    "description": "Feeling of coldness occurring during a high fever, often accompanied by shivering"
+  },
+  {
+    "canonical_id": "SNOMED:271807003",
+    "preferred_label": "Skin Rash",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "skin rash",
+      "exanthem",
+      "erythematous rash",
+      "cutaneous eruption"
+    ],
+    "description": "Noticeable change in the texture or color of the skin, common in acute viral infections"
+  },
+  {
+    "canonical_id": "SNOMED:367391008",
+    "preferred_label": "Malaise",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "malaise",
+      "general unhealthiness",
+      "feeling unwell",
+      "bodily discomfort"
+    ],
+    "description": "General feeling of discomfort, illness, or uneasiness whose exact cause is difficult to identify"
+  },
+  {
+    "canonical_id": "SNOMED:57676002",
+    "preferred_label": "Arthralgia",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "arthralgia",
+      "joint pain",
+      "painful joints",
+      "articular pain"
+    ],
+    "description": "Pain in one or more joints, often occurring during systemic infection"
+  },
+  {
+    "canonical_id": "SNOMED:42984000",
+    "preferred_label": "Night Sweats",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "night sweats",
+      "sleep hyperhidrosis",
+      "nocturnal sweating"
+    ],
+    "description": "Repeated episodes of extreme perspiration that may soak your nightclothes or bedding"
+  },
+  {
+    "canonical_id": "SNOMED:80394007",
+    "preferred_label": "Rigors",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "rigors",
+      "violent shivering",
+      "shaking chills",
+      "febrile rigors"
+    ],
+    "description": "Sudden feeling of cold with shivering accompanied by a rapid rise in body temperature"
+  },
+  {
+    "canonical_id": "SNOMED:30746008",
+    "preferred_label": "Lymphadenopathy",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "lymphadenopathy",
+      "swollen lymph nodes",
+      "enlarged lymph glands"
+    ],
+    "description": "Inflammation or enlargement of the lymph nodes in response to an infectious agent"
+  },
+  {
+    "canonical_id": "SNOMED:248490001",
+    "preferred_label": "Diaphoresis",
+    "specialty": "Infectious",
+    "category": "Symptom",
+    "aliases": [
+      "diaphoresis",
+      "profuse sweating",
+      "excessive perspiration"
+    ],
+    "description": "Excessive, abnormal sweating in relation to your environment and activity level"
+  },
+  {
+    "canonical_id": "SNOMED:385763009",
+    "preferred_label": "Medication and rest",
+    "specialty": "Infectious",
+    "category": "Treatment",
+    "aliases": [
+      "medication and rest",
+      "pharmacotherapy and rest",
+      "prescribed medication and bed rest",
+      "symptomatic treatment and rest"
+    ],
+    "description": "Outpatient regimen combining oral pharmacological therapy and adequate rest"
+  },
+  {
+    "canonical_id": "SNOMED:387517004",
+    "preferred_label": "Paracetamol",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "paracetamol",
+      "acetaminophen",
+      "tylenol",
+      "antipyretic analgesic"
+    ],
+    "description": "Medication used to treat fever and mild to moderate pain"
+  },
+  {
+    "canonical_id": "SNOMED:387207008-I",
+    "preferred_label": "Ibuprofen",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "ibuprofen",
+      "advil",
+      "motrin",
+      "nsaid ibuprofen"
+    ],
+    "description": "Nonsteroidal anti-inflammatory drug medication used for treating pain, fever, and inflammation"
+  },
+  {
+    "canonical_id": "SNOMED:372687004",
+    "preferred_label": "Amoxicillin",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "amoxicillin",
+      "amoxil",
+      "broad-spectrum penicillin"
+    ],
+    "description": "Broad-spectrum penicillin antibiotic used to treat bacterial infections"
+  },
+  {
+    "canonical_id": "SNOMED:372833007",
+    "preferred_label": "Ceftriaxone",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "ceftriaxone",
+      "rocephin",
+      "third-generation cephalosporin"
+    ],
+    "description": "Third-generation cephalosporin antibiotic used to treat severe bacterial infections"
+  },
+  {
+    "canonical_id": "SNOMED:372844002",
+    "preferred_label": "Ciprofloxacin",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "ciprofloxacin",
+      "cipro",
+      "fluoroquinolone ciprofloxacin"
+    ],
+    "description": "Fluoroquinolone antibiotic used to treat a number of bacterial infections"
+  },
+  {
+    "canonical_id": "SNOMED:372856000",
+    "preferred_label": "Azithromycin",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "azithromycin",
+      "zithromax",
+      "z-pack",
+      "macrolide azithromycin"
+    ],
+    "description": "Macrolide antibiotic used for the treatment of a number of bacterial infections"
+  },
+  {
+    "canonical_id": "SNOMED:386897002",
+    "preferred_label": "Oseltamivir",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "oseltamivir",
+      "tamiflu",
+      "neuraminidase inhibitor"
+    ],
+    "description": "Antiviral medication used to treat and prevent influenza A and influenza B"
+  },
+  {
+    "canonical_id": "SNOMED:387309007",
+    "preferred_label": "Acyclovir",
+    "specialty": "Infectious",
+    "category": "Drug",
+    "aliases": [
+      "acyclovir",
+      "zovirax",
+      "antiviral acyclovir"
+    ],
+    "description": "Antiviral medication primarily used for the treatment of herpes simplex virus infections"
+  },
+  {
+    "canonical_id": "SNOMED:26604007",
+    "preferred_label": "Complete Blood Count",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "complete blood count",
+      "cbc",
+      "full blood count",
+      "hemogram"
+    ],
+    "description": "Blood test used to evaluate overall health and detect a wide range of disorders, including anemia and infection"
+  },
+  {
+    "canonical_id": "SNOMED:30088009",
+    "preferred_label": "Blood Culture",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "blood culture",
+      "blood bacterial culture",
+      "bacteremia test"
+    ],
+    "description": "Medical laboratory test used to detect bacteria or fungi in the blood"
+  },
+  {
+    "canonical_id": "SNOMED:55235003",
+    "preferred_label": "C-Reactive Protein",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "c-reactive protein",
+      "crp",
+      "inflammatory biomarker crp",
+      "high-sensitivity crp"
+    ],
+    "description": "Annular, pentameric protein found in blood plasma, whose circulating concentrations rise in response to inflammation"
+  },
+  {
+    "canonical_id": "SNOMED:390978003",
+    "preferred_label": "Procalcitonin",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "procalcitonin",
+      "pct",
+      "bacterial infection biomarker"
+    ],
+    "description": "Peptide precursor of calcitonin, elevated levels indicating severe bacterial infection"
+  },
+  {
+    "canonical_id": "SNOMED:443423000",
+    "preferred_label": "Dengue NS1 Antigen",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "dengue ns1 antigen",
+      "ns1 antigen test",
+      "dengue rapid test"
+    ],
+    "description": "Diagnostic assay to detect the non-structural protein 1 of dengue virus during early acute phase"
+  },
+  {
+    "canonical_id": "SNOMED:1240461000000109",
+    "preferred_label": "COVID-19 RT-PCR",
+    "specialty": "Infectious",
+    "category": "Test",
+    "aliases": [
+      "covid-19 rt-pcr",
+      "sars-cov-2 pcr",
+      "coronavirus nucleic acid test"
+    ],
+    "description": "Molecular real-time reverse transcription polymerase chain reaction test detecting viral RNA"
+  }
+]

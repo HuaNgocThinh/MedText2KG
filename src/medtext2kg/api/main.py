@@ -1,13 +1,23 @@
-"""FastAPI entrypoint for the Release 1 MedText2KG pipeline."""
+"""FastAPI entrypoint for the MedText2KG pipeline and Clinical Workstation."""
 
+import os
+import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI, HTTPException, status
+import redis
+from fastapi import FastAPI, HTTPException, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from neo4j.exceptions import GqlError
 from pydantic import BaseModel
 
 from medtext2kg.api.models import ExtractRequest, ProcessRequest
+from medtext2kg.api.routes_v4 import router as router_v4
+from medtext2kg.config import Settings
 from medtext2kg.cypher.generator import CypherGenerationError
 from medtext2kg.graph.client import Neo4jClient, Neo4jConfigurationError
 from medtext2kg.llm.base import TeacherConfigurationError
@@ -82,18 +92,86 @@ def create_app(
     extraction_service_factory: ExtractionServiceFactory = default_extraction_service_factory,
     text2kg_service_factory: Text2KGServiceFactory = default_text2kg_service_factory,
 ) -> FastAPI:
-    """Build an API app with replaceable service factories for isolated E2E tests."""
+    """Build API app with replaceable service factories for isolated E2E tests."""
     application = FastAPI(
         title="MedText2KG API",
-        description="Medical Ontology-Aware Text-to-Knowledge-Graph API",
+        description="Medical Ontology-Aware Text-to-Knowledge-Graph API & Clinical Workstation",
         version="1.0.0",
     )
 
+    # Enable CORS for frontend workstation
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # Legacy Health check
     @application.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         """Service health check endpoint."""
         return HealthResponse(status="ok", service="medtext2kg")
 
+    # Kubernetes / Docker Liveness probe
+    @application.get("/health/live")
+    def health_live() -> dict[str, str]:
+        """Liveness probe indicating API server process is alive."""
+        return {"status": "live", "service": "medtext2kg"}
+
+    # Kubernetes / Docker Readiness probe with actual connectivity checks
+    @application.get("/health/ready")
+    def health_ready(response: Response) -> dict[str, Any]:
+        """Readiness probe verifying actual connectivity to Neo4j and Redis."""
+        settings = Settings()
+        components: dict[str, dict[str, Any]] = {}
+        is_ready = True
+
+        # Check Neo4j
+        t0 = time.perf_counter()
+        try:
+            with Neo4jClient.from_settings() as client:
+                client.verify_connectivity()
+            components["neo4j"] = {
+                "status": "ok",
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+            }
+        except Exception as exc:
+            is_ready = False
+            components["neo4j"] = {
+                "status": "error",
+                "error": str(exc),
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+            }
+
+        # Check Redis
+        t0 = time.perf_counter()
+        try:
+            r_client = redis.Redis.from_url(settings.redis_url, socket_timeout=2.0)
+            r_client.ping()
+            components["redis"] = {
+                "status": "ok",
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+            }
+        except Exception as exc:
+            is_ready = False
+            components["redis"] = {
+                "status": "error",
+                "error": str(exc),
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+            }
+
+        if not is_ready:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
+        return {
+            "status": "ready" if is_ready else "not_ready",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "components": components,
+        }
+
+    # Legacy V1 endpoints
     @application.post("/api/v1/extract", response_model=ExtractionResult)
     def extract(request: ExtractRequest) -> ExtractionResult:
         """Extract and validate Graph IR without generating database commands."""
@@ -143,6 +221,27 @@ def create_app(
                     "message": "Validated Graph IR could not be converted to Cypher.",
                 },
             ) from exc
+
+    # Mount V4 API Routes (10 endpoints)
+    application.include_router(router_v4)
+
+    # Mount Static Web Workstation (SPA Frontend)
+    frontend_dir: Path | None = None
+    env_frontend = os.getenv("FRONTEND_DIR")
+    if env_frontend and Path(env_frontend).is_dir():
+        frontend_dir = Path(env_frontend).resolve()
+    else:
+        candidate_frontend = Path(__file__).resolve().parents[3] / "frontend"
+        if candidate_frontend.is_dir():
+            frontend_dir = candidate_frontend
+        else:
+            legacy_static = Path(__file__).resolve().parent / "static"
+            if legacy_static.is_dir():
+                frontend_dir = legacy_static
+
+    if frontend_dir and frontend_dir.is_dir():
+        application.mount("/static", StaticFiles(directory=str(frontend_dir)), name="static")
+        application.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 
     return application
 

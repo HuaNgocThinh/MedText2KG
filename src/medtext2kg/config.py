@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from medtext2kg.ontology.loader import load_ontology
@@ -22,8 +22,18 @@ class Settings(BaseSettings):
 
     # Neo4j Database Settings
     neo4j_uri: str = Field(default="bolt://localhost:7687", alias="NEO4J_URI")
-    neo4j_username: str = Field(default="neo4j", alias="NEO4J_USERNAME")
+    neo4j_username: str = Field(
+        default="neo4j",
+        validation_alias=AliasChoices("NEO4J_USERNAME", "NEO4J_USER"),
+    )
     neo4j_password: SecretStr | None = Field(default=None, alias="NEO4J_PASSWORD")
+
+    # Redis Queue & State Store Settings
+    redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
+    redis_host: str = Field(default="localhost", alias="REDIS_HOST")
+    redis_port: int = Field(default=6379, alias="REDIS_PORT")
+    redis_db: int = Field(default=0, alias="REDIS_DB")
+    redis_password: SecretStr | None = Field(default=None, alias="REDIS_PASSWORD")
 
     # Teacher LLM Settings (Secrets from env)
     teacher_provider: str = Field(default="openai_compatible", alias="TEACHER_PROVIDER")

@@ -104,3 +104,31 @@ data/neo4j/
 /outputs/**
 
 /docs
+
+# Init files
+__init__.py
+
+# Redis, DLQ, and Audit local runtime data
+/data/redis/**
+/data/dlq/**
+!/data/dlq/.gitkeep
+/data/audit/**
+!/data/audit/.gitkeep
+
+CLAUDE.md
+/artifacts
+
+# Node.js dependencies
+node_modules/
+**/node_modules/
+
+# Test artifacts
+test-results/
+playwright-report/
+playwright/.cache/
+
+# Playwright temporary artifacts
+tests/e2e/artifacts/
+
+# Generated E2E reports
+artifacts/*/e2e-report.json
