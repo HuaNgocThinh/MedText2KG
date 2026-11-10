@@ -47,21 +47,29 @@ class CypherQueryGuard:
 
         if document_id and document_id != "ALL":
             cypher = (
-                "MATCH (d:Document {id: $doc_id, tenant_id: $tenant_id}) "
-                "OPTIONAL MATCH (d)-[m:MENTIONS {tenant_id: $tenant_id}]->"
-                "(e:Entity {tenant_id: $tenant_id}) "
-                "OPTIONAL MATCH (e)-[r {tenant_id: $tenant_id}]->"
-                "(target:Entity {tenant_id: $tenant_id}) "
+                "MATCH (d:Document {id: $doc_id}) "
+                "WHERE (d.tenant_id = $tenant_id OR (d.tenant_id IS NULL AND $tenant_id = 'default_tenant')) "
+                "OPTIONAL MATCH (d)-[m:MENTIONS]->(e:Entity) "
+                "WHERE (m.tenant_id = $tenant_id OR (m.tenant_id IS NULL AND $tenant_id = 'default_tenant')) "
+                "  AND (e.tenant_id = $tenant_id OR (e.tenant_id IS NULL AND $tenant_id = 'default_tenant')) "
+                "OPTIONAL MATCH (e)-[r]->(target:Entity) "
+                "WHERE (r.tenant_id = $tenant_id OR (r.tenant_id IS NULL AND $tenant_id = 'default_tenant')) "
+                "  AND (target.tenant_id = $tenant_id OR (target.tenant_id IS NULL AND $tenant_id = 'default_tenant')) "
                 "RETURN d, m, e, r, target "
                 "LIMIT $limit"
             )
             params = {"doc_id": document_id, "tenant_id": tenant_id, "limit": limit}
         else:
             cypher = (
-                "MATCH (e:Entity {tenant_id: $tenant_id}) "
-                "OPTIONAL MATCH (e)-[r {tenant_id: $tenant_id}]->"
-                "(target:Entity {tenant_id: $tenant_id}) "
-                "RETURN e, r, target "
+                "MATCH (d:Document) "
+                "WHERE (d.tenant_id = $tenant_id OR (d.tenant_id IS NULL AND $tenant_id = 'default_tenant')) "
+                "OPTIONAL MATCH (d)-[m:MENTIONS]->(e:Entity) "
+                "WHERE (m.tenant_id = $tenant_id OR (m.tenant_id IS NULL AND $tenant_id = 'default_tenant')) "
+                "  AND (e.tenant_id = $tenant_id OR (e.tenant_id IS NULL AND $tenant_id = 'default_tenant')) "
+                "OPTIONAL MATCH (e)-[r]->(target:Entity) "
+                "WHERE (r.tenant_id = $tenant_id OR (r.tenant_id IS NULL AND $tenant_id = 'default_tenant')) "
+                "  AND (target.tenant_id = $tenant_id OR (target.tenant_id IS NULL AND $tenant_id = 'default_tenant')) "
+                "RETURN d, m, e, r, target "
                 "LIMIT $limit"
             )
             params = {"tenant_id": tenant_id, "limit": limit}
@@ -74,19 +82,19 @@ class CypherQueryGuard:
         if tenant_id and tenant_id != "ALL":
             return {
                 "docs": (
-                    "MATCH (d:Document {tenant_id: $tenant_id}) RETURN count(d) as c",
+                    "MATCH (d:Document) WHERE (d.tenant_id = $tenant_id OR (d.tenant_id IS NULL AND $tenant_id = 'default_tenant')) RETURN count(d) as c",
                     {"tenant_id": tenant_id},
                 ),
                 "entities": (
-                    "MATCH (e:Entity {tenant_id: $tenant_id}) RETURN count(e) as c",
+                    "MATCH (e:Entity) WHERE (e.tenant_id = $tenant_id OR (e.tenant_id IS NULL AND $tenant_id = 'default_tenant')) RETURN count(e) as c",
                     {"tenant_id": tenant_id},
                 ),
                 "relationships": (
-                    "MATCH ()-[r {tenant_id: $tenant_id}]->() RETURN count(r) as c",
+                    "MATCH ()-[r]->() WHERE (r.tenant_id = $tenant_id OR (r.tenant_id IS NULL AND $tenant_id = 'default_tenant')) RETURN count(r) as c",
                     {"tenant_id": tenant_id},
                 ),
                 "quarantine": (
-                    "MATCH (q:QuarantineEntity {tenant_id: $tenant_id}) RETURN count(q) as c",
+                    "MATCH (q:QuarantineEntity) WHERE (q.tenant_id = $tenant_id OR (q.tenant_id IS NULL AND $tenant_id = 'default_tenant')) RETURN count(q) as c",
                     {"tenant_id": tenant_id},
                 ),
             }

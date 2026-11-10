@@ -103,7 +103,12 @@ class Neo4jSink:
         return self._database
 
     def init_constraints(self) -> None:
-        """Create uniqueness constraints for Entity and Document nodes."""
+        """Create uniqueness constraints for Entity and Document nodes.
+
+        Uses composite (tenant_id, id) uniqueness for Document nodes to support
+        multi-tenancy: the same document_id can exist independently under
+        different tenants without constraint violations.
+        """
         self._ensure_open()
         constraints = [
             (
@@ -111,11 +116,21 @@ class Neo4jSink:
                 "FOR (n:Entity) REQUIRE n.id IS UNIQUE"
             ),
             (
-                "CREATE CONSTRAINT document_id_unique IF NOT EXISTS "
-                "FOR (d:Document) REQUIRE d.id IS UNIQUE"
+                "CREATE CONSTRAINT document_tenant_id_unique IF NOT EXISTS "
+                "FOR (d:Document) REQUIRE (d.tenant_id, d.id) IS UNIQUE"
             ),
         ]
         with self._driver.session(**self._session_options()) as session:
+            # Drop legacy single-property Document.id constraint if it exists,
+            # since it conflicts with composite (tenant_id, id) uniqueness.
+            try:
+                session.run(
+                    "DROP CONSTRAINT document_id_unique IF EXISTS"
+                ).consume()
+                logger.info("Dropped legacy single-property constraint document_id_unique")
+            except Exception as exc:
+                logger.debug("No legacy document_id_unique constraint to drop: %s", exc)
+
             for query in constraints:
                 try:
                     session.run(query).consume()
@@ -124,21 +139,15 @@ class Neo4jSink:
                     logger.warning("Failed executing constraint %r: %s", query, exc)
 
     def init_tenant_constraints(self) -> None:
-        """Create multi-tenant uniqueness constraints for enterprise partition isolation."""
+        """Create multi-tenant uniqueness constraints for enterprise partition isolation.
+
+        Note: The composite Document constraint is now created in init_constraints().
+        This method is retained for backward compatibility and is a no-op for Documents.
+        """
         self._ensure_open()
-        constraints = [
-            (
-                "CREATE CONSTRAINT document_tenant_unique IF NOT EXISTS "
-                "FOR (d:Document) REQUIRE (d.id, d.tenant_id) IS UNIQUE"
-            ),
-        ]
-        with self._driver.session(**self._session_options()) as session:
-            for query in constraints:
-                try:
-                    session.run(query).consume()
-                    logger.info("Executed Neo4j tenant constraint: %s", query)
-                except Exception as exc:
-                    logger.warning("Failed executing tenant constraint %r: %s", query, exc)
+        # The composite document constraint is already created by init_constraints().
+        # This method only logs for backward compatibility.
+        logger.info("Tenant constraints verified (Document composite constraint created via init_constraints)")
 
     def init_indexes(self) -> None:
         """Create indexes for multi-tenant query performance optimization."""
@@ -184,10 +193,50 @@ class Neo4jSink:
 
     def init_schema(self) -> None:
         """Initialize all constraints and indexes for Main Graph, Quarantine, and Multi-Tenancy."""
+        self.migrate_legacy_tenant_data()
         self.init_constraints()
         self.init_tenant_constraints()
         self.init_indexes()
         self.init_quarantine_constraints()
+
+    def migrate_legacy_tenant_data(self) -> None:
+        """Backfill tenant_id='default_tenant' on legacy Document and Entity nodes.
+
+        Legacy nodes created before multi-tenancy may have NULL tenant_id.
+        This migration must run BEFORE composite uniqueness constraints are
+        created, otherwise constraint creation fails on nodes lacking tenant_id.
+        """
+        self._ensure_open()
+        migration_queries = [
+            (
+                "MATCH (d:Document) WHERE d.tenant_id IS NULL "
+                "SET d.tenant_id = 'default_tenant' "
+                "RETURN count(d) AS migrated"
+            ),
+            (
+                "MATCH (e:Entity) WHERE e.tenant_id IS NULL "
+                "SET e.tenant_id = 'default_tenant' "
+                "RETURN count(e) AS migrated"
+            ),
+            (
+                "MATCH (q:QuarantineEntity) WHERE q.tenant_id IS NULL "
+                "SET q.tenant_id = 'default_tenant' "
+                "RETURN count(q) AS migrated"
+            ),
+        ]
+        with self._driver.session(**self._session_options()) as session:
+            for query in migration_queries:
+                try:
+                    result = session.run(query).single()
+                    migrated = result["migrated"] if result else 0
+                    if migrated > 0:
+                        logger.info(
+                            "Legacy tenant migration: %d nodes updated — %s",
+                            migrated,
+                            query.split("(")[1].split(")")[0] if "(" in query else "nodes",
+                        )
+                except Exception as exc:
+                    logger.warning("Legacy tenant migration query failed: %s", exc)
 
     def ingest_document(
         self,

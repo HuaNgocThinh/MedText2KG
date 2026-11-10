@@ -317,3 +317,74 @@ def test_api_cross_tenant_quarantine_isolation(
             "MATCH (n {id: $q_id}) DETACH DELETE n",
             {"doc_id": doc_id, "q_id": q_entity_id},
         )
+
+
+def test_api_x_tenant_id_header_isolation(
+    client: TestClient, test_tokens: dict[str, str], neo4j_client
+):
+    """Test that X-Tenant-ID header strictly scopes subgraph and stats queries."""
+    suffix = uuid4().hex[:8]
+    doc_id = f"doc-xtenant-{suffix}"
+
+    headers_admin_a = {
+        "Authorization": f"Bearer {test_tokens['admin']}",
+        "X-Tenant-ID": "tenant_hospital_a",
+    }
+    headers_admin_b = {
+        "Authorization": f"Bearer {test_tokens['admin']}",
+        "X-Tenant-ID": "tenant_hospital_b",
+    }
+
+    # Ingest document for Hospital A
+    res_ingest = client.post(
+        "/api/v1/pipeline/process",
+        json={
+            "text": "Patient with acute coronary syndrome.",
+            "document_id": doc_id,
+            "deidentify": False,
+            "persist_to_graph": True,
+        },
+        headers=headers_admin_a,
+    )
+    assert res_ingest.status_code == status.HTTP_200_OK
+
+    try:
+        # Admin scoped to Hospital A can fetch it
+        res_a = client.get(f"/api/v1/graph/subgraph/{doc_id}", headers=headers_admin_a)
+        assert res_a.status_code == status.HTTP_200_OK
+        assert len(res_a.json()["nodes"]) > 0
+
+        # Admin scoped to Hospital B querying Hospital A's doc -> 404 NOT FOUND
+        res_b = client.get(f"/api/v1/graph/subgraph/{doc_id}", headers=headers_admin_b)
+        assert res_b.status_code == status.HTTP_404_NOT_FOUND
+
+        # Stats query with X-Tenant-ID returns tenant-isolated metrics
+        stats_a = client.get("/api/v1/graph/stats", headers=headers_admin_a)
+        assert stats_a.status_code == status.HTTP_200_OK
+
+        # Batch job submission with X-Tenant-ID records correct tenant in audit
+        res_batch = client.post(
+            "/api/v1/jobs/submit",
+            json={"texts": ["Sample batch text for hospital B"], "batch_size": 10},
+            headers=headers_admin_b,
+        )
+        assert res_batch.status_code == status.HTTP_202_ACCEPTED
+        job_id = res_batch.json()["job_id"]
+
+        # Audit logs check
+        res_audit = client.get(
+            f"/api/v1/audit/logs?tenant_id=tenant_hospital_b&action=BATCH_SUBMIT",
+            headers={"Authorization": f"Bearer {test_tokens['admin']}"},
+        )
+        assert res_audit.status_code == status.HTTP_200_OK
+        matching_audits = [
+            log for log in res_audit.json()["logs"] if log["resource_id"] == job_id
+        ]
+        assert len(matching_audits) >= 1
+        assert matching_audits[0]["tenant_id"] == "tenant_hospital_b"
+
+    finally:
+        neo4j_client.execute_write(
+            "MATCH (d:Document {id: $doc_id})-[*0..2]-(n) DETACH DELETE d, n",
+            {"doc_id": doc_id},
+        )

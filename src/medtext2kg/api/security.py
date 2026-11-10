@@ -59,6 +59,7 @@ def validate_token(token: str) -> AuthenticatedUser | None:
 def get_current_user(
     authorization: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
 ) -> AuthenticatedUser:
     """Authenticate incoming request and return verified AuthenticatedUser.
 
@@ -68,13 +69,17 @@ def get_current_user(
     """
     token = extract_token(authorization, x_api_key)
     if not token:
-        return DEFAULT_ANONYMOUS_USER
-    return auth_get_current_user(authorization, x_api_key)
+        user = DEFAULT_ANONYMOUS_USER.model_copy()
+        if x_tenant_id and x_tenant_id.strip():
+            user.tenant_id = x_tenant_id.strip()
+        return user
+    return auth_get_current_user(authorization, x_api_key, x_tenant_id)
 
 
 def require_authenticated_user(
     authorization: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
 ) -> AuthenticatedUser:
     """Enforce strict authentication: raises 401 if credentials are completely absent or invalid."""
     token = extract_token(authorization, x_api_key)
@@ -86,7 +91,7 @@ def require_authenticated_user(
                 "message": "Missing Bearer JWT token or X-API-Key in request headers.",
             },
         )
-    return auth_get_current_user(authorization, x_api_key)
+    return auth_get_current_user(authorization, x_api_key, x_tenant_id)
 
 
 __all__ = [

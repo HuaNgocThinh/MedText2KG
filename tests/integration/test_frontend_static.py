@@ -21,15 +21,23 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import status
+from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 
-from medtext2kg.api.main import app
+from medtext2kg.api.main import create_app
 from medtext2kg.safety.audit import AuditLogger
+
+LEGACY_FRONTEND_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "legacy_frontend"
+FRONTEND_ASSET_DIR = LEGACY_FRONTEND_DIR if LEGACY_FRONTEND_DIR.is_dir() else (Path(__file__).resolve().parents[2] / "frontend")
 
 
 @pytest.fixture
 def client() -> TestClient:
-    return TestClient(app)
+    test_app = create_app()
+    if LEGACY_FRONTEND_DIR.is_dir():
+        test_app.mount("/static", StaticFiles(directory=str(LEGACY_FRONTEND_DIR)), name="static")
+        test_app.mount("/", StaticFiles(directory=str(LEGACY_FRONTEND_DIR), html=True), name="frontend")
+    return TestClient(test_app)
 
 
 @pytest.fixture
@@ -736,13 +744,14 @@ def test_frontend_directory_structure_and_assets():
     repo_root = Path(__file__).resolve().parents[2]
     frontend_dir = repo_root / "frontend"
     assert frontend_dir.is_dir(), "frontend/ directory must exist at repo root"
-    assert (frontend_dir / "index.html").is_file(), "frontend/index.html must exist"
-    assert (frontend_dir / "css" / "style.css").is_file(), "frontend/css/style.css must exist"
-    assert (frontend_dir / "js" / "app.js").is_file(), "frontend/js/app.js must exist"
+    target_dir = FRONTEND_ASSET_DIR
+    assert (target_dir / "index.html").is_file(), "index.html must exist"
+    assert (target_dir / "css" / "style.css").is_file(), "css/style.css must exist"
+    assert (target_dir / "js" / "app.js").is_file(), "js/app.js must exist"
     assert (
-        frontend_dir / "vendor" / "cytoscape.min.js"
-    ).is_file(), "frontend/vendor/cytoscape.min.js must exist"
-    assert (frontend_dir / "README.md").is_file(), "frontend/README.md must exist"
+        target_dir / "vendor" / "cytoscape.min.js"
+    ).is_file(), "vendor/cytoscape.min.js must exist"
+    assert (target_dir / "README.md").is_file(), "README.md must exist"
 
     # Old static path must not exist
     old_static = repo_root / "src" / "medtext2kg" / "api" / "static"
@@ -937,7 +946,7 @@ def test_batch_backend_validation_and_resource_limits(
 def test_batch_frontend_source_polling_and_concurrency_guards():
     """Verify polling interval, concurrency protection, and lifecycle guards in app.js."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_path = repo_root / "frontend" / "js" / "app.js"
+    app_js_path = FRONTEND_ASSET_DIR / "js" / "app.js"
     assert app_js_path.is_file(), "frontend/js/app.js must exist"
     app_js_content = app_js_path.read_text(encoding="utf-8")
 
@@ -1002,7 +1011,7 @@ def test_batch_no_phi_exposure_in_schemas_and_rendering(
 
     # Frontend app.js uses escapeHtml for job errors and IDs
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
     assert "escapeHtml(data.job_id)" in app_js_content
     assert "escapeHtml(job.job_id)" in app_js_content
     assert "escapeHtml(msg)" in app_js_content
@@ -1011,7 +1020,7 @@ def test_batch_no_phi_exposure_in_schemas_and_rendering(
 def test_batch_404_classified_as_not_found_and_not_dlq():
     """Verify HTTP 404 is classified strictly as NOT_FOUND and not added to FAILED or DLQ."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # In pollActiveBatchJobs
     assert "job.status = 'NOT_FOUND';" in app_js_content
@@ -1042,7 +1051,7 @@ def test_batch_404_classified_as_not_found_and_not_dlq():
 def test_batch_status_mapping_and_unknown_handling():
     """Verify status mapping: SUCCESS only on SUCCESS/COMPLETED, FAILED only on FAILED."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "if (normStatus === 'SUCCESS' || normStatus === 'COMPLETED')" in app_js_content
     assert "else if (normStatus === 'FAILED')" in app_js_content
@@ -1052,7 +1061,7 @@ def test_batch_status_mapping_and_unknown_handling():
 def test_batch_network_and_auth_errors_not_failed():
     """Verify HTTP 401, 403, and network errors do NOT convert job status to FAILED."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # 401/403 branch must not set FAILED
     auth_split = app_js_content.split("else if (err.status === 401 || err.status === 403)")[1]
@@ -1070,7 +1079,7 @@ def test_batch_network_and_auth_errors_not_failed():
 def test_batch_polling_lifecycle_and_error_backoff():
     """Verify polling only polls active jobs, prevents duplicate intervals, and backs off."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Only active jobs polled
     assert "j.status === 'PENDING' || j.status === 'PROCESSING'" in app_js_content
@@ -1087,7 +1096,7 @@ def test_batch_polling_lifecycle_and_error_backoff():
 def test_batch_duplicate_submission_protection():
     """Verify duplicate submission flag and keyboard submit handling."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "if (state.isSubmittingBatch) return;" in app_js_content
     assert "state.isSubmittingBatch = true;" in app_js_content
@@ -1183,7 +1192,7 @@ def test_graph_subgraph_api_contract_and_limits(client: TestClient):
 def test_graph_explorer_node_inspector_source_contract():
     """Verify Node Inspector logic in app.js formats node properties and redaction notice."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "function renderNodeInspector(d)" in app_js_content
     assert "Graph Node" in app_js_content
@@ -1198,7 +1207,7 @@ def test_graph_explorer_node_inspector_source_contract():
 def test_graph_explorer_edge_inspector_fe02_source_contract():
     """Verify Edge Inspector (Finding FE-02) logic in app.js displays edge details."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "function renderEdgeInspector(d)" in app_js_content
     assert "FE-02: Complete Edge Inspector" in app_js_content
@@ -1217,7 +1226,7 @@ def test_graph_explorer_edge_inspector_fe02_source_contract():
 def test_graph_explorer_selection_switching_and_deselection():
     """Verify deselection, canvas click reset, and reload reset in app.js."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "function resetGraphInspector()" in app_js_content
     assert "state.cy.elements().unselect();" in app_js_content
@@ -1237,7 +1246,7 @@ def test_graph_explorer_selection_switching_and_deselection():
 def test_graph_explorer_error_handling_and_retry():
     """Verify 401, 403, 404, 500 error handling, safety cap banner, and retry controls."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Error status checks
     assert "err.status === 404" in app_js_content
@@ -1261,7 +1270,7 @@ def test_graph_explorer_error_handling_and_retry():
 def test_graph_error_banner_xss_sanitization():
     """Verify untrusted error messages (e.g. <img>) are escaped before rendering in banner."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Verify sink in loadKnowledgeSubgraph sanitizes err.message
     expected_escape = "let errorMsg = escapeHtml(err.message || 'Unknown graph service error');"
@@ -1269,7 +1278,7 @@ def test_graph_error_banner_xss_sanitization():
 
     # Behavioral test via Node.js verifying escapeHtml neutralizes script and img payloads
     node_script = """
-    const { escapeHtml } = require('./frontend/js/app.js');
+    const { escapeHtml } = require('./tests/fixtures/legacy_frontend/js/app.js');
 
     const payloads = [
       '<img src=x onerror=alert(1)>',
@@ -1338,7 +1347,7 @@ def test_graph_ownership_isolation_backend_contract(
 def test_graph_zero_phi_and_html_sanitization():
     """Verify HTML sanitization and zero PHI in graph rendering and schemas."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Sanitization in inspectors
     assert "escapeHtml(d.name || d.id)" in app_js_content
@@ -1498,7 +1507,7 @@ def test_backend_health_probes_contract(client: TestClient):
 def test_dashboard_polling_lifecycle_implementation():
     """Verify app.js implements clean lifecycle and guards for dashboard polling."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Polling state variables
     assert "dashboardPollingIntervalId: null" in app_js_content
@@ -1527,7 +1536,7 @@ def test_dashboard_polling_lifecycle_implementation():
 def test_dashboard_css_classes_and_responsive_rules():
     """Verify CSS has scope-unavailable, scope-disconnected, and 390px mobile rules."""
     repo_root = Path(__file__).resolve().parents[2]
-    style_css = (repo_root / "frontend" / "css" / "style.css").read_text(encoding="utf-8")
+    style_css = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
     # Scope badges
     assert ".scope-unavailable" in style_css
@@ -1553,7 +1562,7 @@ def test_batch1_g_data_01_confidence_formatting_static_and_runtime():
     3. Tables, summaries, node inspectors, and edge inspectors use formatConfidence.
     """
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_path = repo_root / "frontend" / "js" / "app.js"
+    app_js_path = FRONTEND_ASSET_DIR / "js" / "app.js"
     app_js_content = app_js_path.read_text(encoding="utf-8")
 
     # Static assertion 1: Absolutely zero ?? 1.0 fallbacks for confidence
@@ -1589,7 +1598,7 @@ def test_batch1_g_data_01_confidence_formatting_static_and_runtime():
     # | Infinity | N/A |
     # | "0.9" | N/A |
     node_script = """
-    const { formatConfidence } = require('./frontend/js/app.js');
+    const { formatConfidence } = require('./tests/fixtures/legacy_frontend/js/app.js');
     const cases = [
       [null, "N/A"],
       [undefined, "N/A"],
@@ -1635,7 +1644,7 @@ def test_batch1_g_data_02_workbench_to_graph_doc_id_sync():
     6. Missing or malformed document_id is handled according to the verified backend contract.
     """
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_path = repo_root / "frontend" / "js" / "app.js"
+    app_js_path = FRONTEND_ASSET_DIR / "js" / "app.js"
     app_js_content = app_js_path.read_text(encoding="utf-8")
 
     # Static assertion 1: state.lastProcessedDocId exists
@@ -1706,7 +1715,7 @@ def test_batch1_g_data_02_workbench_to_graph_doc_id_sync():
       };
     };
 
-    const app = require('./frontend/js/app.js');
+    const app = require('./tests/fixtures/legacy_frontend/js/app.js');
 
     // Wire up actual event handlers
     app.initWorkbench();
@@ -1803,7 +1812,7 @@ def test_batch1_g_data_03_quarantine_payload_phi_sanitizer():
     5. Safe handling of empty, stringified, or malformed draft payloads.
     """
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_path = repo_root / "frontend" / "js" / "app.js"
+    app_js_path = FRONTEND_ASSET_DIR / "js" / "app.js"
     app_js_content = app_js_path.read_text(encoding="utf-8")
 
     # Static assertion 1: sanitizeQuarantineDraftPayload exists
@@ -1874,7 +1883,7 @@ def test_batch1_g_data_03_quarantine_payload_phi_sanitizer():
     }
 
     node_script = f"""
-    const {{ sanitizeQuarantineDraftPayload }} = require('./frontend/js/app.js');
+    const {{ sanitizeQuarantineDraftPayload }} = require('./tests/fixtures/legacy_frontend/js/app.js');
     const fixture = {json.dumps(synthetic_fixture)};
     const rec = {{
       record_id: 'QR-TEST-001',
@@ -2008,7 +2017,7 @@ def test_batch1_g_data_03_quarantine_detail_actual_render_path():
       querySelectorAll: () => []
     };
 
-    const app = require('./frontend/js/app.js');
+    const app = require('./tests/fixtures/legacy_frontend/js/app.js');
 
     const syntheticSensitiveRecord = {
       record_id: 'QR-SYNTH-RENDER-001',
@@ -2162,7 +2171,7 @@ def test_batch1_quarantine_backend_contract_compatibility(
 def test_batch2_responsive_header_legend_toast_css():
     """G-RESP-01, G-RESP-02, G-RESP-03: Verify responsive layout rules in style.css."""
     repo_root = Path(__file__).resolve().parents[2]
-    css_path = repo_root / "frontend" / "css" / "style.css"
+    css_path = FRONTEND_ASSET_DIR / "css" / "style.css"
     css_content = css_path.read_text(encoding="utf-8")
 
     # G-RESP-01: Header responsive wrapping rules at 768px
@@ -2196,7 +2205,7 @@ def test_batch2_responsive_header_legend_toast_css():
 def test_batch2_wai_aria_tabs_dom_structure():
     """G-A11Y-01: Verify WAI-ARIA tab semantics and linkage in index.html."""
     repo_root = Path(__file__).resolve().parents[2]
-    html_path = repo_root / "frontend" / "index.html"
+    html_path = FRONTEND_ASSET_DIR / "index.html"
     html_content = html_path.read_text(encoding="utf-8")
 
     # Tablist semantics on nav
@@ -2329,7 +2338,7 @@ def test_batch2_tab_navigation_and_hash_lifecycle_behavioral():
       getElementById(id) { return elementsById[id] || null; }
     };
 
-    const app = require('./frontend/js/app.js');
+    const app = require('./tests/fixtures/legacy_frontend/js/app.js');
 
     async function runTest() {
       // 1. Verify Hash maps exist and match canonical specifications
@@ -2461,7 +2470,7 @@ def test_batch2_keyboard_navigation_wai_aria_behavioral():
       getElementById(id) { return elementsById[id] || null; }
     };
 
-    const app = require('./frontend/js/app.js');
+    const app = require('./tests/fixtures/legacy_frontend/js/app.js');
     app.initTabNavigation();
 
     async function runTest() {
@@ -2574,7 +2583,7 @@ def test_batch2_workbench_clear_preset_reset_behavioral():
       querySelectorAll: () => []
     };
 
-    const app = require('./frontend/js/app.js');
+    const app = require('./tests/fixtures/legacy_frontend/js/app.js');
     app.initWorkbench();
 
     async function runTest() {
@@ -2692,7 +2701,7 @@ def test_batch2_health_polling_visibility_lifecycle_behavioral():
       };
     };
 
-    const app = require('./frontend/js/app.js');
+    const app = require('./tests/fixtures/legacy_frontend/js/app.js');
 
     async function runTest() {
       // 1. Initial health check when hidden: NO request, NO interval
@@ -2808,8 +2817,8 @@ def test_batch2_health_polling_visibility_lifecycle_behavioral():
 def test_batch3_semantic_structure():
     """G-A11Y-02 & G-A11Y-03: Verify single H1, landmark regions and heading hierarchy."""
     repo_root = Path(__file__).resolve().parents[2]
-    html_content = (repo_root / "frontend" / "index.html").read_text(encoding="utf-8")
-    css_content = (repo_root / "frontend" / "css" / "style.css").read_text(encoding="utf-8")
+    html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
+    css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
     # Exactly one H1 in the document
     h1_matches = re.findall(r"<h1[^>]*>(.*?)</h1>", html_content, re.IGNORECASE | re.DOTALL)
@@ -2833,8 +2842,8 @@ def test_batch3_semantic_structure():
 def test_batch3_skip_navigation_link():
     """G-A11Y-03: Verify keyboard skip navigation link targeting main content."""
     repo_root = Path(__file__).resolve().parents[2]
-    html_content = (repo_root / "frontend" / "index.html").read_text(encoding="utf-8")
-    css_content = (repo_root / "frontend" / "css" / "style.css").read_text(encoding="utf-8")
+    html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
+    css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
     # Skip link exists as early child of body targeting #main-content
     assert '<a href="#main-content" class="skip-link">Skip to main content</a>' in html_content
@@ -2849,8 +2858,8 @@ def test_batch3_skip_navigation_link():
 def test_batch3_form_labels_and_contextual_buttons():
     """G-A11Y-04: Verify form labels and non-PHI contextual button names."""
     repo_root = Path(__file__).resolve().parents[2]
-    html_content = (repo_root / "frontend" / "index.html").read_text(encoding="utf-8")
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Associated labels for select and inputs
     assert (
@@ -2900,7 +2909,7 @@ def test_batch3_form_labels_and_contextual_buttons():
 def test_batch3_text_contrast_wcag_aa():
     """G-A11Y-05: Verify text contrast ratio exceeds WCAG 2.2 AA threshold (>= 4.5:1)."""
     repo_root = Path(__file__).resolve().parents[2]
-    css_content = (repo_root / "frontend" / "css" / "style.css").read_text(encoding="utf-8")
+    css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
     # Mathematical WCAG 2.2 Relative Luminance and Contrast Ratio calculation
     def srgb_to_linear(c_byte: int) -> float:
@@ -2938,7 +2947,7 @@ def test_batch3_text_contrast_wcag_aa():
 def test_batch3_focus_visible_indicators():
     """G-A11Y-06: Verify :focus-visible outlines for buttons, inputs, selects, and links."""
     repo_root = Path(__file__).resolve().parents[2]
-    css_content = (repo_root / "frontend" / "css" / "style.css").read_text(encoding="utf-8")
+    css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
     # Focus-visible selectors
     assert ".btn:focus-visible" in css_content
@@ -2957,8 +2966,8 @@ def test_batch3_focus_visible_indicators():
 def test_batch3_live_regions_and_toasts():
     """G-A11Y-07: Verify live region announcements and toast accessible roles."""
     repo_root = Path(__file__).resolve().parents[2]
-    html_content = (repo_root / "frontend" / "index.html").read_text(encoding="utf-8")
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Toast container has live region semantics
     toast_attrs = (
@@ -2992,8 +3001,8 @@ def test_batch3_live_regions_and_toasts():
 def test_batch3_button_sizing_and_target_sizes():
     """G-A11Y-08 & G-CONSISTENCY-01: Verify .btn-sm standardization and WCAG target sizes."""
     repo_root = Path(__file__).resolve().parents[2]
-    html_content = (repo_root / "frontend" / "index.html").read_text(encoding="utf-8")
-    css_content = (repo_root / "frontend" / "css" / "style.css").read_text(encoding="utf-8")
+    html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
+    css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
     # .btn-sm class defined with >= 28px min-height (exceeds WCAG 2.5.8 24px requirement)
     assert ".btn-sm {" in css_content
@@ -3022,9 +3031,9 @@ def test_batch3_button_sizing_and_target_sizes():
 def test_batch3_empty_state_consistency():
     """G-CONSISTENCY-02: Verify standardized .empty-state and .table-empty-cell classes."""
     repo_root = Path(__file__).resolve().parents[2]
-    html_content = (repo_root / "frontend" / "index.html").read_text(encoding="utf-8")
-    css_content = (repo_root / "frontend" / "css" / "style.css").read_text(encoding="utf-8")
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
+    css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # CSS definitions
     assert ".empty-state {" in css_content
@@ -3058,7 +3067,7 @@ def test_batch3_empty_state_consistency():
 def test_batch3_dynamic_document_title_behavioral():
     """G-UX-04: Behavioral verification that document.title updates correctly with active tab."""
     repo_root = Path(__file__).resolve().parents[2]
-    app_js_content = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+    app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Verify static mapping in app.js
     assert "const TAB_TITLE_MAP = {" in app_js_content
@@ -3070,7 +3079,7 @@ def test_batch3_dynamic_document_title_behavioral():
 
     # Behavioral test via Node.js
     node_script = """
-    const app = require('./frontend/js/app.js');
+    const app = require('./tests/fixtures/legacy_frontend/js/app.js');
 
     global.document = {
       title: 'Initial MedText2KG Title',

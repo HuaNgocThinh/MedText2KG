@@ -3,7 +3,7 @@ const { test, expect } = require('@playwright/test');
 
 test.describe('09 - API Failure & Error Recovery Workflows', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/workbench');
     await expect(page.locator('#main-content')).toBeVisible();
   });
 
@@ -40,8 +40,8 @@ test.describe('09 - API Failure & Error Recovery Workflows', () => {
   });
 
   test('should handle 404 Not Found in Graph Explorer with retry option', async ({ page }) => {
-    await page.goto('/#graph-explorer');
-    await expect(page.locator('#tab-graph')).toBeVisible();
+    await page.goto('/explorer');
+    await expect(page.locator('#cy')).toBeVisible();
 
     await page.route(/\/api\/v1\/graph\/subgraph/, async (route) => {
       await route.fulfill({
@@ -65,8 +65,8 @@ test.describe('09 - API Failure & Error Recovery Workflows', () => {
   });
 
   test('should safely sanitize Graph Explorer error banner to prevent XSS execution', async ({ page }) => {
-    await page.goto('/#graph-explorer');
-    await expect(page.locator('#tab-graph')).toBeVisible();
+    await page.goto('/explorer');
+    await expect(page.locator('#cy')).toBeVisible();
 
     const xssPayload = '<img src="x" onerror="window.__xss_fired=true">';
     await page.route(/\/api\/v1\/graph\/subgraph/, async (route) => {
@@ -100,8 +100,8 @@ test.describe('09 - API Failure & Error Recovery Workflows', () => {
   });
 
   test('should handle 409 Conflict in Quarantine Review', async ({ page }) => {
-    await page.goto('/#quarantine');
-    await expect(page.locator('#tab-quarantine')).toBeVisible();
+    await page.goto('/quarantine');
+    await expect(page.locator('#quarantine-tbody')).toBeVisible();
 
     // Intercept review endpoint with 409 Conflict
     await page.route('**/api/v1/quarantine/*/review', async (route) => {

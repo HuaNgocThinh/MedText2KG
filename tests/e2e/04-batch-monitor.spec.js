@@ -3,8 +3,8 @@ const { test, expect } = require('@playwright/test');
 
 test.describe('04 - Batch Pipeline & Queue Monitor Workflow', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/#batch-monitor');
-    await expect(page.locator('#tab-batch')).toBeVisible();
+    await page.goto('/batch');
+    await expect(page.locator('#batch-input')).toBeVisible();
   });
 
   test('should submit asynchronous batch job and display in session history', async ({ page }) => {

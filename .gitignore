@@ -122,6 +122,12 @@ CLAUDE.md
 node_modules/
 **/node_modules/
 
+# Next.js build output and cache
+.next/
+**/.next/
+*.tsbuildinfo
+**/*.tsbuildinfo
+
 # Test artifacts
 test-results/
 playwright-report/
@@ -134,3 +140,5 @@ tests/e2e/artifacts/
 artifacts/*/e2e-report.jsonartifacts/
 reports/
 docs/
+.agents/
+skills-lock.json

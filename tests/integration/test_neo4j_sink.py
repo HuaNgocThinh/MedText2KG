@@ -56,10 +56,12 @@ def test_neo4j_sink_init_constraints_mock():
     sink = Neo4jSink(driver=mock_driver)
     sink.init_constraints()
 
-    assert mock_session.run.call_count == 2
+    # 1 DROP legacy constraint + 2 CREATE constraints (Entity single, Document composite)
+    assert mock_session.run.call_count == 3
     executed_queries = [call.args[0] for call in mock_session.run.call_args_list]
     assert any("FOR (n:Entity) REQUIRE n.id IS UNIQUE" in q for q in executed_queries)
-    assert any("FOR (d:Document) REQUIRE d.id IS UNIQUE" in q for q in executed_queries)
+    assert any("FOR (d:Document) REQUIRE (d.tenant_id, d.id) IS UNIQUE" in q for q in executed_queries)
+    assert any("DROP CONSTRAINT document_id_unique IF EXISTS" in q for q in executed_queries)
 
 
 def test_neo4j_sink_ingest_document_mock():

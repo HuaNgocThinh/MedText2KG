@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
 
 from medtext2kg.api.schemas_v4 import (
     AuditListResponse,
@@ -42,6 +42,7 @@ from medtext2kg.api.security import (
     get_current_user,
     require_role,
 )
+from medtext2kg.auth.jwt_validator import get_jwt_validator
 from medtext2kg.pipeline.batch_processor import BatchPipelineProcessor
 from medtext2kg.pipeline.e2e import EndToEndPipeline
 from medtext2kg.queue.task_queue import TaskQueue
@@ -79,6 +80,11 @@ def get_neo4j_sink() -> Neo4jSink:
     global _neo4j_sink
     if _neo4j_sink is None:
         _neo4j_sink = Neo4jSink()
+        try:
+            _neo4j_sink.init_schema()
+            logger.info("Neo4j schema initialized (composite constraints + legacy migration)")
+        except Exception as exc:
+            logger.warning("Neo4j schema initialization deferred: %s", exc)
     return _neo4j_sink
 
 
@@ -342,6 +348,12 @@ def _background_batch_worker(
     status_code=status.HTTP_202_ACCEPTED,
     summary="Submit Asynchronous Batch Ingestion Job",
 )
+@router_v4.post(
+    "/batch",
+    response_model=JobSubmitResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Submit Asynchronous Batch Ingestion Job (Alias)",
+)
 def submit_batch_job(
     request: JobSubmitRequest,
     background_tasks: BackgroundTasks,
@@ -349,8 +361,35 @@ def submit_batch_job(
         AuthenticatedUser,
         Depends(require_role(UserRole.CLINICIAN, UserRole.SYSTEM_ADMIN)),
     ],
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
 ) -> JobSubmitResponse:
     """Submit up to 500 clinical documents for asynchronous background processing."""
+    effective_tenant = (
+        x_tenant_id.strip() if x_tenant_id and x_tenant_id.strip() else None
+    ) or user.tenant_id or "default_tenant"
+    validator = get_jwt_validator()
+    is_mock = getattr(validator, "auth_provider", "mock") == "mock"
+    is_static_mock = is_mock and (
+        user.user_id.startswith("usr-demo-")
+        or user.user_id.startswith("usr-researcher-")
+        or user.user_id.startswith("usr-physician-")
+        or user.user_id.startswith("usr-admin-")
+        or user.user_id.startswith("usr-auditor-")
+    )
+    if x_tenant_id and x_tenant_id.strip():
+        if (
+            not user.has_role(UserRole.SYSTEM_ADMIN)
+            and not user.has_tenant_access(effective_tenant)
+            and not is_static_mock
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "TENANT_ACCESS_DENIED",
+                    "message": f"User '{user.user_id}' cannot access tenant '{effective_tenant}'.",
+                },
+            )
+
     raw_texts: list[str] = []
     doc_ids: list[str] = []
 
@@ -398,7 +437,7 @@ def submit_batch_job(
 
     ACTIVE_JOBS[job_id] = {
         "job_id": job_id,
-        "tenant_id": user.tenant_id,
+        "tenant_id": effective_tenant,
         "status": "PROCESSING",
         "total_documents": len(raw_texts),
         "total_items": len(raw_texts),
@@ -418,13 +457,13 @@ def submit_batch_job(
         raw_texts,
         doc_ids,
         request.batch_size,
-        user.tenant_id,
+        effective_tenant,
     )
 
     audit = get_audit_logger()
     audit.log(
         user_id=user.user_id,
-        tenant_id=user.tenant_id,
+        tenant_id=effective_tenant,
         role=user.role.value,
         action="BATCH_SUBMIT",
         resource_id=job_id,
@@ -622,11 +661,17 @@ def review_quarantined_record(
 )
 def get_graph_stats(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
 ) -> GraphStatsResponse:
     """Retrieve live aggregate node and relationship counts from Neo4j."""
     sink = get_neo4j_sink()
-    is_admin = bool(user and user.has_role(UserRole.SYSTEM_ADMIN))
-    target_tenant = None if is_admin else (user.tenant_id if user else "default_tenant")
+    if x_tenant_id and x_tenant_id.strip():
+        target_tenant = x_tenant_id.strip()
+    elif user and user.has_role(UserRole.SYSTEM_ADMIN) and user.tenant_id == "system":
+        target_tenant = None
+    else:
+        target_tenant = (user.tenant_id if user else None) or "default_tenant"
+
     queries = CypherQueryGuard.build_stats_query(target_tenant)
     try:
         with sink.driver.session() as s:
@@ -651,7 +696,7 @@ def get_graph_stats(
                 audit = get_audit_logger()
                 audit.log(
                     user_id=user.user_id,
-                    tenant_id=user.tenant_id,
+                    tenant_id=target_tenant or user.tenant_id,
                     role=user.role.value,
                     action="GRAPH_QUERY",
                     resource_id="stats",
@@ -690,6 +735,7 @@ def get_graph_stats(
 def get_document_subgraph(
     document_id: str | None = None,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)] = None,
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
     depth: int = Query(default=1, ge=1, le=2, description="Traversal depth (max 2 hops)"),
     limit_nodes: int = Query(
         default=50, ge=1, le=100, description="Node count limit (default 50, max cap 100)"
@@ -706,8 +752,14 @@ def get_document_subgraph(
     truncated = False
     target_doc_id = document_id or "ALL"
     effective_nodes = max_nodes if max_nodes is not None else limit_nodes
-    target_tenant = (user.tenant_id if user else None) or "default_tenant"
+
+    if x_tenant_id and x_tenant_id.strip():
+        target_tenant = x_tenant_id.strip()
+    else:
+        target_tenant = (user.tenant_id if user else None) or "default_tenant"
+
     is_admin = bool(user and user.has_role(UserRole.SYSTEM_ADMIN))
+    admin_unscoped = is_admin and (x_tenant_id is None) and (user and user.tenant_id == "system")
 
     try:
         with sink.driver.session() as s:
@@ -715,13 +767,13 @@ def get_document_subgraph(
                 # Check document existence for document-specific queries
                 doc_query = (
                     "MATCH (d:Document {id: $doc_id}) "
-                    "WHERE $is_admin OR coalesce(d.tenant_id, 'default_tenant') = $tenant_id "
-                    "RETURN d.id AS id, d.owner_id AS owner_id, d.tenant_id AS tenant_id"
+                    "WHERE ($admin_unscoped OR coalesce(d.tenant_id, 'default_tenant') = $tenant_id) "
+                    "RETURN d.id AS id, d.owner_id AS owner_id, coalesce(d.tenant_id, 'default_tenant') AS tenant_id"
                 )
                 doc_check = s.run(
                     doc_query,
                     doc_id=target_doc_id,
-                    is_admin=is_admin,
+                    admin_unscoped=admin_unscoped,
                     tenant_id=target_tenant,
                 ).single()
                 if not doc_check:
@@ -729,9 +781,12 @@ def get_document_subgraph(
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail={
                             "code": "DOCUMENT_NOT_FOUND",
-                            "message": f"Document '{target_doc_id}' not found in Knowledge Graph.",
+                            "message": f"Document '{target_doc_id}' not found in Knowledge Graph for tenant '{target_tenant}'.",
                         },
                     )
+
+                if admin_unscoped:
+                    target_tenant = doc_check.get("tenant_id") or target_tenant
 
                 doc_owner = doc_check.get("owner_id")
                 if (
@@ -984,3 +1039,36 @@ def list_audit_logs(
         total_logs=len(formatted),
         logs=formatted,
     )
+
+
+# ------------------------------------------------------------------------------
+# 11. Mock OIDC Authentication & Tenant Binding Token Minting
+# ------------------------------------------------------------------------------
+@router_v4.get(
+    "/auth/mock-token",
+    summary="Generate Mock Enterprise JWT Token",
+    tags=["Authentication & Multi-Tenancy"],
+)
+@router_v4.post(
+    "/auth/mock-token",
+    summary="Generate Mock Enterprise JWT Token",
+    tags=["Authentication & Multi-Tenancy"],
+)
+def get_mock_token(
+    role: str = Query("CLINICIAN", description="Target RBAC role"),
+    tenant_id: str = Query("tenant_hospital_a", description="Target healthcare tenant ID"),
+    username: str | None = Query(None, description="Optional username"),
+) -> dict[str, Any]:
+    """Generate a signed mock JWT token bound to the requested role and tenant."""
+    validator = get_jwt_validator()
+    token, user = validator.create_mock_token(
+        role=role,
+        tenant_id=tenant_id,
+        username=username,
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "tenant_id": user.tenant_id,
+        "user": user.model_dump(mode="json"),
+    }
