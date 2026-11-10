@@ -14,7 +14,7 @@ test.describe('07 - Responsive Viewport Matrix', () => {
   for (const vp of VIEWPORTS) {
     test(`should render cleanly at ${vp.name} (${vp.width}x${vp.height}) without horizontal overflow`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      await page.goto('/');
+      await page.goto('/workbench');
 
       // Verify page loaded
       await expect(page.locator('#main-content')).toBeVisible();
@@ -36,9 +36,9 @@ test.describe('07 - Responsive Viewport Matrix', () => {
       expect(overflow.hasDocOverflow).toBe(false);
       expect(overflow.hasBodyOverflow).toBe(false);
 
-      // Verify navigation is usable
-      const tabWorkbench = page.locator('#tab-btn-workbench');
-      await expect(tabWorkbench).toBeVisible();
+      // Verify navigation or main input is usable
+      const navWorkbench = page.locator('#nav-workbench');
+      await expect(navWorkbench).toBeVisible();
 
       // Capture screenshot into artifacts/r4-07h/
       const screenshotPath = path.resolve(__dirname, '../../artifacts/r4-07h', vp.filename);
@@ -49,9 +49,8 @@ test.describe('07 - Responsive Viewport Matrix', () => {
   test('should adapt Cytoscape canvas and inspector layout on tablet/mobile', async ({ page }) => {
     // Test on tablet 768x1024
     await page.setViewportSize({ width: 768, height: 1024 });
-    await page.goto('/#graph-explorer');
+    await page.goto('/explorer');
 
-    await expect(page.locator('#tab-graph')).toBeVisible();
     await expect(page.locator('#cy')).toBeVisible();
     await expect(page.locator('#graph-inspector-card')).toBeVisible();
 

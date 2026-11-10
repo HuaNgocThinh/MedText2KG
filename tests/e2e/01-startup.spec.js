@@ -1,11 +1,11 @@
 // @ts-check
 const { test, expect } = require('@playwright/test');
+const { switchRole } = require('./helpers/auth');
 
-test.describe('01 - Startup, Shell Navigation & Hash Routing', () => {
-  test('should load application root without uncaught console errors', async ({ page }) => {
+test.describe('01 - Startup, Shell Navigation & App Router', () => {
+  test('should load application root, redirect to /workbench, and render shell layout with RBAC controls', async ({ page }) => {
     const consoleErrors = [];
     page.on('console', (msg) => {
-      // Ignore normal API polling logs or info
       if (msg.type() === 'error') {
         consoleErrors.push(msg.text());
       }
@@ -24,28 +24,37 @@ test.describe('01 - Startup, Shell Navigation & Hash Routing', () => {
     const response = await page.goto('/');
     expect(response?.status()).toBe(200);
 
+    // Should redirect to /workbench when authenticated
+    await page.waitForURL('**/workbench');
+    expect(page.url()).toContain('/workbench');
+
     // Title and shell elements
     await expect(page).toHaveTitle(/MedText2KG/i);
     await expect(page.locator('#health-bar')).toBeVisible();
+    await expect(page.locator('#user-profile-button')).toBeVisible();
+    await page.locator('#user-profile-button').click();
     await expect(page.locator('#role-select')).toBeVisible();
     await expect(page.locator('#main-content')).toBeVisible();
+    await expect(page.locator('#sidebar')).toBeVisible();
 
-    // Verify nav tab buttons
-    const tabWorkbench = page.locator('#tab-btn-workbench');
-    const tabQuarantine = page.locator('#tab-btn-quarantine');
-    const tabBatch = page.locator('#tab-btn-batch');
-    const tabGraph = page.locator('#tab-btn-graph');
-    const tabProfiling = page.locator('#tab-btn-profiling');
+    // Default Physician Reviewer navigation permissions
+    await expect(page.locator('#nav-workbench')).toBeVisible();
+    await expect(page.locator('#nav-explorer')).toBeVisible();
+    await expect(page.locator('#nav-batch')).toBeVisible();
+    await expect(page.locator('#nav-quarantine')).toBeVisible();
+    // Audit is locked for physician reviewer (requires AUDITOR or SYSTEM_ADMIN)
+    await expect(page.locator('#nav-audit-locked')).toBeVisible();
 
-    await expect(tabWorkbench).toBeVisible();
-    await expect(tabQuarantine).toBeVisible();
-    await expect(tabBatch).toBeVisible();
-    await expect(tabGraph).toBeVisible();
-    await expect(tabProfiling).toBeVisible();
+    // Test RBAC elevation to System Admin unlocks all subsystems
+    await switchRole(page, 'test_token_admin');
+    await expect(page.locator('#nav-audit')).toBeVisible();
 
-    // Default active tab is workbench
-    await expect(tabWorkbench).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#tab-workbench')).toBeVisible();
+    // Test RBAC demotion to Clinical Researcher locks quarantine
+    await switchRole(page, 'test_token_researcher');
+    await expect(page.locator('#nav-quarantine-locked')).toBeVisible();
+
+    // Reset back to Physician
+    await switchRole(page, 'test_token_physician');
 
     // Ensure no static asset failed
     expect(failedRequests).toEqual([]);
@@ -53,40 +62,64 @@ test.describe('01 - Startup, Shell Navigation & Hash Routing', () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test('should switch tabs and update URL hash correctly', async ({ page }) => {
-    await page.goto('/');
+  test('should navigate via Sidebar to all major clinical subsystems', async ({ page }) => {
+    await page.goto('/workbench');
 
-    // Switch to Quarantine tab
-    await page.click('#tab-btn-quarantine');
-    await expect(page.locator('#tab-quarantine')).toBeVisible();
-    await expect(page.locator('#tab-workbench')).not.toBeVisible();
-    expect(page.url()).toContain('#quarantine');
+    // Elevate to System Admin to access all navigation links
+    await switchRole(page, 'test_token_admin');
 
-    // Switch to Batch tab
-    await page.click('#tab-btn-batch');
-    await expect(page.locator('#tab-batch')).toBeVisible();
-    expect(page.url()).toContain('#batch-monitor');
+    // 1. Switch to Explorer
+    await page.click('#nav-explorer');
+    await page.waitForURL('**/explorer');
+    expect(page.url()).toContain('/explorer');
+    await expect(page.locator('#cy')).toBeVisible();
 
-    // Switch to Graph tab
-    await page.click('#tab-btn-graph');
-    await expect(page.locator('#tab-graph')).toBeVisible();
-    expect(page.url()).toContain('#graph-explorer');
+    // 2. Switch to Batch Ingestion
+    await page.click('#nav-batch');
+    await page.waitForURL('**/batch');
+    expect(page.url()).toContain('/batch');
+    await expect(page.locator('#batch-input')).toBeVisible();
 
-    // Switch to Profiling tab
-    await page.click('#tab-btn-profiling');
-    await expect(page.locator('#tab-profiling')).toBeVisible();
-    expect(page.url()).toContain('#system-dashboard');
+    // 3. Switch to Quarantine
+    await page.click('#nav-quarantine');
+    await page.waitForURL('**/quarantine');
+    expect(page.url()).toContain('/quarantine');
+    await expect(page.locator('#quarantine-tbody')).toBeVisible();
 
-    // Switch back to Workbench tab
-    await page.click('#tab-btn-workbench');
-    await expect(page.locator('#tab-workbench')).toBeVisible();
-    expect(page.url()).toContain('#workbench');
+    // 4. Switch to Audit Trail
+    await page.click('#nav-audit');
+    await page.waitForURL('**/audit');
+    expect(page.url()).toContain('/audit');
+    await expect(page.locator('#audit-records-tbody')).toBeVisible();
+
+    // 5. Switch back to Workbench
+    await page.click('#nav-workbench');
+    await page.waitForURL('**/workbench');
+    expect(page.url()).toContain('/workbench');
+    await expect(page.locator('#narrative-input')).toBeVisible();
   });
 
-  test('should restore active tab from URL hash on direct load', async ({ page }) => {
-    await page.goto('/#graph-explorer');
-    await expect(page.locator('#tab-graph')).toBeVisible();
-    await expect(page.locator('#tab-btn-graph')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#tab-workbench')).not.toBeVisible();
+  test('should support direct App Router URL navigation', async ({ page }) => {
+    await page.goto('/explorer');
+    expect(page.url()).toContain('/explorer');
+    await expect(page.locator('#cy')).toBeVisible();
+
+    await page.goto('/quarantine');
+    expect(page.url()).toContain('/quarantine');
+    await expect(page.locator('#quarantine-tbody')).toBeVisible();
+  });
+
+  test('should execute Sign Out flow and redirect to /login', async ({ page }) => {
+    await page.goto('/workbench');
+
+    await page.locator('#user-profile-button').click();
+    const signOutBtn = page.locator('#btn-sign-out');
+    await expect(signOutBtn).toBeVisible();
+    await signOutBtn.click();
+
+    // Verify redirected to login page
+    await page.waitForURL('**/login');
+    expect(page.url()).toContain('/login');
+    await expect(page.locator('#tenant-select')).toBeVisible();
   });
 });

@@ -11,7 +11,6 @@ from typing import Annotated, Any
 import redis
 from fastapi import Depends, FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from neo4j.exceptions import GqlError
 from pydantic import BaseModel
 
@@ -247,24 +246,6 @@ def create_app(
 
     # Mount V4 API Routes (10 endpoints)
     application.include_router(router_v4)
-
-    # Mount Static Web Workstation (SPA Frontend)
-    frontend_dir: Path | None = None
-    env_frontend = os.getenv("FRONTEND_DIR")
-    if env_frontend and Path(env_frontend).is_dir():
-        frontend_dir = Path(env_frontend).resolve()
-    else:
-        candidate_frontend = Path(__file__).resolve().parents[3] / "frontend"
-        if candidate_frontend.is_dir():
-            frontend_dir = candidate_frontend
-        else:
-            legacy_static = Path(__file__).resolve().parent / "static"
-            if legacy_static.is_dir():
-                frontend_dir = legacy_static
-
-    if frontend_dir and frontend_dir.is_dir():
-        application.mount("/static", StaticFiles(directory=str(frontend_dir)), name="static")
-        application.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 
     return application
 

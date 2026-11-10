@@ -304,3 +304,68 @@ def test_system_admin_has_superuser_access(client: TestClient, jwt_validator: JW
 
         res_quar = client.get("/api/v1/quarantine/records", headers=headers)
         assert res_quar.status_code == status.HTTP_200_OK
+
+
+# ------------------------------------------------------------------------------
+# 4. Mock Token & Tenant Binding Unit Tests (R5-02 Hotfix)
+# ------------------------------------------------------------------------------
+def test_mock_token_endpoint_generates_valid_jwt(client: TestClient):
+    """Ensure /api/v1/auth/mock-token mints a valid signed JWT with requested tenant."""
+    response = client.get("/api/v1/auth/mock-token?role=CLINICIAN&tenant_id=tenant_hospital_a")
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert "access_token" in data
+    assert data["token_type"] == "bearer"
+    assert data["tenant_id"] == "tenant_hospital_a"
+    assert data["user"]["tenant_id"] == "tenant_hospital_a"
+    assert "CLINICIAN" in data["user"]["roles"]
+
+    # Verify that the minted JWT can be used to authenticate requests
+    auth_headers = {
+        "Authorization": f"Bearer {data['access_token']}",
+        "X-Tenant-ID": "tenant_hospital_a",
+    }
+    batch_res = client.post(
+        "/api/v1/jobs/submit",
+        json={"texts": ["Patient diagnosed with acute asthma."], "batch_size": 10},
+        headers=auth_headers,
+    )
+    assert batch_res.status_code == status.HTTP_202_ACCEPTED
+    assert batch_res.json()["status"] == "PENDING"
+
+
+def test_static_demo_clinician_with_x_tenant_id_allows_batch_and_pipeline(client: TestClient):
+    """Ensure static mock token demo-clinician with X-Tenant-ID binds dynamically and succeeds."""
+    headers = {
+        "Authorization": "Bearer demo-clinician",
+        "X-Tenant-ID": "tenant_hospital_a",
+    }
+
+    # 1. Test /api/v1/jobs/submit
+    res_batch = client.post(
+        "/api/v1/jobs/submit",
+        json={"texts": ["Clinician narrative for Hospital Alpha."], "batch_size": 5},
+        headers=headers,
+    )
+    assert res_batch.status_code == status.HTTP_202_ACCEPTED
+    assert res_batch.json()["status"] == "PENDING"
+
+    # 2. Test /api/v1/batch alias
+    res_alias = client.post(
+        "/api/v1/batch",
+        json={"texts": ["Batch alias test for Hospital Alpha."], "batch_size": 5},
+        headers=headers,
+    )
+    assert res_alias.status_code == status.HTTP_202_ACCEPTED
+    assert res_alias.json()["status"] == "PENDING"
+
+    # 3. Test /api/v1/pipeline/process without error
+    res_pipe = client.post(
+        "/api/v1/pipeline/process",
+        json={"text": "Patient with dry cough and mild fever.", "persist_to_graph": False},
+        headers=headers,
+    )
+    assert res_pipe.status_code == status.HTTP_200_OK
+    data = res_pipe.json()
+    assert "document_id" in data
+    assert isinstance(data["nodes"], list)

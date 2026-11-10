@@ -9,6 +9,7 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException, status
 
 from medtext2kg.auth.jwt_validator import (
+    MOCK_STATIC_TOKENS,
     JWTAuthError,
     JWTExpiredError,
     JWTInvalidSignatureError,
@@ -38,6 +39,7 @@ def extract_bearer_token(
 def get_current_user(
     authorization: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
 ) -> AuthenticatedUser:
     """Authenticate incoming request using Bearer JWT or API Key.
 
@@ -55,8 +57,9 @@ def get_current_user(
         )
 
     validator = get_jwt_validator()
+    clean_tenant = x_tenant_id.strip() if x_tenant_id and x_tenant_id.strip() else None
     try:
-        user = validator.decode_token(token)
+        user = validator.decode_token(token, tenant_id=clean_tenant)
     except JWTExpiredError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -82,6 +85,39 @@ def get_current_user(
                 "message": "User account is inactive or disabled.",
             },
         )
+
+    # Enforce and scope tenant identity if explicitly sent via X-Tenant-ID header
+    if x_tenant_id and x_tenant_id.strip():
+        req_tenant = x_tenant_id.strip()
+        clean_tok = token.strip()
+        if clean_tok.lower().startswith("bearer "):
+            clean_tok = clean_tok[7:].strip()
+        is_mock_mode = getattr(validator, "auth_provider", "mock") == "mock"
+        is_mock_static = is_mock_mode and (
+            clean_tok in MOCK_STATIC_TOKENS
+            or user.user_id.startswith("usr-demo-")
+            or user.user_id.startswith("usr-researcher-")
+            or user.user_id.startswith("usr-physician-")
+            or user.user_id.startswith("usr-admin-")
+            or user.user_id.startswith("usr-auditor-")
+        )
+        if (
+            user.has_tenant_access(req_tenant)
+            or user.has_role(UserRole.SYSTEM_ADMIN)
+            or is_mock_static
+        ):
+            user.tenant_id = req_tenant
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "TENANT_ACCESS_DENIED",
+                    "message": (
+                        f"User '{user.user_id}' with tenant '{user.tenant_id}' "
+                        f"cannot access requested tenant '{req_tenant}'."
+                    ),
+                },
+            )
 
     return user
 

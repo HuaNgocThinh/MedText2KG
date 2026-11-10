@@ -3,8 +3,8 @@ const { test, expect } = require('@playwright/test');
 
 test.describe('02 - Clinical Narrative Workbench Workflow', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/#workbench');
-    await expect(page.locator('#tab-workbench')).toBeVisible();
+    await page.goto('/workbench');
+    await expect(page.locator('#narrative-input')).toBeVisible();
   });
 
   test('should load preset case and update char counter', async ({ page }) => {
@@ -85,9 +85,10 @@ test.describe('02 - Clinical Narrative Workbench Workflow', () => {
     // Click View in Graph
     await btnViewInGraph.click();
 
-    // Verify Graph tab is activated
-    await expect(page.locator('#tab-graph')).toBeVisible();
-    await expect(page.locator('#tab-workbench')).not.toBeVisible();
+    // Verify Graph Explorer is activated
+    await page.waitForURL('**/explorer*');
+    expect(page.url()).toContain('/explorer');
+    await expect(page.locator('#cy')).toBeVisible();
 
     // Verify Graph input has the canonical processed doc ID, NOT the mutated one
     const graphDocInput = page.locator('#graph-doc-id');

@@ -219,12 +219,63 @@ class JWTValidator:
 
         return jwt.encode(payload, signing_key, algorithm=algo)
 
+    def create_mock_token(
+        self,
+        role: UserRole | str = UserRole.CLINICIAN,
+        tenant_id: str = "tenant_hospital_a",
+        username: str | None = None,
+        user_id: str | None = None,
+        email: str | None = None,
+    ) -> tuple[str, AuthenticatedUser]:
+        """Generate a signed mock JWT token and corresponding AuthenticatedUser principal."""
+        if isinstance(role, str):
+            clean_r = role.strip().upper()
+            try:
+                target_role = UserRole(clean_r)
+            except ValueError:
+                if clean_r in ("RESEARCHER", "CLINICAL_RESEARCHER"):
+                    target_role = UserRole.CLINICIAN
+                elif clean_r in ("PHYSICIAN", "PHYSICIAN_REVIEWER"):
+                    target_role = UserRole.REVIEWER
+                elif clean_r in ("ADMIN", "SYSADMIN"):
+                    target_role = UserRole.SYSTEM_ADMIN
+                else:
+                    target_role = UserRole.CLINICIAN
+        else:
+            target_role = role
+
+        clean_tenant = tenant_id.strip() if tenant_id and tenant_id.strip() else "default_tenant"
+        clean_username = (
+            username.strip()
+            if username and username.strip()
+            else f"demo_{target_role.value.lower()}"
+        )
+        uid = user_id or f"usr-{clean_username.lower().replace('_', '-')}"
+        mail = email or f"{clean_username.lower()}@hospital.org"
+
+        user = AuthenticatedUser(
+            user_id=uid,
+            username=clean_username,
+            email=mail,
+            roles=[target_role],
+            tenant_id=clean_tenant,
+            is_active=True,
+        )
+        # Configure TTL to a minimum of 24 hours for mock tokens (R5-02 optimization)
+        token = self.create_access_token(
+            user,
+            expires_delta=timedelta(hours=24),
+            custom_claims={"is_mock": True},
+        )
+        return token, user
+
     def decode_token(
         self,
         token: str,
         *,
         verify_exp: bool = True,
         verify_claims: bool = True,
+        tenant_id: str | None = None,
     ) -> AuthenticatedUser:
         """Decode and rigorously validate a JWT Bearer token into an AuthenticatedUser."""
         if not token or not isinstance(token, str):
@@ -236,7 +287,10 @@ class JWTValidator:
 
         # Check mock/dev static tokens when in mock mode
         if self.auth_provider == "mock" and clean_token in MOCK_STATIC_TOKENS:
-            return MOCK_STATIC_TOKENS[clean_token]
+            user = MOCK_STATIC_TOKENS[clean_token].model_copy(deep=True)
+            if tenant_id and tenant_id.strip():
+                user.tenant_id = tenant_id.strip()
+            return user
 
         # Determine verification key based on token header algorithm or configured algorithm
         try:
@@ -255,9 +309,22 @@ class JWTValidator:
         if not verification_key:
             raise JWTAuthError("Verification key not configured", code="CONFIG_ERROR")
 
+        # In mock mode, relax expiration check for mock-generated tokens to avoid session interruption
+        decode_verify_exp = verify_exp
+        if self.auth_provider == "mock":
+            try:
+                unverified_payload = jwt.decode(
+                    clean_token,
+                    options={"verify_signature": False},
+                )
+                if unverified_payload.get("is_mock") or str(unverified_payload.get("sub", "")).startswith("usr-demo"):
+                    decode_verify_exp = False
+            except Exception:
+                pass
+
         decode_options = {
             "verify_signature": True,
-            "verify_exp": verify_exp,
+            "verify_exp": decode_verify_exp,
             "verify_iat": True,
             "verify_iss": verify_claims and bool(self.issuer),
             "verify_aud": verify_claims and bool(self.audience),

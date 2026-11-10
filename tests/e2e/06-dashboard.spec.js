@@ -3,8 +3,8 @@ const { test, expect } = require('@playwright/test');
 
 test.describe('06 - System Profiling & Benchmark Dashboard Workflow', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/#system-dashboard');
-    await expect(page.locator('#tab-profiling')).toBeVisible();
+    await page.goto('/audit');
+    await expect(page.locator('#audit-records-tbody')).toBeVisible();
   });
 
   test('should display metric scope badges correctly (LIVE, SESSION, HISTORICAL)', async ({ page }) => {
