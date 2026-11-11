@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import {
   FileText,
   Network,
+  Sparkles,
   Layers,
   AlertTriangle,
   ClipboardList,
@@ -34,6 +35,13 @@ const NAV_ITEMS: readonly NavItem[] = [
     href: '/explorer',
     icon: Network,
     description: 'Interactive Neo4j knowledge topology',
+  },
+  {
+    label: 'Clinical GraphRAG',
+    href: '/rag',
+    icon: Sparkles,
+    description: 'Active knowledge assistant & Text2Cypher',
+    roles: ['CLINICIAN', 'PHYSICIAN_REVIEWER', 'REVIEWER', 'SYSTEM_ADMIN'],
   },
   {
     label: 'Batch Ingestion',

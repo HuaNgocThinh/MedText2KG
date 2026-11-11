@@ -33,6 +33,7 @@ test.describe('08 - Accessibility Runtime & Keyboard Navigation', () => {
 
     const navWorkbench = page.locator('#nav-workbench');
     const navExplorer = page.locator('#nav-explorer');
+    const navRag = page.locator('#nav-rag');
     const navBatch = page.locator('#nav-batch');
     const navQuarantine = page.locator('#nav-quarantine');
     const navAudit = page.locator('#nav-audit');
@@ -44,6 +45,10 @@ test.describe('08 - Accessibility Runtime & Keyboard Navigation', () => {
     // Tab -> Explorer
     await page.keyboard.press('Tab');
     await expect(navExplorer).toBeFocused();
+
+    // Tab -> Clinical GraphRAG
+    await page.keyboard.press('Tab');
+    await expect(navRag).toBeFocused();
 
     // Tab -> Batch
     await page.keyboard.press('Tab');
