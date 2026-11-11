@@ -32,9 +32,10 @@ describe('Sidebar Component Lock Icon Logic', () => {
 
     render(<Sidebar />);
 
-    // Workbench, Explorer, Batch are unlocked links
+    // Workbench, Explorer, Clinical GraphRAG, Batch are unlocked links
     expect(screen.getByRole('link', { name: /Workbench/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Graph Explorer/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Clinical GraphRAG/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Batch Ingestion/i })).toBeInTheDocument();
 
     // Quarantine Review and Audit Trail are locked (not links)
@@ -60,6 +61,7 @@ describe('Sidebar Component Lock Icon Logic', () => {
     // ALL items including Quarantine Review and Audit Trail MUST be unlocked links
     expect(screen.getByRole('link', { name: /Workbench/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Graph Explorer/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Clinical GraphRAG/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Batch Ingestion/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Quarantine Review/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Audit Trail/i })).toBeInTheDocument();

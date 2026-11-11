@@ -15,6 +15,7 @@ from neo4j.exceptions import GqlError
 from pydantic import BaseModel
 
 from medtext2kg.api.models import ExtractRequest, ProcessRequest
+from medtext2kg.api.routes_rag import router as router_rag
 from medtext2kg.api.routes_v4 import router as router_v4
 from medtext2kg.api.security import AuthenticatedUser, UserRole, get_current_user
 from medtext2kg.config import Settings
@@ -246,6 +247,9 @@ def create_app(
 
     # Mount V4 API Routes (10 endpoints)
     application.include_router(router_v4)
+
+    # Mount R5 Clinical GraphRAG Routes (R5-03)
+    application.include_router(router_rag)
 
     return application
 

@@ -9,6 +9,8 @@ import type {
 } from '@/types/workbench';
 import type {
   GraphStatsResponse,
+  SubgraphEdge,
+  SubgraphNode,
   SubgraphResponse,
 } from '@/types/graph';
 import type {
@@ -319,4 +321,53 @@ export const authApi = {
       },
     }),
 };
+
+export interface RAGQueryRequest {
+  query: string;
+  max_hops?: number;
+  include_subgraph?: boolean;
+}
+
+export interface RAGQueryResponse {
+  answer: string;
+  cypher_query: string;
+  citations: string[];
+  evidence_graph: {
+    nodes: SubgraphNode[];
+    edges: SubgraphEdge[];
+  };
+  execution_time_ms: number;
+}
+
+export interface Text2CypherRequest {
+  query: string;
+}
+
+export interface Text2CypherResponse {
+  cypher_query: string;
+  sanitized_query: string;
+  parameters: Record<string, unknown>;
+  execution_time_ms: number;
+}
+
+export const ragApi = {
+  query: (payload: RAGQueryRequest, explicitTenantId?: string): Promise<RAGQueryResponse> => {
+    const activeTenant = explicitTenantId || useAuthStore.getState().tenantId;
+    return request<RAGQueryResponse>('/api/v1/rag/query', {
+      method: 'POST',
+      headers: activeTenant ? { 'X-Tenant-ID': activeTenant } : {},
+      body: JSON.stringify(payload),
+    });
+  },
+
+  text2cypher: (payload: Text2CypherRequest, explicitTenantId?: string): Promise<Text2CypherResponse> => {
+    const activeTenant = explicitTenantId || useAuthStore.getState().tenantId;
+    return request<Text2CypherResponse>('/api/v1/rag/text2cypher', {
+      method: 'POST',
+      headers: activeTenant ? { 'X-Tenant-ID': activeTenant } : {},
+      body: JSON.stringify(payload),
+    });
+  },
+};
+
 

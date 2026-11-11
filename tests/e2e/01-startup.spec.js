@@ -40,6 +40,7 @@ test.describe('01 - Startup, Shell Navigation & App Router', () => {
     // Default Physician Reviewer navigation permissions
     await expect(page.locator('#nav-workbench')).toBeVisible();
     await expect(page.locator('#nav-explorer')).toBeVisible();
+    await expect(page.locator('#nav-rag')).toBeVisible();
     await expect(page.locator('#nav-batch')).toBeVisible();
     await expect(page.locator('#nav-quarantine')).toBeVisible();
     // Audit is locked for physician reviewer (requires AUDITOR or SYSTEM_ADMIN)
