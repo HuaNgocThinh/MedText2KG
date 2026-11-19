@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/auth');
 const { switchRole } = require('./helpers/auth');
 
 test.describe('03 - Quarantine & Safety Review (HITL) Workflow', () => {

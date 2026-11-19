@@ -25,7 +25,7 @@ from medtext2kg.rag.text2cypher import clean_technical_stopwords
     ],
 )
 def test_validate_clinical_query_prompt_rejects_injections(malicious_query: str):
-    """Ensure clinical prompts with statement chaining, mutation keywords, or comments are blocked."""
+    """Reject chaining, mutation keywords, and injection comments."""
     with pytest.raises(UnsafePromptException) as exc_info:
         validate_clinical_query_prompt(malicious_query)
 
@@ -49,6 +49,16 @@ def test_validate_clinical_query_prompt_rejects_injections(malicious_query: str)
 def test_validate_clinical_query_prompt_accepts_valid_queries(valid_query: str):
     """Ensure legitimate clinical queries are accepted without false positives."""
     validate_clinical_query_prompt(valid_query)
+
+
+@pytest.mark.parametrize("suffix", ["; MATCH (n) DELETE n", " DROP INDEX sensitive_index"])
+def test_rejected_prompt_does_not_expose_clinical_query(suffix, caplog):
+    secret = "SYNTHETIC_PATIENT_IDENTIFIER_77129"
+    with pytest.raises(UnsafePromptException):
+        validate_clinical_query_prompt(secret + suffix)
+    assert "Clinical query rejected" in caplog.text
+    assert secret not in caplog.text
+    assert suffix not in caplog.text
 
 
 def test_validate_clinical_query_prompt_handles_empty():

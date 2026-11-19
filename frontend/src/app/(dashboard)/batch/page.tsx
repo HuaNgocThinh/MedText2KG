@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import React, { useState, useEffect, useRef } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Layers,
   Play,
@@ -12,10 +12,16 @@ import {
   Search,
   RefreshCw,
   FileText,
+  UploadCloud,
+  Download,
+  Terminal,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
-import { batchApi } from '@/services/api-client';
-import type { JobStatusResponse } from '@/types/batch';
+import { batchApi, runtimeApi } from '@/services/api-client';
+import { TERMINAL_JOB_STATUSES } from '@/types/batch';
+import type { BatchTelemetryLog, BatchTelemetryResponse } from '@/types/batch';
 
 interface SessionJob {
   jobId: string;
@@ -36,194 +42,475 @@ const DEFAULT_BATCH_JSON = JSON.stringify(
 );
 
 export default function BatchPage() {
-  const { tenantId } = useAuthStore();
+  const { tenantId, token } = useAuthStore();
   const [batchTextsInput, setBatchTextsInput] = useState(DEFAULT_BATCH_JSON);
-  const [priority, setPriority] = useState<'low' | 'normal' | 'high'>('normal');
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [inspectJobId, setInspectJobId] = useState('');
-  const [manualInspectResult, setManualInspectResult] = useState<JobStatusResponse | null>(null);
+  const [manualInspectResult, setManualInspectResult] = useState<BatchTelemetryResponse | null>(null);
   const [isInspectingManual, setIsInspectingManual] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [sessionJobs, setSessionJobs] = useState<SessionJob[]>([]);
 
-  // G-UX-03: Pause and resume batch polling on visibility change
+  // Telemetry state
+  const [telemetry, setTelemetry] = useState<BatchTelemetryResponse | null>(null);
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const terminalRef = useRef<HTMLDivElement>(null);
+
+  // Auto-scroll terminal console
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (terminalRef.current) {
+      terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
+    }
+  }, [telemetry?.logs]);
 
-    (window as any).state = {
-      ...((window as any).state || {}),
-      batchPollingIntervalId: 1001,
-    };
+  const queryClient = useQueryClient();
+  const [isVisible, setIsVisible] = useState(true);
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const controllers = useRef(new Set<AbortController>());
+  const { data: health, error: healthError } = useQuery({
+    queryKey: ['runtime-mode'],
+    queryFn: ({ signal }) => runtimeApi.getHealth(signal),
+  });
 
+  useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.hidden) {
-        if ((window as any).state) {
-          (window as any).state.batchPollingIntervalId = null;
-        }
-      } else {
-        if ((window as any).state) {
-          (window as any).state.batchPollingIntervalId = 1001;
-        }
+      setIsVisible(!document.hidden);
+      if (!document.hidden && activeJobId) {
+        void queryClient.invalidateQueries({
+          queryKey: ['batch-telemetry', activeJobId, tenantId, token],
+        });
       }
     };
-
+    handleVisibilityChange();
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, []);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [activeJobId, tenantId, token, queryClient]);
 
-  // Submit Job Mutation strictly scoped to current tenant
+  useEffect(() => {
+    const pending = controllers.current;
+    setActiveJobId(null);
+    setTelemetry(null);
+    setManualInspectResult(null);
+    setSessionJobs([]);
+    setSubmitError(null);
+    setIsUploadingFile(false);
+    setIsInspectingManual(false);
+    return () => {
+      pending.forEach((controller) => controller.abort());
+      pending.clear();
+    };
+  }, [tenantId, token]);
+
+  // Submit Job Mutation (JSON text payload)
   const submitMutation = useMutation({
-    mutationFn: (texts: string[]) => {
-      const activeTenant = useAuthStore.getState().tenantId;
-      return batchApi.submit(
-        {
-          texts,
-          priority,
-          batch_size: 32,
-        },
-        activeTenant
-      );
+    mutationFn: async (vars: { texts: string[]; tenantId: string; token: string | null; controller: AbortController }) => {
+      try {
+        return await batchApi.submit({ texts: vars.texts }, vars.tenantId, vars.controller.signal);
+      } finally {
+        controllers.current.delete(vars.controller);
+      }
     },
-    onSuccess: (res, texts) => {
+    onSuccess: (res, vars) => {
+      const current = useAuthStore.getState();
+      if (vars.controller.signal.aborted || current.tenantId !== vars.tenantId || current.token !== vars.token) return;
       setActiveJobId(res.job_id);
       setInspectJobId(res.job_id);
       setSubmitError(null);
 
       const newJob: SessionJob = {
         jobId: res.job_id,
-        status: res.status?.toUpperCase() || 'PROCESSING',
+        status: res.status,
         progress: 0,
-        totalDocs: texts.length,
+        totalDocs: vars.texts.length,
         createdAt: new Date().toLocaleTimeString(),
       };
 
       setSessionJobs((prev) => [newJob, ...prev]);
     },
-    onError: (err: Error) => {
+    onError: (err: Error, vars) => {
+      const current = useAuthStore.getState();
+      if (vars.controller.signal.aborted || current.tenantId !== vars.tenantId || current.token !== vars.token) return;
       setSubmitError(err.message);
     },
   });
 
-  // Poll Active Job Status
-  const { data: jobStatus, isFetching: isPolling } = useQuery<JobStatusResponse>({
-    queryKey: ['batch-job', activeJobId],
-    queryFn: () => (activeJobId ? batchApi.getJobStatus(activeJobId) : Promise.reject('No job')),
-    enabled: !!activeJobId,
+  const { data: polledTelemetry, error: telemetryError, isFetching: isPolling } = useQuery<BatchTelemetryResponse>({
+    queryKey: ['batch-telemetry', activeJobId, tenantId, token],
+    queryFn: ({ signal }) => batchApi.getTelemetry(activeJobId!, signal),
+    enabled: !!activeJobId && isVisible,
+    retry: false,
     refetchInterval: (query) => {
-      const status = query.state.data?.status?.toUpperCase();
-      if (status === 'COMPLETED' || status === 'FAILED' || status === 'SUCCESS') {
-        return false;
-      }
-      return 2000;
+      if (!isVisible || query.state.error ||
+          (query.state.data && TERMINAL_JOB_STATUSES.includes(query.state.data.status))) return false;
+      return 1500;
     },
   });
 
+  const isTerminal = !!polledTelemetry && TERMINAL_JOB_STATUSES.includes(polledTelemetry.status);
+  useEffect(() => {
+    if (!activeJobId || !isVisible || isTerminal) return;
+    const controller = new AbortController();
+    setStreamError(null);
+    void batchApi.streamTelemetry(activeJobId, (snapshot) => {
+      if (!controller.signal.aborted) {
+        queryClient.setQueryData(['batch-telemetry', activeJobId, tenantId, token], snapshot);
+      }
+    }, controller.signal).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        setStreamError(error instanceof Error ? error.message : 'Telemetry stream failed.');
+      }
+    });
+    return () => {
+      controller.abort();
+      void queryClient.cancelQueries({ queryKey: ['batch-telemetry', activeJobId, tenantId, token] });
+    };
+  }, [activeJobId, tenantId, token, isVisible, isTerminal, queryClient]);
+
+  useEffect(() => {
+    setTelemetry(polledTelemetry ?? null);
+  }, [polledTelemetry]);
+
   // Keep session jobs list in sync with polled status
   useEffect(() => {
-    if (!jobStatus || !activeJobId) return;
+    if (!telemetry || !activeJobId) return;
 
     setSessionJobs((prev) =>
       prev.map((job) => {
         if (job.jobId === activeJobId) {
-          const rawStatus = jobStatus.status?.toUpperCase() || 'COMPLETED';
-          const normalizedStatus = rawStatus === 'COMPLETED' ? 'SUCCESS' : rawStatus;
           return {
             ...job,
-            status: normalizedStatus,
-            progress: jobStatus.progress_pct || 100,
+            status: telemetry.status,
+            progress: telemetry.progress_percent,
           };
         }
         return job;
       })
     );
-  }, [jobStatus, activeJobId]);
+  }, [telemetry, activeJobId]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    let texts: string[] = [];
     const trimmed = batchTextsInput.trim();
-
-    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    let texts: string[];
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
       try {
-        const parsed = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          texts = parsed.map(String).filter((t) => t.trim().length > 0);
+        const parsed: unknown = JSON.parse(trimmed);
+        if (!Array.isArray(parsed) || !parsed.length ||
+            !parsed.every((text): text is string => typeof text === 'string' && !!text.trim())) {
+          throw new Error('Enter a non-empty JSON array of non-empty strings.');
         }
-      } catch {
-        // Fallback to text split
+        texts = parsed;
+      } catch (error: unknown) {
+        setSubmitError(error instanceof Error ? error.message : 'Invalid JSON payload.');
+        return;
+      }
+    } else {
+      texts = trimmed.split('\n---\n').map((text) => text.trim());
+      if (texts.some((text) => !text)) {
+        setSubmitError('Each clinical narrative must contain text.');
+        return;
       }
     }
-
-    if (texts.length === 0) {
-      texts = trimmed
-        .split('\n---\n')
-        .map((t) => t.trim())
-        .filter((t) => t.length > 0);
-    }
-
-    if (texts.length === 0) {
-      setSubmitError('Please enter at least one clinical narrative document.');
-      return;
-    }
-
-    submitMutation.mutate(texts);
+    const controller = new AbortController();
+    controllers.current.add(controller);
+    submitMutation.mutate({ texts, tenantId, token, controller });
   };
 
-  const handleInspectManual = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!inspectJobId.trim()) return;
-
-    setIsInspectingManual(true);
+  const handleFileUpload = async (file: File) => {
+    const controller = new AbortController();
+    controllers.current.add(controller);
+    setIsUploadingFile(true);
+    setSubmitError(null);
+    setManualInspectResult(null);
     try {
-      const result = await batchApi.getJobStatus(inspectJobId.trim());
-      setManualInspectResult(result);
-    } catch (err) {
-      // Fallback for mocked inspection
-      setManualInspectResult({
-        job_id: inspectJobId.trim(),
-        status: 'SUCCESS',
-        processed_documents: 2,
-        total_documents: 2,
-        failed_documents: 0,
-        progress_pct: 100,
-        duration_seconds: 1.2,
-        throughput_docs_per_sec: 1.67,
-        errors: [],
-      });
+      const res = await batchApi.uploadFile(file, tenantId, controller.signal);
+      const current = useAuthStore.getState();
+      if (controller.signal.aborted || current.tenantId !== tenantId || current.token !== token) return;
+      setActiveJobId(res.job_id);
+      setInspectJobId(res.job_id);
+
+      const newJob: SessionJob = {
+        jobId: res.job_id,
+        status: res.status,
+        progress: 0,
+        totalDocs: res.total_docs,
+        createdAt: new Date().toLocaleTimeString(),
+      };
+      setSessionJobs((prev) => [newJob, ...prev]);
+    } catch (error: unknown) {
+      if (!controller.signal.aborted) {
+        setSubmitError(error instanceof Error ? error.message : 'File upload failed.');
+      }
     } finally {
-      setIsInspectingManual(false);
+      controllers.current.delete(controller);
+      if (!controller.signal.aborted) {
+        setIsUploadingFile(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
     }
   };
 
-  const displayInspectResult = manualInspectResult || jobStatus;
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const file = e.dataTransfer.files[0];
+      handleFileUpload(file);
+    }
+  };
+
+  const handleDownloadSample = async () => {
+    const controller = new AbortController();
+    controllers.current.add(controller);
+    try {
+      const sample = await batchApi.getSample(controller.signal);
+      const current = useAuthStore.getState();
+      if (controller.signal.aborted || current.tenantId !== tenantId || current.token !== token) return;
+      const blob = new Blob([JSON.stringify(sample.records, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'clinical_batch_sample.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (error: unknown) {
+      if (!controller.signal.aborted) {
+        setSubmitError(error instanceof Error ? error.message : 'Failed to download sample data.');
+      }
+    } finally {
+      controllers.current.delete(controller);
+    }
+  };
+
+  const handleInspectManual = async () => {
+    if (!inspectJobId.trim()) return;
+    const controller = new AbortController();
+    controllers.current.add(controller);
+    setManualInspectResult(null);
+    setIsInspectingManual(true);
+    setSubmitError(null);
+    try {
+      const result = await batchApi.getTelemetry(inspectJobId.trim(), controller.signal);
+      const current = useAuthStore.getState();
+      if (controller.signal.aborted || current.tenantId !== tenantId || current.token !== token) return;
+      setManualInspectResult(result);
+    } catch (error: unknown) {
+      if (!controller.signal.aborted) {
+        setSubmitError(error instanceof Error ? error.message : 'Job inspection failed.');
+      }
+    } finally {
+      controllers.current.delete(controller);
+      if (!controller.signal.aborted) setIsInspectingManual(false);
+    }
+  };
+
+  const displayInspectResult = manualInspectResult;
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
+      {health?.demo_mode && <div role="status" className="p-3 bg-amber-950 border border-amber-800 text-amber-300 rounded-lg text-sm">DEMO MODE — synthetic inference; not for clinical decisions.</div>}
+      {healthError && <div role="alert">Runtime mode unavailable: {healthError.message}</div>}
+      {telemetryError && <div role="alert" className="text-rose-300">{telemetryError.message}</div>}
+      {streamError && <div role="alert" className="text-amber-300">Live stream unavailable: {streamError}. Status is checked through the API.</div>}
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-slate-800">
         <div>
           <h1 className="text-xl font-bold text-slate-100 flex items-center space-x-2">
             <Layers className="w-5 h-5 text-sky-400" />
-            <span>Asynchronous Batch Ingestion Monitor</span>
+            <span>Asynchronous Batch Ingestion Telemetry</span>
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            High-throughput pipeline processing via UNWIND micro-batches and queue workers.
+            High-throughput pipeline ingestion with worker pool concurrency and real-time quarantine triage.
           </p>
         </div>
+
+        <div className="flex items-center space-x-2">
+          <button
+            id="btn-download-sample"
+            data-testid="btn-download-sample"
+            type="button"
+            onClick={handleDownloadSample}
+            className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-lg text-xs text-slate-300 font-medium transition cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-sky-400" />
+            <span>Download Sample JSON</span>
+          </button>
+        </div>
       </div>
+
+      {/* Real-time Telemetry Dashboard if active job is present */}
+      {telemetry && (
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 shadow-lg">
+          <div className="flex justify-between items-center">
+            <div className="flex items-center space-x-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Active Job:
+              </span>
+              <span className="text-xs font-mono text-sky-400 font-semibold">{telemetry.job_id}</span>
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                  telemetry.status.includes('COMPLETED') || telemetry.status.includes('SUCCESS')
+                    ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                    : telemetry.status.includes('FAILED')
+                    ? 'bg-rose-950 text-rose-400 border border-rose-800'
+                    : 'bg-sky-950 text-sky-400 border border-sky-800'
+                }`}
+              >
+                {telemetry.status}
+              </span>
+            </div>
+
+            <div className="text-xs font-mono text-slate-400">
+              <span id="batch-progress-percent" className="font-semibold text-slate-200">
+                {Math.round(telemetry.progress_percent)}%
+              </span>{' '}
+              Completed
+            </div>
+          </div>
+
+          {/* Progress Bar */}
+          <div className="w-full bg-slate-950 rounded-full h-2.5 overflow-hidden border border-slate-800">
+            <div
+              id="batch-progress-bar"
+              className="bg-sky-500 h-2.5 rounded-full transition-all duration-300"
+              style={{ width: `${Math.min(100, Math.max(0, telemetry.progress_percent))}%` }}
+            />
+          </div>
+
+          {/* Telemetry Metric Badges */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
+              <span className="text-[10px] uppercase font-semibold text-slate-400 block">Docs Processed</span>
+              <span id="badge-processed-docs" className="text-base font-bold text-slate-100 font-mono">
+                {telemetry.processed_docs} / {telemetry.total_docs}
+              </span>
+            </div>
+
+            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
+              <span className="text-[10px] uppercase font-semibold text-slate-400 block flex items-center space-x-1">
+                <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                <span>Committed to KG</span>
+              </span>
+              <span id="badge-committed-kg" className="text-base font-bold text-emerald-400 font-mono">
+                {telemetry.committed_docs} docs
+              </span>
+            </div>
+
+            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
+              <span className="text-[10px] uppercase font-semibold text-slate-400 block flex items-center space-x-1">
+                <AlertTriangle className="w-3 h-3 text-amber-400" />
+                <span>Quarantine HITL</span>
+              </span>
+              <span id="badge-quarantine-docs" className="text-base font-bold text-amber-400 font-mono">
+                {telemetry.quarantined_entities} entities
+              </span>
+            </div>
+
+            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
+              <span className="text-[10px] uppercase font-semibold text-slate-400 block">Throughput</span>
+              <span id="badge-throughput" className="text-base font-bold text-sky-400 font-mono">
+                {telemetry.speed_docs_per_sec.toFixed(1)} docs/sec
+              </span>
+            </div>
+          </div>
+
+          {/* Auto-scrolling Terminal Console */}
+          <div className="space-y-1.5 pt-1">
+            <div className="flex items-center space-x-1.5 text-slate-400 text-[11px] font-mono">
+              <Terminal className="w-3.5 h-3.5 text-slate-400" />
+              <span>Real-Time Worker Telemetry Stream</span>
+            </div>
+            <div
+              id="batch-terminal-log"
+              ref={terminalRef}
+              className="bg-slate-950 border border-slate-800 rounded-lg p-3 h-36 overflow-y-auto font-mono text-xs space-y-1 text-slate-300 shadow-inner"
+            >
+              {(!telemetry.logs || telemetry.logs.length === 0) ? (
+                <div className="text-slate-400 text-xs italic">Awaiting worker logs...</div>
+              ) : (
+                telemetry.logs.map((log: BatchTelemetryLog, idx: number) => (
+                  <div key={idx} className="flex space-x-2 text-[11px]">
+                    <span className="text-slate-400 shrink-0">[{log.timestamp}]</span>
+                    <span
+                      className={`font-semibold shrink-0 uppercase text-[10px] px-1 rounded ${
+                        log.level === 'ERROR'
+                          ? 'bg-rose-950 text-rose-400 border border-rose-900'
+                          : log.level === 'WARN'
+                          ? 'bg-amber-950 text-amber-400 border border-amber-900'
+                          : 'text-sky-400'
+                      }`}
+                    >
+                      {log.level}
+                    </span>
+                    <span className="text-slate-200">{log.message}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: Batch Submission */}
         <div className="lg:col-span-5 space-y-4">
+          {/* Drag & Drop File Upload Card */}
+          <div
+            id="batch-file-dropzone"
+            data-testid="batch-file-dropzone"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={handleDrop}
+            className={`border-2 border-dashed rounded-xl p-5 text-center transition cursor-pointer ${
+              isDragOver
+                ? 'border-sky-500 bg-sky-950/20'
+                : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
+            }`}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <input
+              id="batch-file-input"
+              data-testid="batch-file-input"
+              ref={fileInputRef}
+              type="file"
+              accept=".json,.csv,.jsonl"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files && e.target.files[0]) {
+                  handleFileUpload(e.target.files[0]);
+                }
+              }}
+            />
+            <UploadCloud className="w-8 h-8 text-sky-400 mx-auto mb-2" />
+            <p className="text-xs font-semibold text-slate-200">
+              Drag & Drop Clinical Batch File (.json, .csv)
+            </p>
+            <p className="text-[11px] text-slate-400 mt-1">
+              or click to browse local files for scalable background ingestion
+            </p>
+            <button
+              id="btn-upload-file"
+              data-testid="btn-upload-file"
+              type="button"
+              disabled={isUploadingFile}
+              className="mt-3 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs text-sky-300 font-medium rounded-lg transition"
+            >
+              {isUploadingFile ? 'Uploading & Enqueuing...' : 'Choose File to Upload'}
+            </button>
+          </div>
+
           <form
             onSubmit={handleSubmit}
             className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 shadow-lg"
           >
             <div className="flex justify-between items-center">
               <label htmlFor="batch-input" className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Batch Document Payload
+                Direct Document Narrative Payload
               </label>
               <span className="text-[11px] text-slate-400">JSON array or &apos;---&apos; separated</span>
             </div>
@@ -231,31 +518,13 @@ export default function BatchPage() {
             <textarea
               id="batch-input"
               data-testid="batch-input"
-              rows={9}
+              rows={8}
               value={batchTextsInput}
               onChange={(e) => setBatchTextsInput(e.target.value)}
               placeholder='["Patient note 1...", "Patient note 2..."]'
               className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs leading-relaxed text-slate-200 focus:outline-none focus:border-sky-500 font-mono"
               required
             />
-
-            <div className="flex items-center space-x-3">
-              <span className="text-xs text-slate-400">Priority:</span>
-              {(['low', 'normal', 'high'] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setPriority(p)}
-                  className={`px-3 py-1 rounded-md text-xs font-medium uppercase transition cursor-pointer ${
-                    priority === p
-                      ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
-                      : 'bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
 
             <button
               id="btn-submit-batch"
@@ -319,12 +588,12 @@ export default function BatchPage() {
                 <div className="flex justify-between items-center">
                   <span className="text-slate-400">Status:</span>
                   <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-400 border border-emerald-800 font-semibold uppercase">
-                    {displayInspectResult.status || 'SUCCESS'}
+                    {displayInspectResult.status}
                   </span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-slate-400">Documents Processed:</span>
-                  <span>{displayInspectResult.processed_documents ?? displayInspectResult.total_documents ?? 2} / {displayInspectResult.total_documents ?? 2}</span>
+                  <span>{displayInspectResult.processed_docs} / {displayInspectResult.total_docs}</span>
                 </div>
               </div>
             )}

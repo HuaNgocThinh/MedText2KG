@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -14,40 +14,24 @@ import {
   UserCheck,
   RefreshCw,
   ShieldAlert,
+  Edit3,
+  ExternalLink,
 } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
-import { quarantineApi } from '@/services/api-client';
-import type { QuarantineRecordSummary } from '@/types/quarantine';
-
-const MOCK_FALLBACK_RECORDS: QuarantineRecordSummary[] = [
-  {
-    record_id: 'q-rec-001',
-    document_id: 'DOC-BRONCHITIS-001',
-    quarantine_reason: 'Ambiguous entity mention: "chest discomfort" overlaps multiple ontology classes',
-    confidence_score: 0.62,
-    status: 'PENDING',
-    created_at: new Date(Date.now() - 3600000).toISOString(),
-    entity_count: 3,
-    relationship_count: 2,
-  },
-  {
-    record_id: 'q-rec-002',
-    document_id: 'DOC-PNEUMONIA-001',
-    quarantine_reason: 'Low confidence ontology alignment (68%) for medication dosage constraint',
-    confidence_score: 0.68,
-    status: 'PENDING',
-    created_at: new Date(Date.now() - 7200000).toISOString(),
-    entity_count: 5,
-    relationship_count: 4,
-  },
-];
+import { ApiError, quarantineApi, runtimeApi } from '@/services/api-client';
+import type { QuarantineItem } from '@/types/quarantine';
 
 export default function QuarantinePage() {
   const queryClient = useQueryClient();
-  const { hasRole, user } = useAuthStore();
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
-  const [selectedRecord, setSelectedRecord] = useState<QuarantineRecordSummary | null>(null);
+  const { hasRole, user, tenantId, token } = useAuthStore();
+  const adjudicationController = useRef<AbortController | null>(null);
+
+  useEffect(() => () => adjudicationController.current?.abort(), [tenantId, token]);
+  const [statusFilter, setStatusFilter] = useState<string>('PENDING_REVIEW');
+  const [selectedRecord, setSelectedRecord] = useState<QuarantineItem | null>(null);
   const [reviewNotes, setReviewNotes] = useState('');
+  const [remapCode, setRemapCode] = useState('');
+  const [isModalOpen, setIsModalOpen] = useState(false);
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(null);
   const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
 
@@ -57,42 +41,69 @@ export default function QuarantinePage() {
     user?.roles?.includes('PHYSICIAN_REVIEWER') ||
     user?.roles?.includes('SYSTEM_ADMIN');
 
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['quarantine-records', statusFilter],
-    queryFn: async () => {
-      try {
-        const res = await quarantineApi.listRecords({
-          status: statusFilter === 'ALL' ? undefined : statusFilter,
-          limit: 50,
-        });
-        if (res?.records?.length > 0) return res;
-      } catch {
-        // Fallback to demo records for mock testing
-      }
-      const filtered =
-        statusFilter === 'ALL'
-          ? MOCK_FALLBACK_RECORDS
-          : MOCK_FALLBACK_RECORDS.filter((r) => r.status.toUpperCase() === statusFilter);
-      return { records: filtered, total: filtered.length, page: 1, limit: 50 };
-    },
+  const [showHistory, setShowHistory] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const { data, isLoading, error: loadError, refetch } = useQuery({
+    queryKey: ['quarantine-items', statusFilter, tenantId, showHistory, offset],
+    queryFn: ({ signal }) => showHistory
+      ? quarantineApi.listHistory({ limit: 50, offset, signal })
+      : quarantineApi.listItems({ status: statusFilter, limit: 50, offset, signal }),
+    retry: false,
+  });
+  const records = data?.items ?? [];
+  const { data: health, error: healthError } = useQuery({
+    queryKey: ['runtime-mode'],
+    queryFn: ({ signal }) => runtimeApi.getHealth(signal),
   });
 
+  useEffect(() => {
+    setSelectedRecord(null);
+    setReviewNotes('');
+    setRemapCode('');
+    setOffset(0);
+    setActionSuccessMessage(null);
+    setActionErrorMessage(null);
+  }, [tenantId, token, statusFilter, showHistory]);
+
   const reviewMutation = useMutation({
-    mutationFn: ({ recordId, action, notes }: { recordId: string; action: 'APPROVE' | 'REJECT'; notes: string }) =>
-      quarantineApi.reviewRecord(recordId, {
+    mutationFn: async ({
+      recordId,
+      action,
+      notes,
+      recordTenant,
+      signal,
+    }: {
+      recordId: string;
+      action: 'APPROVE' | 'REJECT';
+      notes: string;
+      recordTenant: string;
+      signal: AbortSignal;
+    }) => {
+      const result = await quarantineApi.adjudicate({
+        item_id: recordId,
         action,
-        review_notes: notes,
-      }),
-    onSuccess: (res) => {
+        rationale: notes,
+        tenant_id: recordTenant,
+      }, signal);
+      return { itemId: result.item_id, action: result.action, message: result.message };
+    },
+    onSuccess: (res, vars) => {
+      if (vars.signal.aborted) return;
       setActionSuccessMessage(
-        `Record ${res.record_id} successfully ${res.action}d. Audit event: ${res.audit_event_id}`
+        `Action ${res.action} completed for ${res.itemId}. ${res.message}`
       );
       setActionErrorMessage(null);
       setSelectedRecord(null);
       setReviewNotes('');
-      queryClient.invalidateQueries({ queryKey: ['quarantine-records'] });
+      setRemapCode('');
+      queryClient.invalidateQueries({ queryKey: ['quarantine-items'] });
     },
-    onError: (err: Error) => {
+    onError: (err: Error, vars) => {
+      if (vars.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 409) {
+        setSelectedRecord(null);
+        queryClient.invalidateQueries({ queryKey: ['quarantine-items'] });
+      }
       setActionErrorMessage(
         err.message || 'Record has already been adjudicated or conflict occurred.'
       );
@@ -100,14 +111,65 @@ export default function QuarantinePage() {
     },
   });
 
-  const handleSelectRecord = (record: QuarantineRecordSummary) => {
+  const remapMutation = useMutation({
+    mutationFn: async ({
+      itemId,
+      code,
+      rationale,
+      recordTenant,
+      signal,
+    }: {
+      itemId: string;
+      code: string;
+      rationale: string;
+      recordTenant: string;
+      signal: AbortSignal;
+    }) => {
+      return await quarantineApi.adjudicate({
+        item_id: itemId,
+        action: 'REMAP',
+        new_concept_code: code,
+        rationale,
+        tenant_id: recordTenant,
+      }, signal);
+    },
+    onSuccess: (res, vars) => {
+      if (vars.signal.aborted) return;
+      setActionSuccessMessage(
+        `Action REMAP completed for ${vars.itemId}. ${res.message}`
+      );
+      setActionErrorMessage(null);
+      setSelectedRecord(null);
+      setReviewNotes('');
+      setRemapCode('');
+      queryClient.invalidateQueries({ queryKey: ['quarantine-items'] });
+    },
+    onError: (err: Error, vars) => {
+      if (vars.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 409) {
+        setSelectedRecord(null);
+        queryClient.invalidateQueries({ queryKey: ['quarantine-items'] });
+      }
+      setActionErrorMessage(
+        err.message || 'Remap adjudication failed.'
+      );
+      setActionSuccessMessage(null);
+    },
+  });
+
+  const handleSelectRecord = (record: QuarantineItem) => {
     setSelectedRecord(record);
+    setRemapCode(record.suggested_code !== 'UNRESOLVED' ? record.suggested_code : '');
   };
 
   const handleApprove = () => {
     if (!selectedRecord) return;
+    const controller = new AbortController();
+    adjudicationController.current = controller;
     reviewMutation.mutate({
-      recordId: selectedRecord.record_id,
+      recordId: selectedRecord.item_id,
+      recordTenant: selectedRecord.tenant_id,
+      signal: controller.signal,
       action: 'APPROVE',
       notes: reviewNotes.trim() || 'Verified concept matches clinical documentation context.',
     });
@@ -115,26 +177,50 @@ export default function QuarantinePage() {
 
   const handleReject = () => {
     if (!selectedRecord) return;
+    const controller = new AbortController();
+    adjudicationController.current = controller;
     reviewMutation.mutate({
-      recordId: selectedRecord.record_id,
+      recordId: selectedRecord.item_id,
+      recordTenant: selectedRecord.tenant_id,
+      signal: controller.signal,
       action: 'REJECT',
       notes: reviewNotes.trim() || 'Ambiguous clinical mention rejected.',
     });
   };
 
-  const records = data?.records ?? [];
+  const handleRemap = () => {
+    if (!selectedRecord) return;
+    if (!remapCode.trim()) {
+      setActionErrorMessage('Please provide a valid standard ontology code (SNOMED/RxNorm) for Remap.');
+      return;
+    }
+    const controller = new AbortController();
+    adjudicationController.current = controller;
+    remapMutation.mutate({
+      itemId: selectedRecord.item_id,
+      recordTenant: selectedRecord.tenant_id,
+      signal: controller.signal,
+      code: remapCode.trim(),
+      rationale: reviewNotes.trim() || `Remapped to standard concept ${remapCode.trim()}`,
+    });
+  };
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
+      {(health?.demo_mode || data?.demo_mode) && <div role="status" className="p-3 bg-amber-950 border border-amber-800 text-amber-300 rounded-lg text-sm">DEMO MODE — synthetic inference; not for clinical decisions.</div>}
+      {healthError && <div role="alert">Runtime mode unavailable: {healthError.message}</div>}
+      <button id="btn-quarantine-history" type="button" className="px-3 py-2 border border-slate-700 rounded text-sm" onClick={() => setShowHistory(!showHistory)}>
+        {showHistory ? 'Pending queue' : 'Adjudication history'}
+      </button>
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-slate-800">
         <div>
           <h1 className="text-xl font-bold text-slate-100 flex items-center space-x-2">
             <AlertTriangle className="w-5 h-5 text-amber-400" />
-            <span>Physician Review Queue (HITL Adjudication)</span>
+            <span>Quarantine HITL Adjudication Lifecycle</span>
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Human-in-the-loop verification for low-confidence concepts and ontology constraint conflicts.
+            Clinical expert verification, approval, rejection, and SNOMED/RxNorm remapping for low-confidence entities.
           </p>
         </div>
 
@@ -151,9 +237,10 @@ export default function QuarantinePage() {
               className="bg-transparent text-slate-200 font-medium focus:outline-none cursor-pointer"
             >
               <option value="ALL" className="bg-slate-800 text-slate-200">ALL</option>
-              <option value="PENDING" className="bg-slate-800 text-slate-200">PENDING</option>
-              <option value="APPROVED" className="bg-slate-800 text-slate-200">APPROVED</option>
-              <option value="REJECTED" className="bg-slate-800 text-slate-200">REJECTED</option>
+              <option value="PENDING_REVIEW" className="bg-slate-800 text-slate-200">PENDING_REVIEW</option>
+              <option value="MANUAL_APPROVED" className="bg-slate-800 text-slate-200">MANUAL_APPROVED</option>
+              <option value="ADJUDICATED_REJECTED" className="bg-slate-800 text-slate-200">ADJUDICATED_REJECTED</option>
+              <option value="REMAPPED" className="bg-slate-800 text-slate-200">REMAPPED</option>
             </select>
           </div>
 
@@ -192,7 +279,7 @@ export default function QuarantinePage() {
         >
           <div className="flex items-center space-x-2">
             <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>Adjudication failed: {actionErrorMessage}</span>
+            <span>Adjudication error: {actionErrorMessage}</span>
           </div>
           <button
             onClick={() => setActionErrorMessage(null)}
@@ -208,7 +295,7 @@ export default function QuarantinePage() {
         {/* Left Column: Records Table */}
         <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
           <div className="p-4 border-b border-slate-800 font-semibold text-xs text-slate-200 flex justify-between items-center">
-            <span>Quarantined Extractions ({records.length})</span>
+            <span>{showHistory ? 'Adjudicated entities' : 'Quarantine entities'} ({data?.total_count ?? 0})</span>
             <span className="text-[11px] font-mono text-slate-400">Tenant Scoped</span>
           </div>
 
@@ -216,15 +303,19 @@ export default function QuarantinePage() {
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px] bg-slate-950/50">
-                  <th className="py-3 px-3">Record / Doc</th>
-                  <th className="py-3 px-3">Reason</th>
+                  <th className="py-3 px-3">Entity / Concept</th>
+                  <th className="py-3 px-3">Quarantine Reason</th>
                   <th className="py-3 px-3">Conf</th>
                   <th className="py-3 px-3">Status</th>
                   <th className="py-3 px-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody id="quarantine-tbody" className="divide-y divide-slate-800/60 font-sans">
-                {records.length === 0 ? (
+                {isLoading ? (
+                  <tr><td colSpan={5} className="py-12 text-center">Loading quarantine items...</td></tr>
+                ) : loadError ? (
+                  <tr><td colSpan={5} role="alert" className="py-12 text-center text-rose-300">{loadError.message}</td></tr>
+                ) : records.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-12 text-center text-slate-400">
                       No quarantined records found matching filter &quot;{statusFilter}&quot;.
@@ -233,21 +324,26 @@ export default function QuarantinePage() {
                 ) : (
                   records.map((r) => {
                     const conf = Math.round(r.confidence_score * 100);
+                    const isSelected = selectedRecord?.item_id === r.item_id;
                     return (
                       <tr
-                        key={r.record_id}
+                        key={r.item_id}
+                        data-item-id={r.item_id}
                         className={`hover:bg-slate-800/40 transition cursor-pointer ${
-                          selectedRecord?.record_id === r.record_id ? 'bg-slate-800/60' : ''
+                          isSelected ? 'bg-slate-800/60' : ''
                         }`}
                       >
                         <td className="py-3 px-3">
-                          <div className="font-mono text-slate-200 font-medium">{r.record_id}</div>
-                          <div className="text-[11px] text-slate-400 font-mono">{r.document_id}</div>
+                          <div className="font-semibold text-slate-200">{r.entity_mention}</div>
+                          <div className="text-[11px] text-slate-400 font-mono">
+                            {r.suggested_label} • {r.suggested_code}
+                          </div>
                         </td>
                         <td className="py-3 px-3 max-w-xs">
                           <div className="text-slate-300 font-medium leading-snug line-clamp-2">
-                            {r.quarantine_reason || r.reason || 'Confidence below threshold'}
+                            {r.quarantine_reason}
                           </div>
+                          <div className="text-[10px] text-slate-400 font-mono mt-0.5">{r.document_ids.length} document(s)</div>
                         </td>
                         <td className="py-3 px-3 font-mono">
                           <span
@@ -263,9 +359,9 @@ export default function QuarantinePage() {
                         <td className="py-3 px-3">
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-mono uppercase ${
-                              r.status.toUpperCase() === 'APPROVED'
+                              r.status.toUpperCase().includes('APPROVED')
                                 ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                                : r.status.toUpperCase() === 'REJECTED'
+                                : r.status.toUpperCase().includes('REJECT')
                                 ? 'bg-rose-950 text-rose-400 border border-rose-800'
                                 : 'bg-amber-950 text-amber-400 border border-amber-800'
                             }`}
@@ -288,6 +384,11 @@ export default function QuarantinePage() {
                 )}
               </tbody>
             </table>
+          </div>
+          <div className="flex justify-between p-3 text-xs">
+            <button type="button" disabled={offset === 0 || isLoading} onClick={() => { setSelectedRecord(null); setOffset(Math.max(0, offset - 50)); }}>Previous</button>
+            <span>{offset + records.length} / {data?.total_count ?? 0} entities</span>
+            <button type="button" disabled={isLoading || offset + 50 >= (data?.total_count ?? 0)} onClick={() => { setSelectedRecord(null); setOffset(offset + 50); }}>Next</button>
           </div>
         </div>
 
@@ -317,49 +418,43 @@ export default function QuarantinePage() {
               <div className="flex justify-between">
                 <span className="text-slate-400">Record ID:</span>
                 <span id="q-detail-id" className="text-slate-200 font-semibold">
-                  {selectedRecord ? selectedRecord.record_id : '-'}
+                  {selectedRecord ? selectedRecord.item_id : '-'}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Document ID:</span>
                 <span className="text-sky-400">
-                  {selectedRecord ? selectedRecord.document_id : '-'}
+                  {selectedRecord ? selectedRecord.document_ids.join(', ') : '-'}
                 </span>
               </div>
               <div className="pt-1 text-slate-300 font-sans text-xs">
                 <span className="text-slate-400">Trigger Reason:</span>{' '}
-                {selectedRecord ? (selectedRecord.quarantine_reason || selectedRecord.reason) : 'No record selected.'}
+                {selectedRecord ? selectedRecord.quarantine_reason : 'No record selected.'}
               </div>
             </div>
 
-            {/* G-DATA-03: Zero PHI Structured Draft Payload Preview */}
+            {/* Structured Preview (Zero PHI) */}
             <div className="space-y-1.5">
               <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">
-                Sanitized Structured GraphIR Payload (Zero PHI)
+                Selected Entity Metadata
               </span>
               <pre
                 id="q-detail-payload"
-                className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-[10px] font-mono text-emerald-300 max-h-36 overflow-y-auto leading-relaxed"
+                className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-[10px] font-mono text-emerald-300 max-h-32 overflow-y-auto leading-relaxed"
               >
                 {selectedRecord
                   ? JSON.stringify(
                       {
-                        record_id: selectedRecord.record_id,
-                        document_id: selectedRecord.document_id,
+                        record_id: selectedRecord.item_id,
+                        document_id: selectedRecord.document_ids.join(', '),
                         extracted_concepts: [
                           {
-                            canonical_id: 'SNOMED:233604007',
-                            concept_type: 'Disease',
+                            canonical_id: selectedRecord.suggested_code,
+                            concept_type: selectedRecord.suggested_label,
                             confidence: selectedRecord.confidence_score,
                           },
-                          {
-                            canonical_id: 'RxNorm:20481',
-                            concept_type: 'Drug',
-                            confidence: 0.95,
-                          },
                         ],
-                        phi_scrubbed: true,
-                        tenant_id: 'tenant_hospital_a',
+                        tenant_id: selectedRecord.tenant_id,
                       },
                       null,
                       2
@@ -367,6 +462,50 @@ export default function QuarantinePage() {
                   : JSON.stringify({ status: 'Awaiting record selection' }, null, 2)}
               </pre>
             </div>
+
+            {/* Clinical Evidence Text Span */}
+            {selectedRecord && (
+              <div className="bg-slate-950 p-3 rounded-lg border border-slate-800 space-y-1 text-xs">
+                <span className="text-[11px] font-semibold text-slate-400 block uppercase">
+                  Contextual Clinical Span:
+                </span>
+                <p id="q-raw-text-span" className="text-slate-200 italic leading-relaxed">
+                  &ldquo;{selectedRecord.context_span}&rdquo;
+                </p>
+                <div className="flex items-center space-x-3 pt-1 text-[11px] font-mono text-slate-400">
+                  <span>
+                    Confidence:{' '}
+                    <strong id="q-confidence-score" className="text-amber-400">
+                      {Math.round(selectedRecord.confidence_score * 100)}%
+                    </strong>
+                  </span>
+                  <span>
+                    Code:{' '}
+                    <strong id="q-suggested-code" className="text-sky-400">
+                      {selectedRecord.suggested_code}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Remap Standard Concept Code */}
+            {selectedRecord && (
+              <div className="space-y-1.5">
+                <label htmlFor="q-remap-code-input" className="block text-xs font-medium text-slate-300">
+                  Remap Concept Code (SNOMED / RxNorm / ICD-10):
+                </label>
+                <input
+                  id="q-remap-code-input"
+                  data-testid="q-remap-code-input"
+                  type="text"
+                  value={remapCode}
+                  onChange={(e) => setRemapCode(e.target.value)}
+                  placeholder="e.g. SNOMED:32398004 or RxNorm:20481"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                />
+              </div>
+            )}
 
             {/* RBAC Authorization Notice for non-physicians */}
             {!isPhysician && (
@@ -388,36 +527,54 @@ export default function QuarantinePage() {
               </label>
               <textarea
                 id="q-reject-reason"
-                rows={3}
+                data-testid="q-reject-reason"
+                rows={2}
                 value={reviewNotes}
                 onChange={(e) => setReviewNotes(e.target.value)}
-                placeholder="State clinical rationale for approving or rejecting this extraction..."
+                placeholder="State clinical rationale for approving, rejecting, or remapping this concept..."
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-sans"
               />
             </div>
 
-            {/* Decision Buttons */}
-            <div className="flex space-x-3 pt-2">
+            {/* Action Buttons */}
+            <div className="grid grid-cols-3 gap-2 pt-1">
               <button
                 id="btn-approve-quarantine"
+                data-testid="btn-approve-quarantine"
                 type="button"
-                disabled={!selectedRecord || !isPhysician || reviewMutation.isPending}
+                disabled={!selectedRecord || selectedRecord.status !== 'PENDING_REVIEW' || !isPhysician || reviewMutation.isPending || remapMutation.isPending}
                 onClick={handleApprove}
-                className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 text-white rounded-lg text-xs font-medium transition flex items-center justify-center space-x-1.5 cursor-pointer disabled:cursor-not-allowed"
+                className="py-2 px-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 text-white rounded-lg text-xs font-medium transition flex items-center justify-center space-x-1 cursor-pointer disabled:cursor-not-allowed"
+                title="Promote entity to verified Neo4j Knowledge Graph"
               >
-                <Check className="w-4 h-4" />
-                <span>Approve Extraction</span>
+                <Check className="w-3.5 h-3.5" />
+                <span>Approve KG</span>
+              </button>
+
+              <button
+                id="btn-modal-remap"
+                data-testid="btn-modal-remap"
+                type="button"
+                disabled={!selectedRecord || selectedRecord.status !== 'PENDING_REVIEW' || !isPhysician || reviewMutation.isPending || remapMutation.isPending || !remapCode.trim()}
+                onClick={handleRemap}
+                className="py-2 px-2.5 bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-400 text-white rounded-lg text-xs font-medium transition flex items-center justify-center space-x-1 cursor-pointer disabled:cursor-not-allowed"
+                title="Remap concept code and promote to KG"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Remap &amp; KG</span>
               </button>
 
               <button
                 id="btn-reject-quarantine"
+                data-testid="btn-reject-quarantine"
                 type="button"
-                disabled={!selectedRecord || !isPhysician || reviewMutation.isPending}
+                disabled={!selectedRecord || selectedRecord.status !== 'PENDING_REVIEW' || !isPhysician || reviewMutation.isPending || remapMutation.isPending}
                 onClick={handleReject}
-                className="flex-1 py-2.5 px-4 bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-400 text-white rounded-lg text-xs font-medium transition flex items-center justify-center space-x-1.5 cursor-pointer disabled:cursor-not-allowed"
+                className="py-2 px-2.5 bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-400 text-white rounded-lg text-xs font-medium transition flex items-center justify-center space-x-1 cursor-pointer disabled:cursor-not-allowed"
+                title="Exclude concept from Knowledge Graph"
               >
-                <X className="w-4 h-4" />
-                <span>Reject Concept</span>
+                <X className="w-3.5 h-3.5" />
+                <span>Reject</span>
               </button>
             </div>
           </div>

@@ -28,7 +28,11 @@ from medtext2kg.api.main import create_app
 from medtext2kg.safety.audit import AuditLogger
 
 LEGACY_FRONTEND_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "legacy_frontend"
-FRONTEND_ASSET_DIR = LEGACY_FRONTEND_DIR if LEGACY_FRONTEND_DIR.is_dir() else (Path(__file__).resolve().parents[2] / "frontend")
+FRONTEND_ASSET_DIR = (
+    LEGACY_FRONTEND_DIR
+    if LEGACY_FRONTEND_DIR.is_dir()
+    else (Path(__file__).resolve().parents[2] / "frontend")
+)
 
 
 @pytest.fixture
@@ -36,23 +40,25 @@ def client() -> TestClient:
     test_app = create_app()
     if LEGACY_FRONTEND_DIR.is_dir():
         test_app.mount("/static", StaticFiles(directory=str(LEGACY_FRONTEND_DIR)), name="static")
-        test_app.mount("/", StaticFiles(directory=str(LEGACY_FRONTEND_DIR), html=True), name="frontend")
+        test_app.mount(
+            "/", StaticFiles(directory=str(LEGACY_FRONTEND_DIR), html=True), name="frontend"
+        )
     return TestClient(test_app)
 
 
 @pytest.fixture
-def auth_researcher() -> dict[str, str]:
-    return {"Authorization": "Bearer test_token_researcher"}
+def auth_researcher(r5_live) -> dict[str, str]:
+    return {"Authorization": "Bearer test_token_researcher", "X-Tenant-ID": r5_live[0]}
 
 
 @pytest.fixture
-def auth_physician() -> dict[str, str]:
-    return {"Authorization": "Bearer test_token_physician"}
+def auth_physician(r5_live) -> dict[str, str]:
+    return {"Authorization": "Bearer test_token_physician", "X-Tenant-ID": r5_live[0]}
 
 
 @pytest.fixture
-def auth_admin() -> dict[str, str]:
-    return {"Authorization": "Bearer test_token_admin"}
+def auth_admin(r5_live) -> dict[str, str]:
+    return {"Authorization": "Bearer test_token_admin", "X-Tenant-ID": r5_live[0]}
 
 
 class ElementCollector(HTMLParser):
@@ -95,6 +101,7 @@ def get_parsed_index_html(client: TestClient) -> tuple[str, ElementCollector]:
 # ==============================================================================
 # 1. Frontend DOM Contract & Component Verification
 # ==============================================================================
+
 
 def test_frontend_graph_stats_dom_structure(client: TestClient):
     """Verify all required Graph Statistics DOM elements exist with proper IDs."""
@@ -150,6 +157,7 @@ def test_frontend_audit_trail_dom_structure(client: TestClient):
 # 2. Metric Integrity & Scope Verification (FE-01 Remediation)
 # ==============================================================================
 
+
 def test_batch_monitor_metrics_integrity(client: TestClient):
     """Verify Batch Monitor metrics are NOT falsely labeled as LIVE (FE-01)."""
     html_content, _ = get_parsed_index_html(client)
@@ -192,7 +200,7 @@ def test_historical_profile_metrics_integrity(client: TestClient):
     assert "HISTORICAL PROFILE" in html_content
     # The breakdown card header should explicitly declare historical scope
     pattern_profile = (
-        r'Execution Profile Breakdown.*?'
+        r"Execution Profile Breakdown.*?"
         r'<span class="metric-scope-badge scope-historical"[^>]*>HISTORICAL PROFILE</span>'
     )
     assert re.search(pattern_profile, html_content, re.DOTALL)
@@ -201,6 +209,7 @@ def test_historical_profile_metrics_integrity(client: TestClient):
 # ==============================================================================
 # 3. Knowledge Graph Stats API Contract & States
 # ==============================================================================
+
 
 def test_graph_stats_api_authorized(client: TestClient, auth_researcher: dict[str, str]):
     """Verify GET /api/v1/graph/stats returns 200 with valid schema."""
@@ -211,7 +220,7 @@ def test_graph_stats_api_authorized(client: TestClient, auth_researcher: dict[st
             {"c": 12},  # document_nodes
             {"c": 48},  # canonical_entity_nodes
             {"c": 96},  # total_relationships
-            {"c": 3},   # quarantined_records_pending
+            {"c": 3},  # quarantined_records_pending
         ]
         mock_sink.driver.session.return_value.__enter__.return_value = mock_session
         mock_sink_fn.return_value = mock_sink
@@ -257,6 +266,7 @@ def test_graph_stats_api_503_error_state(client: TestClient, auth_researcher: di
 # ==============================================================================
 # 4. Audit Log Records API Contract & Role Permissions
 # ==============================================================================
+
 
 def test_audit_records_roles_authorized(
     client: TestClient,
@@ -326,6 +336,7 @@ def test_audit_records_filter_by_action_and_document(
 # 5. Security: Zero Raw PHI / Clinical Narrative Exposure
 # ==============================================================================
 
+
 def test_audit_records_zero_phi_leakage(client: TestClient, auth_researcher: dict[str, str]):
     """Verify that audit records contain NO raw patient PHI or clinical narratives."""
     audit = AuditLogger()
@@ -363,6 +374,7 @@ def test_audit_records_zero_phi_leakage(client: TestClient, auth_researcher: dic
 # 6. Static Asset Availability & Syntax Validity
 # ==============================================================================
 
+
 def test_static_assets_http_availability(client: TestClient):
     """Verify all static assets (CSS, JS, Vendor) return HTTP 200 with appropriate mime types."""
     css_res = client.get("/css/style.css")
@@ -388,6 +400,7 @@ def test_static_assets_http_availability(client: TestClient):
 # ==============================================================================
 # 7. Workbench Completion & Validation Tests (R4-07B)
 # ==============================================================================
+
 
 def test_frontend_workbench_dom_structure(client: TestClient):
     """Verify Workbench DOM contains relationships table, quarantine banner, and char counter."""
@@ -484,6 +497,7 @@ def test_workbench_pipeline_relationships_and_quarantine_contract(
 # 6. Quarantine Review & Adjudication Contracts (R4-07C)
 # ==============================================================================
 
+
 def test_frontend_quarantine_dom_structure(client: TestClient):
     """Verify Quarantine Review DOM elements for filtering, pagination, and adjudication."""
     _, parsed = get_parsed_index_html(client)
@@ -535,84 +549,48 @@ def test_quarantine_filter_options(client: TestClient):
 
 
 def test_quarantine_api_contracts_filtering_and_pagination(
-    client: TestClient, auth_physician: dict[str, str]
+    client: TestClient, auth_physician: dict[str, str], r5_live
 ):
-    """Verify GET /api/v1/quarantine/ respects status, limit, offset parameters."""
-    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
-        mock_sink = MagicMock()
-        mock_records = [
-            {
-                "record_id": f"q-rec-{i}",
-                "document_id": f"doc-{i}",
-                "quarantined_at": "2026-11-04T12:00:00Z",
-                "status": "PENDING",
-                "confidence_score": 0.65,
-                "entity_count": 1,
-                "relationship_count": 0,
-                "reason": f"Low confidence entity mention {i}",
-            }
-            for i in range(25)
-        ]
-        mock_sink.get_quarantine_records.return_value = mock_records
-        mock_sink_fn.return_value = mock_sink
-
-        # Page 1: limit=10, offset=0
-        res_p1 = client.get(
-            "/api/v1/quarantine/?status=PENDING&limit=10&offset=0",
+    tenant, sink, _, _ = r5_live
+    records = [
+        {"id": f"q-rec-{i}", "created_at": f"2026-11-16T12:{59 - i:02d}:00Z"} for i in range(25)
+    ]
+    with sink.session() as session:
+        session.run(
+            "UNWIND $records AS item CREATE (:QuarantineEntity {id: item.id, "
+            "tenant_id: $tenant, review_status: 'PENDING_REVIEW', "
+            "confidence_score: 0.45, created_at: item.created_at})",
+            records=records,
+            tenant=tenant,
+        ).consume()
+    seen = []
+    for offset, size in [(0, 10), (10, 10), (20, 5)]:
+        response = client.get(
+            f"/api/v1/quarantine/?status=PENDING_REVIEW&limit=10&offset={offset}",
             headers=auth_physician,
         )
-        assert res_p1.status_code == status.HTTP_200_OK
-        data_p1 = res_p1.json()
-        assert data_p1["total_records"] == 25
-        assert data_p1["limit"] == 10
-        assert data_p1["offset"] == 0
-        assert len(data_p1["records"]) == 10
-        assert data_p1["records"][0]["record_id"] == "q-rec-0"
-        assert data_p1["records"][-1]["record_id"] == "q-rec-9"
-
-        # Page 2: limit=10, offset=10
-        res_p2 = client.get(
-            "/api/v1/quarantine/?status=PENDING&limit=10&offset=10",
-            headers=auth_physician,
-        )
-        assert res_p2.status_code == status.HTTP_200_OK
-        data_p2 = res_p2.json()
-        assert data_p2["total_records"] == 25
-        assert data_p2["offset"] == 10
-        assert len(data_p2["records"]) == 10
-        assert data_p2["records"][0]["record_id"] == "q-rec-10"
-
-        # Page 3 (boundary): limit=10, offset=20
-        res_p3 = client.get(
-            "/api/v1/quarantine/?status=PENDING&limit=10&offset=20",
-            headers=auth_physician,
-        )
-        assert res_p3.status_code == status.HTTP_200_OK
-        data_p3 = res_p3.json()
-        assert len(data_p3["records"]) == 5
-        assert data_p3["records"][-1]["record_id"] == "q-rec-24"
-
-        # Verify sink received status='PENDING'
-        mock_sink.get_quarantine_records.assert_called_with(status="PENDING")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total_records"] == 25
+        assert data["limit"] == 10
+        assert data["offset"] == offset
+        assert len(data["records"]) == size
+        assert all(record["status"] == "PENDING_REVIEW" for record in data["records"])
+        seen.extend(record["record_id"] for record in data["records"])
+    assert seen == [f"q-rec-{i}" for i in range(25)]
 
 
 def test_quarantine_api_empty_and_filtered_empty(
     client: TestClient, auth_physician: dict[str, str]
 ):
-    """Verify empty response schema when no quarantine records match filter."""
-    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
-        mock_sink = MagicMock()
-        mock_sink.get_quarantine_records.return_value = []
-        mock_sink_fn.return_value = mock_sink
-
-        res = client.get(
-            "/api/v1/quarantine/?status=REJECTED&limit=20&offset=0",
-            headers=auth_physician,
-        )
-        assert res.status_code == status.HTTP_200_OK
-        data = res.json()
-        assert data["total_records"] == 0
-        assert data["records"] == []
+    res = client.get(
+        "/api/v1/quarantine/?status=REJECTED&limit=20&offset=0",
+        headers=auth_physician,
+    )
+    assert res.status_code == status.HTTP_200_OK
+    data = res.json()
+    assert data["total_records"] == 0
+    assert data["records"] == []
 
 
 def test_quarantine_api_roles_and_permissions(
@@ -621,30 +599,22 @@ def test_quarantine_api_roles_and_permissions(
     auth_admin: dict[str, str],
     auth_researcher: dict[str, str],
 ):
-    """Verify role permissions for quarantine listing: Physician/Admin=200, Researcher=403."""
-    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
-        mock_sink = MagicMock()
-        mock_sink.get_quarantine_records.return_value = []
-        mock_sink_fn.return_value = mock_sink
+    res_physician = client.get("/api/v1/quarantine/", headers=auth_physician)
+    assert res_physician.status_code == status.HTTP_200_OK
+    assert res_physician.json()["records"] == []
 
-        # Physician Reviewer: 200 OK
-        res_physician = client.get("/api/v1/quarantine/", headers=auth_physician)
-        assert res_physician.status_code == status.HTTP_200_OK
+    res_admin = client.get("/api/v1/quarantine/", headers=auth_admin)
+    assert res_admin.status_code == status.HTTP_200_OK
+    assert res_admin.json()["records"] == []
 
-        # System Admin: 200 OK
-        res_admin = client.get("/api/v1/quarantine/", headers=auth_admin)
-        assert res_admin.status_code == status.HTTP_200_OK
+    res_researcher = client.get("/api/v1/quarantine/", headers=auth_researcher)
+    assert res_researcher.status_code == status.HTTP_403_FORBIDDEN
 
-        # Clinical Researcher: 403 Forbidden
-        res_researcher = client.get("/api/v1/quarantine/", headers=auth_researcher)
-        assert res_researcher.status_code == status.HTTP_403_FORBIDDEN
-
-        # Unauthenticated: 401 Unauthorized
-        res_unauth = client.get(
-            "/api/v1/quarantine/",
-            headers={"Authorization": "Bearer invalid_bad_token"},
-        )
-        assert res_unauth.status_code == status.HTTP_401_UNAUTHORIZED
+    res_unauth = client.get(
+        "/api/v1/quarantine/",
+        headers={"Authorization": "Bearer invalid_bad_token"},
+    )
+    assert res_unauth.status_code == status.HTTP_401_UNAUTHORIZED
 
 
 def test_quarantine_review_adjudication_contracts_and_anti_spoofing(
@@ -652,92 +622,83 @@ def test_quarantine_review_adjudication_contracts_and_anti_spoofing(
     auth_physician: dict[str, str],
     auth_admin: dict[str, str],
     auth_researcher: dict[str, str],
+    r5_live,
+    monkeypatch,
 ):
-    """Verify review actions: approve/reject, anti-spoofing principal, 403 for researcher."""
-    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
-        mock_sink = MagicMock()
-        mock_sink.approve_quarantined_record.return_value = True
-        mock_sink.reject_quarantined_record.return_value = True
-        mock_sink_fn.return_value = mock_sink
+    from medtext2kg.api import routes_quarantine
+    from medtext2kg.api.security import validate_token
+    from medtext2kg.quarantine.adjudicator import QuarantineAdjudicator
 
-        # Physician approve
-        res_app = client.post(
-            "/api/v1/quarantine/rec-test-01/review",
-            json={"action": "approve"},
-            headers=auth_physician,
+    tenant, sink, _, audit = r5_live
+    with sink.session() as session:
+        session.run(
+            "UNWIND $ids AS id CREATE (:QuarantineEntity {id: id, tenant_id: $tenant, "
+            "review_status: 'PENDING_REVIEW'})",
+            ids=["rec-test-01", "rec-test-02", "rec-test-03"],
+            tenant=tenant,
+        ).consume()
+    adjudicator = QuarantineAdjudicator(sink, audit)
+    monkeypatch.setattr(routes_quarantine, "get_adjudicator", lambda: adjudicator)
+    for record_id, action, expected_status, headers in (
+        ("rec-test-01", "approve", "MANUAL_APPROVED", auth_physician),
+        ("rec-test-02", "reject", "ADJUDICATED_REJECTED", auth_physician),
+        ("rec-test-03", "approve", "MANUAL_APPROVED", auth_admin),
+    ):
+        response = client.post(
+            f"/api/v1/quarantine/{record_id}/review",
+            json={"action": action, "notes": "Synthetic rationale", "reviewer_id": "spoofed"},
+            headers=headers,
         )
-        assert res_app.status_code == status.HTTP_200_OK
-        data_app = res_app.json()
-        assert data_app["record_id"] == "rec-test-01"
-        assert data_app["action"] == "APPROVE"
-        assert data_app["status"] == "APPROVED"
-        assert data_app["reviewer_id"] == "dr_physician_01"  # Derived from token
-
-        # Physician reject
-        res_rej = client.post(
-            "/api/v1/quarantine/rec-test-02/review",
-            json={"action": "reject", "notes": "Ambiguous medical entity"},
-            headers=auth_physician,
-        )
-        assert res_rej.status_code == status.HTTP_200_OK
-        data_rej = res_rej.json()
-        assert data_rej["record_id"] == "rec-test-02"
-        assert data_rej["action"] == "REJECT"
-        assert data_rej["status"] == "REJECTED"
-
-        # System Admin also has review privileges: 200 OK
-        res_admin_review = client.post(
-            "/api/v1/quarantine/rec-test-01/review",
-            json={"action": "approve"},
-            headers=auth_admin,
-        )
-        assert res_admin_review.status_code == status.HTTP_200_OK
-
-        # Clinical Researcher lacks review privileges: 403 Forbidden
-        res_researcher_review = client.post(
-            "/api/v1/quarantine/rec-test-01/review",
-            json={"action": "approve"},
-            headers=auth_researcher,
-        )
-        assert res_researcher_review.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code == status.HTTP_200_OK, response.text
+        data = response.json()
+        assert data["record_id"] == record_id
+        assert data["action"] == action.upper()
+        assert data["status"] == expected_status
+        principal = validate_token(headers["Authorization"].removeprefix("Bearer "))
+        assert data["reviewer_id"] == principal.user_id
+    repeated = client.post(
+        "/api/v1/quarantine/rec-test-01/review",
+        json={"action": "approve"},
+        headers=auth_physician,
+    )
+    assert repeated.status_code == status.HTTP_409_CONFLICT
+    forbidden = client.post(
+        "/api/v1/quarantine/rec-test-01/review",
+        json={"action": "approve"},
+        headers=auth_researcher,
+    )
+    assert forbidden.status_code == status.HTTP_403_FORBIDDEN
 
 
-def test_quarantine_records_zero_phi_leakage(
-    client: TestClient, auth_physician: dict[str, str]
-):
-    """Verify quarantined records do not leak raw clinical narratives or PHI."""
-    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
-        mock_sink = MagicMock()
-        mock_sink.get_quarantine_records.return_value = [
-            {
-                "record_id": "rec-phi-safe",
-                "document_id": "doc-phi-safe",
-                "quarantined_at": "2026-11-04T12:00:00Z",
-                "status": "PENDING",
-                "confidence_score": 0.45,
-                "reason": "Unrecognized entity mention",
-            }
-        ]
-        mock_sink_fn.return_value = mock_sink
-
-        res = client.get("/api/v1/quarantine/", headers=auth_physician)
-        assert res.status_code == status.HTTP_200_OK
-        text = res.text
-
-        phi_patterns = [
-            r"\b\d{3}-\d{2}-\d{4}\b",       # SSN
-            r"\b\d{3}[-.]?\d{3}[-.]?\d{4}\b",  # Phone
-            r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b",  # Email
-        ]
-        for pattern in phi_patterns:
-            assert not re.search(
-                pattern, text
-            ), f"Quarantine listing contains PHI pattern: {pattern}"
+def test_quarantine_records_zero_phi_leakage(client, auth_physician, r5_live):
+    tenant, sink, _, _ = r5_live
+    with sink.session() as session:
+        session.run(
+            "CREATE (d:Document {id: 'doc-phi-safe', tenant_id: $tenant, "
+            "raw_text: 'Synthetic identifier 000-11-2222 patient@example.test'}) "
+            "CREATE (q:QuarantineEntity {id: 'rec-phi-safe', tenant_id: $tenant, "
+            "review_status: 'PENDING_REVIEW', confidence_score: 0.45, "
+            "quarantine_reason: 'Unrecognized entity mention'}) "
+            "CREATE (d)-[:QUARANTINED_MENTIONS {tenant_id: $tenant}]->(q)",
+            tenant=tenant,
+        ).consume()
+    res = client.get("/api/v1/quarantine/", headers=auth_physician)
+    assert res.status_code == status.HTTP_200_OK
+    assert res.json()["total_records"] == 1
+    for pattern in (
+        r"\b\d{3}-\d{2}-\d{4}\b",
+        r"\b\d{3}[-.]?\d{3}[-.]?\d{4}\b",
+        r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+    ):
+        assert not re.search(pattern, res.text)
+    assert "raw_text" not in res.text
+    assert "context_span" not in res.text
 
 
 # ==============================================================================
 # 7. Frontend Directory Restructure & Security Verification (WP2)
 # ==============================================================================
+
 
 def test_frontend_directory_structure_and_assets():
     """Verify top-level frontend/ directory structure and critical files exist."""
@@ -748,9 +709,9 @@ def test_frontend_directory_structure_and_assets():
     assert (target_dir / "index.html").is_file(), "index.html must exist"
     assert (target_dir / "css" / "style.css").is_file(), "css/style.css must exist"
     assert (target_dir / "js" / "app.js").is_file(), "js/app.js must exist"
-    assert (
-        target_dir / "vendor" / "cytoscape.min.js"
-    ).is_file(), "vendor/cytoscape.min.js must exist"
+    assert (target_dir / "vendor" / "cytoscape.min.js").is_file(), (
+        "vendor/cytoscape.min.js must exist"
+    )
     assert (target_dir / "README.md").is_file(), "README.md must exist"
 
     # Old static path must not exist
@@ -771,6 +732,7 @@ def test_frontend_no_private_files_exposed(client: TestClient):
 # ==============================================================================
 # 8. Batch Monitor & Auto-Polling Verification (R4-07D)
 # ==============================================================================
+
 
 def test_batch_monitor_dom_structure(client: TestClient):
     """Verify all Batch Monitor DOM elements, tables, badges, and controls exist."""
@@ -857,8 +819,7 @@ def test_batch_jobs_backend_submit_and_poll_contract(
             {"document_id": "TEST-BATCH-001", "text": "Patient with cough and fever."},
             {"document_id": "TEST-BATCH-002", "text": "Patient with chest discomfort."},
         ],
-        "priority": "high",
-        "batch_size": 32,
+        "priority": "normal",
     }
     submit_res = client.post("/api/v1/jobs/submit", json=payload, headers=auth_researcher)
     assert submit_res.status_code == status.HTTP_202_ACCEPTED
@@ -869,7 +830,8 @@ def test_batch_jobs_backend_submit_and_poll_contract(
     assert submit_data["total_documents"] == 2
     assert submit_data["total_items"] == 2
     assert "submitted_at" in submit_data
-    assert submit_data["batch_size"] == 32
+    assert submit_data["tenant_id"] == auth_researcher["X-Tenant-ID"]
+    assert "batch_size" not in submit_data
 
     # Poll status
     job_id = submit_data["job_id"]
@@ -878,7 +840,8 @@ def test_batch_jobs_backend_submit_and_poll_contract(
     poll_data = poll_res.json()
 
     assert poll_data["job_id"] == job_id
-    assert poll_data["status"] in ("PENDING", "PROCESSING", "SUCCESS")
+    assert poll_data["status"] in ("PENDING", "RUNNING", "COMPLETED")
+    assert poll_data["tenant_id"] == auth_researcher["X-Tenant-ID"]
     assert poll_data["total_documents"] == 2
     assert "processed_documents" in poll_data
     assert "progress_pct" in poll_data
@@ -931,7 +894,7 @@ def test_batch_backend_validation_and_resource_limits(
         headers=auth_researcher,
     )
     assert huge_res.status_code == status.HTTP_400_BAD_REQUEST
-    assert huge_res.json()["detail"]["code"] == "BATCH_SIZE_EXCEEDED"
+    assert huge_res.json()["detail"]["code"] == "BATCH_LIMIT_EXCEEDED"
 
     # ID mismatch
     mismatch_res = client.post(
@@ -940,7 +903,11 @@ def test_batch_backend_validation_and_resource_limits(
         headers=auth_researcher,
     )
     assert mismatch_res.status_code == status.HTTP_400_BAD_REQUEST
-    assert mismatch_res.json()["detail"]["code"] == "DOCUMENT_ID_MISMATCH"
+    assert mismatch_res.json()["detail"]["code"] == "VALIDATION_FAILED"
+    for invalid in ({"texts": ["Note"], "batch_size": 32}, {"texts": ["Note"], "priority": "high"}):
+        response = client.post("/api/v1/jobs/submit", json=invalid, headers=auth_researcher)
+        assert response.status_code == 400
+        assert response.json()["detail"]["code"] == "VALIDATION_FAILED"
 
 
 def test_batch_frontend_source_polling_and_concurrency_guards():
@@ -1337,9 +1304,7 @@ def test_graph_ownership_isolation_backend_contract(
 
         # Missing document -> 404
         mock_session.run.return_value.single.return_value = None
-        res_missing = client.get(
-            "/api/v1/graph/subgraph/doc-missing-999", headers=auth_physician
-        )
+        res_missing = client.get("/api/v1/graph/subgraph/doc-missing-999", headers=auth_physician)
         assert res_missing.status_code == status.HTTP_404_NOT_FOUND
         assert res_missing.json()["detail"]["code"] == "DOCUMENT_NOT_FOUND"
 
@@ -1444,21 +1409,21 @@ def test_dashboard_system_health_dom_structure_and_unexposed_components(client: 
     # Verify unexposed daemon components explicitly marked as UNAVAILABLE
     pattern_worker = (
         r'Async Background Task Worker.*?<span class="metric-scope-badge scope-unavailable"'
-        r'.*?>UNAVAILABLE</span>\s*'
+        r".*?>UNAVAILABLE</span>\s*"
         r'<span id="health-status-worker"[^>]*>Not Exposed by API</span>'
     )
     assert re.search(pattern_worker, html_content, re.DOTALL)
 
     pattern_queue = (
         r'Async Queue Depth &amp; DLQ.*?<span class="metric-scope-badge scope-unavailable"'
-        r'.*?>UNAVAILABLE</span>\s*'
+        r".*?>UNAVAILABLE</span>\s*"
         r'<span id="health-status-queue"[^>]*>Not Exposed by API</span>'
     )
     assert re.search(pattern_queue, html_content, re.DOTALL)
 
     pattern_runtime_lat = (
         r'Server-Wide Runtime Latency.*?<span class="metric-scope-badge scope-unavailable"'
-        r'.*?>UNAVAILABLE</span>\s*'
+        r".*?>UNAVAILABLE</span>\s*"
         r'<span id="health-status-latency"[^>]*>Not Exposed by API</span>'
     )
     assert re.search(pattern_runtime_lat, html_content, re.DOTALL)
@@ -1473,9 +1438,10 @@ def test_backend_health_probes_contract(client: TestClient):
     assert live_res.json()["service"] == "medtext2kg"
 
     # 2. Readiness probe with mocked drivers
-    with patch("medtext2kg.api.main.Neo4jClient.from_settings") as mock_neo_factory, patch(
-        "redis.Redis.from_url"
-    ) as mock_redis_factory:
+    with (
+        patch("medtext2kg.api.main.Neo4jClient.from_settings") as mock_neo_factory,
+        patch("redis.Redis.from_url") as mock_redis_factory,
+    ):
         mock_neo_client = MagicMock()
         mock_neo_factory.return_value.__enter__.return_value = mock_neo_client
 
@@ -1500,7 +1466,8 @@ def test_backend_health_probes_contract(client: TestClient):
         fail_data = fail_res.json()
         assert fail_data["status"] == "not_ready"
         assert fail_data["components"]["neo4j"]["status"] == "error"
-        assert "Neo4j down" in fail_data["components"]["neo4j"]["error"]
+        assert fail_data["components"]["neo4j"]["error"] == "Service connectivity check failed."
+        assert "Neo4j down" not in fail_res.text
         assert fail_data["components"]["redis"]["status"] == "ok"
 
 
@@ -2100,72 +2067,41 @@ def test_batch1_g_data_03_quarantine_detail_actual_render_path():
     assert "RENDER_PATH_PASS" in proc.stdout
 
 
-def test_batch1_quarantine_backend_contract_compatibility(
-    client: TestClient,
-    auth_physician: dict[str, str],
-):
-    """Verify backend quarantine contract adheres to QuarantineListResponse without leaking PHI.
-
-    Tests both:
-    1. Live endpoint invocation (recording live database record count).
-    2. Controlled synthetic backend fixture to strictly exercise record-level type assertions.
-    """
-    # 1. Live endpoint inspection
-    live_response = client.get("/api/v1/quarantine/", headers=auth_physician)
-    assert live_response.status_code == status.HTTP_200_OK
-    live_data = live_response.json()
-
-    assert "records" in live_data
-    assert "total_records" in live_data
-    assert isinstance(live_data["records"], list)
-    assert isinstance(live_data["total_records"], int)
-
-    # 2. Controlled synthetic backend fixture test to strictly exercise record-level assertions
-    synthetic_sink_record = {
-        "record_id": "QR-SYNTH-RECORD-001",
-        "document_id": "DOC-SYNTH-RECORD-001",
-        "quarantined_at": "2026-11-05T01:00:00Z",
-        "status": "PENDING",
-        "confidence_score": 0.45,
-        "entity_count": 1,
-        "relationship_count": 0,
-        "reason": "Confidence threshold violation (< 0.70)",
-    }
-
-    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_get_sink:
-        mock_sink = MagicMock()
-        mock_sink.get_quarantine_records.return_value = [synthetic_sink_record]
-        mock_get_sink.return_value = mock_sink
-
-        response = client.get("/api/v1/quarantine/", headers=auth_physician)
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-
-        assert data["total_records"] == 1
-        assert len(data["records"]) == 1
-
-        rec = data["records"][0]
-        # Strict type and shape assertions
-        assert isinstance(rec["record_id"], str) and rec["record_id"] == "QR-SYNTH-RECORD-001"
-        assert isinstance(rec["document_id"], str) and rec["document_id"] == "DOC-SYNTH-RECORD-001"
-        assert isinstance(rec["status"], str) and rec["status"] == "PENDING"
-        assert isinstance(rec["confidence_score"], float) and rec["confidence_score"] == 0.45
-        assert isinstance(rec["entity_count"], int) and rec["entity_count"] == 1
-        assert isinstance(rec["relationship_count"], int) and rec["relationship_count"] == 0
-        assert (
-            isinstance(rec["quarantine_reason"], str)
-            and rec["quarantine_reason"] == "Confidence threshold violation (< 0.70)"
-        )
-        assert isinstance(rec["created_at"], str)
-
-        # Assert no sensitive/raw keys
-        assert "clinical_narrative" not in rec
-        assert "raw_narrative" not in rec
-        assert "patient_name" not in rec
-        assert "ssn" not in rec
-        assert "phone" not in rec
-        assert "email" not in rec
-        assert "draft_payload" not in rec
+def test_batch1_quarantine_backend_contract_compatibility(client, auth_physician, r5_live):
+    tenant, sink, _, _ = r5_live
+    with sink.session() as session:
+        session.run(
+            "CREATE (d:Document {id: 'DOC-SYNTH-RECORD-001', tenant_id: $tenant}) "
+            "CREATE (q:QuarantineEntity {id: 'QR-SYNTH-RECORD-001', tenant_id: $tenant, "
+            "created_at: '2026-11-05T01:00:00Z', review_status: 'PENDING', "
+            "confidence_score: 0.45, quarantine_reason: 'Confidence threshold violation (< 0.70)'}) "
+            "CREATE (d)-[:QUARANTINED_MENTIONS {tenant_id: $tenant}]->(q)",
+            tenant=tenant,
+        ).consume()
+    response = client.get("/api/v1/quarantine/", headers=auth_physician)
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert data["total_records"] == 1
+    assert len(data["records"]) == 1
+    rec = data["records"][0]
+    assert isinstance(rec["record_id"], str) and rec["record_id"] == "QR-SYNTH-RECORD-001"
+    assert isinstance(rec["document_id"], str) and rec["document_id"] == "DOC-SYNTH-RECORD-001"
+    assert rec["status"] == "PENDING_REVIEW"
+    assert isinstance(rec["confidence_score"], float) and rec["confidence_score"] == 0.45
+    assert isinstance(rec["entity_count"], int) and rec["entity_count"] == 1
+    assert isinstance(rec["relationship_count"], int) and rec["relationship_count"] == 0
+    assert rec["quarantine_reason"] == "Confidence threshold violation (< 0.70)"
+    assert rec["created_at"] == "2026-11-05T01:00:00Z"
+    for key in (
+        "clinical_narrative",
+        "raw_narrative",
+        "patient_name",
+        "ssn",
+        "phone",
+        "email",
+        "draft_payload",
+    ):
+        assert key not in rec
 
 
 def test_batch2_responsive_header_legend_toast_css():
@@ -2241,9 +2177,7 @@ def test_batch2_wai_aria_tabs_dom_structure():
             assert f'aria-controls="{panel_id}" tabindex="-1"' in html_content
 
         # Panel semantics
-        expected_panel = (
-            f'id="{panel_id}" role="tabpanel" aria-labelledby="{btn_id}" tabindex="0"'
-        )
+        expected_panel = f'id="{panel_id}" role="tabpanel" aria-labelledby="{btn_id}" tabindex="0"'
         assert expected_panel in html_content
 
 
@@ -2896,13 +2830,9 @@ def test_batch3_form_labels_and_contextual_buttons():
     assert 'aria-label="Review quarantine record ${escapeHtml(r.record_id)}"' in app_js_content
     assert 'aria-label="Inspect batch job ${escapeHtml(job.job_id)}"' in app_js_content
     # Confirm no clinical narrative or PHI is interpolated into aria-labels
+    assert 'aria-label="Review quarantine record ${escapeHtml(r.raw_text)}' not in app_js_content
     assert (
-        "aria-label=\"Review quarantine record ${escapeHtml(r.raw_text)}"
-        not in app_js_content
-    )
-    assert (
-        "aria-label=\"Review quarantine record ${escapeHtml(r.patient_name)}"
-        not in app_js_content
+        'aria-label="Review quarantine record ${escapeHtml(r.patient_name)}' not in app_js_content
     )
 
 
@@ -2918,7 +2848,7 @@ def test_batch3_text_contrast_wcag_aa():
 
     def relative_luminance(hex_str: str) -> float:
         h = hex_str.lstrip("#")
-        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+        r, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))
         return 0.2126 * srgb_to_linear(r) + 0.7152 * srgb_to_linear(g) + 0.0722 * srgb_to_linear(b)
 
     def calc_contrast(hex1: str, hex2: str) -> float:
@@ -2939,9 +2869,9 @@ def test_batch3_text_contrast_wcag_aa():
 
     # Primary text on surface background (#111827)
     ratio_primary_surface = calc_contrast("f8fafc", "111827")
-    assert (
-        ratio_primary_surface >= 7.0
-    ), f"Contrast {ratio_primary_surface:.2f} is below 7.0:1 (AAA)"
+    assert ratio_primary_surface >= 7.0, (
+        f"Contrast {ratio_primary_surface:.2f} is below 7.0:1 (AAA)"
+    )
 
 
 def test_batch3_focus_visible_indicators():
@@ -2977,13 +2907,9 @@ def test_batch3_live_regions_and_toasts():
     assert toast_attrs in html_content
 
     # Error banners have assertive live regions and alert roles
+    assert 'id="quarantine-error" class="hidden" role="alert" aria-live="assertive"' in html_content
     assert (
-        'id="quarantine-error" class="hidden" role="alert" aria-live="assertive"'
-        in html_content
-    )
-    assert (
-        'id="system-health-error" class="hidden" role="alert" aria-live="assertive"'
-        in html_content
+        'id="system-health-error" class="hidden" role="alert" aria-live="assertive"' in html_content
     )
     assert (
         'id="narrative-validation-msg" class="hidden" role="alert" aria-live="assertive"'
@@ -3043,8 +2969,7 @@ def test_batch3_empty_state_consistency():
 
     # HTML table and container empty states
     assert (
-        '<td colspan="5" class="table-empty-cell">No entities extracted yet.</td>'
-        in html_content
+        '<td colspan="5" class="table-empty-cell">No entities extracted yet.</td>' in html_content
     )
     assert (
         '<td colspan="5" class="table-empty-cell">No relationships extracted yet.</td>'

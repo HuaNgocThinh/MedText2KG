@@ -69,3 +69,45 @@ def test_pipeline_entity_resolution_integration():
     assert headache_node.name == "Headache"
     assert headache_node.raw_mention == "cephalalgia"
     assert headache_node.resolution_confidence >= 0.95
+
+
+def test_retrieval_failure_does_not_continue_to_inference():
+    retriever = MagicMock()
+    retriever.retrieve.side_effect = RuntimeError("Retrieval unavailable")
+    engine = MagicMock()
+    sink = MagicMock()
+    pipeline = EndToEndPipeline(retriever=retriever, student_model=engine, neo4j_sink=sink)
+    with pytest.raises(RuntimeError, match="Retrieval unavailable"):
+        pipeline.process_text("Asthma.", tenant_id="isolated-tenant")
+    engine.predict.assert_not_called()
+    sink.ingest_document.assert_not_called()
+
+
+def test_engine_type_error_is_not_retried_without_context():
+    engine = MagicMock()
+    engine.predict.side_effect = TypeError("Internal inference error")
+    sink = MagicMock()
+    pipeline = EndToEndPipeline(student_model=engine, neo4j_sink=sink)
+    with pytest.raises(TypeError, match="Internal inference error"):
+        pipeline.process_text("Asthma.", tenant_id="isolated-tenant")
+    engine.predict.assert_called_once()
+    sink.ingest_document.assert_not_called()
+
+
+def test_ingestion_error_audit_excludes_raw_error_and_uses_tenant(tmp_path, caplog):
+    from medtext2kg.audit.audit_trail import AuditLogger
+
+    secret = "Synthetic patient identifier 000-11-2222"
+    sink = MagicMock()
+    sink.ingest_document.side_effect = RuntimeError(secret)
+    audit = AuditLogger(tmp_path / "audit.jsonl")
+    pipeline = EndToEndPipeline(
+        student_model=MockStudentEngine(), neo4j_sink=sink, audit_logger=audit
+    )
+    with pytest.raises(RuntimeError):
+        pipeline.process_text("Asthma.", document_id="error-boundary", tenant_id="isolated-tenant")
+    entry = audit.get_logs(tenant_id="isolated-tenant")[0]
+    assert entry.status == "FAILURE"
+    assert entry.details == {"error_code": "NEO4J_UNAVAILABLE", "stage": "neo4j_ingestion"}
+    assert secret not in audit.log_path.read_text()
+    assert secret not in caplog.text

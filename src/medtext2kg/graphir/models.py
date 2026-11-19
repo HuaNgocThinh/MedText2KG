@@ -55,6 +55,7 @@ class GraphNode(BaseModel):
         default=None,
         description="Original clinical text mention prior to entity resolution",
     )
+    extraction_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     resolution_confidence: float | None = Field(
         default=None,
         ge=0.0,
@@ -106,7 +107,7 @@ class GraphEdge(BaseModel):
     target_id: str = Field(..., description="Target node id")
     relation_type: str = Field(..., description="Ontology relationship type, e.g. HAS_SYMPTOM")
     confidence: float = Field(
-        default=1.0,
+        default=0.0,
         ge=0.0,
         le=1.0,
         description="Extraction confidence score between 0.0 and 1.0",
@@ -196,13 +197,22 @@ class GraphIRDocument(BaseModel):
                     nid = str(raw_node.get("id") or normalize_node_id(lbl, nm))
                     if ":" not in nid:
                         nid = normalize_node_id(lbl, nid)
+                    extraction_conf = raw_node.get(
+                        "extraction_confidence", raw_node.get("confidence")
+                    )
                     node_obj = GraphNode(
                         id=nid,
                         label=lbl,
                         name=nm,
                         canonical_id=raw_node.get("canonical_id"),
                         raw_mention=raw_node.get("raw_mention"),
+                        extraction_confidence=extraction_conf
+                        if extraction_conf is not None
+                        else 0.0,
                         resolution_confidence=raw_node.get("resolution_confidence"),
+                        confidence_score=0.0,
+                        confidence_level="LOW",
+                        review_status="PENDING_REVIEW",
                         properties=raw_node.get("properties") or {},
                         provenance_span=raw_node.get("provenance_span"),
                     )
@@ -241,7 +251,13 @@ class GraphIRDocument(BaseModel):
                             name=nm,
                             canonical_id=raw_ent.get("canonical_id") or raw_ent.get("concept_id"),
                             raw_mention=raw_ent.get("raw_mention") or raw_ent.get("surface_form"),
+                            extraction_confidence=raw_ent.get("confidence")
+                            if raw_ent.get("confidence") is not None
+                            else 0.0,
                             resolution_confidence=raw_ent.get("resolution_confidence"),
+                            confidence_score=0.0,
+                            confidence_level="LOW",
+                            review_status="PENDING_REVIEW",
                             properties=props,
                             provenance_span=prov_str,
                         )
@@ -255,14 +271,17 @@ class GraphIRDocument(BaseModel):
                     raw_tgt = str(raw_edge.get("target_id"))
                     src = id_mapping.get(raw_src, raw_src)
                     tgt = id_mapping.get(raw_tgt, raw_tgt)
-                    rtype = str(raw_edge.get("relation_type") or "RELATED_TO")
-                    conf = float(raw_edge.get("confidence", 1.0))
+                    rtype = str(raw_edge.get("relation_type") or "")
+                    conf = raw_edge.get("confidence")
                     edges.append(
                         GraphEdge(
                             source_id=src,
                             target_id=tgt,
                             relation_type=rtype,
-                            confidence=max(0.0, min(1.0, conf)),
+                            confidence=conf if conf is not None else 0.0,
+                            confidence_score=0.0,
+                            confidence_level="LOW",
+                            review_status="PENDING_REVIEW",
                             properties=raw_edge.get("properties") or {},
                         )
                     )
@@ -276,9 +295,8 @@ class GraphIRDocument(BaseModel):
                     src = id_mapping.get(src_orig, src_orig)
                     tgt = id_mapping.get(tgt_orig, tgt_orig)
                     raw_type = raw_rel.get("relation") or raw_rel.get("relation_type")
-                    rtype = str(raw_type or "RELATED_TO")
+                    rtype = str(raw_type or "")
                     conf = raw_rel.get("confidence")
-                    conf_float = 1.0 if conf is None else float(conf)
                     props = dict(raw_rel.get("properties") or {})
                     if "negated" in raw_rel:
                         props["negated"] = raw_rel["negated"]
@@ -290,7 +308,10 @@ class GraphIRDocument(BaseModel):
                             source_id=src,
                             target_id=tgt,
                             relation_type=rtype,
-                            confidence=max(0.0, min(1.0, conf_float)),
+                            confidence=conf if conf is not None else 0.0,
+                            confidence_score=0.0,
+                            confidence_level="LOW",
+                            review_status="PENDING_REVIEW",
                             properties=props,
                         )
                     )

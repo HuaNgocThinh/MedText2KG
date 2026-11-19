@@ -204,9 +204,7 @@ def setup_logging(verbose: bool) -> None:
 
 def cleanup_demo_nodes(sink: Neo4jSink) -> None:
     """Remove previous demo documents and relationships."""
-    query = (
-        "MATCH (d:Document) WHERE d.id STARTS WITH 'r403-demo-' DETACH DELETE d"
-    )
+    query = "MATCH (d:Document) WHERE d.id STARTS WITH 'r403-demo-' DETACH DELETE d"
     with sink.driver.session(database=sink.database) as session:
         session.run(query).consume()
 
@@ -245,10 +243,7 @@ def main() -> int:
     neo4j_uri = args.neo4j_uri or settings.neo4j_uri
     neo4j_user = args.neo4j_user or settings.neo4j_username
     raw_pw = settings.neo4j_password
-    neo4j_password = (
-        args.neo4j_password
-        or (raw_pw.get_secret_value() if raw_pw else "MedText2KG@2026")
-    )
+    neo4j_password = args.neo4j_password or (raw_pw.get_secret_value() if raw_pw else None)
 
     try:
         sink = Neo4jSink(
@@ -319,7 +314,7 @@ def main() -> int:
     db_stats = query_neo4j_stats(sink)
 
     # Performance and Results Summary
-    success_pct = (report.successful_documents / report.total_documents * 100)
+    success_pct = report.successful_documents / report.total_documents * 100
     success_str = f"{report.successful_documents} ({success_pct:.1f}%)"
     skipped_str = f"{inc_report.skipped_documents} / {args.num_docs} (100% skipped)"
 

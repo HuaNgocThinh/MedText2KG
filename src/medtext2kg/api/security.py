@@ -29,6 +29,7 @@ from medtext2kg.auth.models import (
     AuthenticatedUser,
     UserRole,
 )
+from medtext2kg.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,14 @@ def get_current_user(
     """
     token = extract_token(authorization, x_api_key)
     if not token:
+        if not get_settings().demo_mode:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={
+                    "code": "AUTHENTICATION_REQUIRED",
+                    "message": "Missing Bearer JWT token or X-API-Key in request headers.",
+                },
+            )
         user = DEFAULT_ANONYMOUS_USER.model_copy()
         if x_tenant_id and x_tenant_id.strip():
             user.tenant_id = x_tenant_id.strip()

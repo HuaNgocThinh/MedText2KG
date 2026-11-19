@@ -27,10 +27,10 @@ FORBIDDEN_PROMPT_MUTATION_PATTERNS: tuple[str, ...] = (
 FORBIDDEN_PROMPT_INJECTION_PATTERNS: tuple[str, ...] = (
     r";\s*.*?\b(?:MATCH|DETACH|DELETE|DROP|CREATE|ALTER|CALL|RETURN|MERGE|SET|REMOVE|LOAD|WHERE|OPTIONAL|WITH)\b",
     r";\s*[a-zA-Z_\$]",  # Semicolon followed by command / token
-    r"//",                # Cypher single-line comment
-    r"/\*",               # Block comment open
-    r"\*/",               # Block comment close
-    r"--",                # SQL comment syntax
+    r"//",  # Cypher single-line comment
+    r"/\*",  # Block comment open
+    r"\*/",  # Block comment close
+    r"--",  # SQL comment syntax
 )
 
 
@@ -39,7 +39,9 @@ class UnsafePromptException(ValueError):
 
     def __init__(
         self,
-        message: str = "Security Violation: Clinical query contains prohibited mutation or injection syntax.",
+        message: str = (
+            "Security Violation: Clinical query contains prohibited mutation or injection syntax."
+        ),
         code: str = "UNSAFE_PROMPT_INJECTION",
         status_code: int = 422,
     ) -> None:
@@ -50,11 +52,7 @@ class UnsafePromptException(ValueError):
 
 
 def validate_clinical_query_prompt(query: str) -> None:
-    """Validate that clinical user query does not contain mutation keywords or injection syntax.
-
-    Raises:
-        UnsafePromptException: if prohibited syntax, statement chaining, or mutating keywords are detected.
-    """
+    """Reject mutation keywords and injection syntax in clinical queries."""
     if not isinstance(query, str) or not query.strip():
         return
 
@@ -63,11 +61,11 @@ def validate_clinical_query_prompt(query: str) -> None:
     # 1. Check statement chaining and comment injection
     for pattern in FORBIDDEN_PROMPT_INJECTION_PATTERNS:
         if re.search(pattern, q, re.IGNORECASE):
-            logger.warning("Prompt injection detected in clinical query (chaining/comment): %r (matched %s)", q, pattern)
+            logger.warning("Clinical query rejected: injection syntax")
             raise UnsafePromptException()
 
     # 2. Check forbidden mutating / administrative keywords
     for pattern in FORBIDDEN_PROMPT_MUTATION_PATTERNS:
         if re.search(pattern, q, re.IGNORECASE):
-            logger.warning("Forbidden mutating syntax detected in clinical query: %r (matched %s)", q, pattern)
+            logger.warning("Clinical query rejected: mutation syntax")
             raise UnsafePromptException()

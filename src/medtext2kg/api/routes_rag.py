@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 
+from medtext2kg.api.routes_batch import resolve_tenant
 from medtext2kg.api.security import AuthenticatedUser, UserRole, get_current_user
 from medtext2kg.audit.audit_trail import AuditLogger
 from medtext2kg.auth.dependencies import require_role
@@ -58,13 +59,25 @@ def get_rag_pipeline() -> ClinicalGraphRAGPipeline:
     return _rag_pipeline
 
 
+def close_shared_resources() -> None:
+    global _neo4j_sink, _rag_pipeline, _text2cypher_engine, _audit_logger
+    if _neo4j_sink is not None:
+        _neo4j_sink.close()
+    _neo4j_sink = None
+    _rag_pipeline = None
+    _text2cypher_engine = None
+    _audit_logger = None
+
+
 # ------------------------------------------------------------------------------
 # Request & Response Schemas
 # ------------------------------------------------------------------------------
 class RAGQueryRequest(BaseModel):
     query: str = Field(..., min_length=1, description="Clinical question or narrative query")
     max_hops: int = Field(default=1, ge=1, le=2, description="Graph traversal hop limit (1 or 2)")
-    include_subgraph: bool = Field(default=True, description="Whether to include Cytoscape evidence graph")
+    include_subgraph: bool = Field(
+        default=True, description="Whether to include Cytoscape evidence graph"
+    )
 
 
 class RAGQueryResponse(BaseModel):
@@ -111,24 +124,7 @@ def rag_query(
     x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
 ) -> RAGQueryResponse:
     """Execute hybrid Clinical GraphRAG query with multi-tenant isolation and grounded citations."""
-    t0 = time.perf_counter()
-    target_tenant = x_tenant_id or user.tenant_id or "default_tenant"
-
-    if (
-        x_tenant_id
-        and not user.has_role(UserRole.SYSTEM_ADMIN)
-        and user.tenant_id != "default_tenant"
-        and x_tenant_id != user.tenant_id
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "code": "TENANT_ACCESS_DENIED",
-                "message": f"User cannot access requested tenant '{x_tenant_id}'",
-            },
-        )
-
-    pipeline = get_rag_pipeline()
+    target_tenant = resolve_tenant(user, x_tenant_id)
     audit_logger = get_audit_logger()
 
     # Pre-execution prompt injection check
@@ -141,6 +137,7 @@ def rag_query(
         ) from exc
 
     try:
+        pipeline = get_rag_pipeline()
         result = pipeline.query(
             query=request.query,
             tenant_id=target_tenant,
@@ -152,12 +149,12 @@ def rag_query(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
-    except Exception as exc:
-        logger.error("RAG query failed: %s", exc, exc_info=True)
+    except Exception:
+        logger.error("RAG retrieval failed")
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"code": "RAG_PROCESSING_ERROR", "message": str(exc)},
-        ) from exc
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "RAG_UNAVAILABLE", "message": "Graph retrieval is unavailable."},
+        ) from None
 
     # Record Zero-PHI audit trail
     audit_logger.log(
@@ -211,21 +208,7 @@ def text2cypher_preview(
 ) -> Text2CypherResponse:
     """Preview sanitized, tenant-bound Cypher statement for a clinical query."""
     t0 = time.perf_counter()
-    target_tenant = x_tenant_id or user.tenant_id or "default_tenant"
-
-    if (
-        x_tenant_id
-        and not user.has_role(UserRole.SYSTEM_ADMIN)
-        and user.tenant_id != "default_tenant"
-        and x_tenant_id != user.tenant_id
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "code": "TENANT_ACCESS_DENIED",
-                "message": f"User cannot access requested tenant '{x_tenant_id}'",
-            },
-        )
+    target_tenant = resolve_tenant(user, x_tenant_id)
 
     engine = get_text2cypher_engine()
     audit_logger = get_audit_logger()
@@ -240,7 +223,9 @@ def text2cypher_preview(
         ) from exc
 
     try:
-        sanitized_cypher, params = engine.translate_to_cypher(request.query, tenant_id=target_tenant)
+        sanitized_cypher, params = engine.translate_to_cypher(
+            request.query, tenant_id=target_tenant
+        )
     except (UnsafeCypherException, UnsafePromptException) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

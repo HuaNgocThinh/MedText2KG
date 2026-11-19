@@ -14,19 +14,26 @@ from medtext2kg.storage.neo4j_sink import Neo4jSink
 
 
 @pytest.fixture
-def client() -> TestClient:
+def client(r5_live, monkeypatch) -> TestClient:
+    from medtext2kg.api import routes_rag, routes_v4
+    from medtext2kg.rag.graphrag_pipeline import ClinicalGraphRAGPipeline
+
+    pipeline = ClinicalGraphRAGPipeline(driver=r5_live[1].driver)
+    monkeypatch.setattr(routes_rag, "get_rag_pipeline", lambda: pipeline)
+    monkeypatch.setattr(routes_rag, "get_audit_logger", lambda: r5_live[3])
+    monkeypatch.setattr(routes_v4, "get_audit_logger", lambda: r5_live[3])
     return TestClient(app)
 
 
 @pytest.fixture
-def test_tokens():
+def test_tokens(r5_live):
     validator = get_jwt_validator()
 
     user_clinician_a = AuthenticatedUser(
         user_id="usr-clinician-rag-a",
         username="clinician_rag_a",
         roles=[UserRole.CLINICIAN],
-        tenant_id="tenant_hospital_a",
+        tenant_id=r5_live[0],
     )
     user_clinician_b = AuthenticatedUser(
         user_id="usr-clinician-rag-b",
@@ -38,7 +45,7 @@ def test_tokens():
         user_id="usr-auditor-rag",
         username="auditor_rag",
         roles=[UserRole.AUDITOR],
-        tenant_id="tenant_hospital_a",
+        tenant_id=r5_live[0],
     )
     user_admin = AuthenticatedUser(
         user_id="usr-admin-rag",
@@ -48,6 +55,7 @@ def test_tokens():
     )
 
     return {
+        "tenant_a": r5_live[0],
         "clinician_a": validator.create_access_token(user_clinician_a),
         "clinician_b": validator.create_access_token(user_clinician_b),
         "auditor": validator.create_access_token(user_auditor),
@@ -93,7 +101,7 @@ def test_rag_query_endpoint_success(client: TestClient, test_tokens: dict[str, s
     )
 
     try:
-        sink.ingest_document(doc, tenant_id="tenant_hospital_a")
+        sink.ingest_document(doc, tenant_id=test_tokens["tenant_a"])
 
         headers = {"Authorization": f"Bearer {test_tokens['clinician_a']}"}
         res = client.post(
@@ -114,12 +122,15 @@ def test_rag_query_endpoint_success(client: TestClient, test_tokens: dict[str, s
         assert "evidence_graph" in data
         assert "execution_time_ms" in data
         assert len(data["evidence_graph"]["nodes"]) >= 1
-        assert any("Albuterol" in n["name"] or "Bronchitis" in n["name"] for n in data["evidence_graph"]["nodes"])
+        assert any(
+            "Albuterol" in n["name"] or "Bronchitis" in n["name"]
+            for n in data["evidence_graph"]["nodes"]
+        )
         assert any("SNOMED" in c or "RxNorm" in c for c in data["citations"])
     finally:
         neo4j_client.execute_write(
-            "MATCH (d:Document {id: $doc_id})-[*0..2]-(n) DETACH DELETE d, n",
-            {"doc_id": doc_id},
+            "MATCH (n {tenant_id: $tenant}) DETACH DELETE n",
+            {"tenant": test_tokens["tenant_a"]},
         )
 
 
@@ -149,7 +160,7 @@ def test_rag_query_strict_multi_tenant_isolation(
     )
 
     try:
-        sink.ingest_document(doc, tenant_id="tenant_hospital_a")
+        sink.ingest_document(doc, tenant_id=test_tokens["tenant_a"])
 
         # 1. Clinician A queries -> finds evidence
         headers_a = {"Authorization": f"Bearer {test_tokens['clinician_a']}"}
@@ -162,7 +173,7 @@ def test_rag_query_strict_multi_tenant_isolation(
         data_a = res_a.json()
         assert len(data_a["evidence_graph"]["nodes"]) >= 1
 
-        # 2. Clinician B queries same disease -> returns 0 evidence nodes for Tenant B (Zero cross-tenant leakage)
+        # Tenant B must not see Tenant A's evidence.
         headers_b = {"Authorization": f"Bearer {test_tokens['clinician_b']}"}
         res_b = client.post(
             "/api/v1/rag/query",
@@ -172,12 +183,12 @@ def test_rag_query_strict_multi_tenant_isolation(
         assert res_b.status_code == status.HTTP_200_OK
         data_b = res_b.json()
         assert len(data_b["evidence_graph"]["nodes"]) == 0
-        assert "No verified clinical relationships or documents were found" in data_b["answer"]
+        assert data_b["answer"] == "No clinical relationships were retrieved for this query."
 
         # 3. Clinician B tries to spoof Tenant A via header -> 403 Forbidden
         headers_spoof = {
             "Authorization": f"Bearer {test_tokens['clinician_b']}",
-            "X-Tenant-ID": "tenant_hospital_a",
+            "X-Tenant-ID": test_tokens["tenant_a"],
         }
         res_spoof = client.post(
             "/api/v1/rag/query",
@@ -187,13 +198,13 @@ def test_rag_query_strict_multi_tenant_isolation(
         assert res_spoof.status_code == status.HTTP_403_FORBIDDEN
     finally:
         neo4j_client.execute_write(
-            "MATCH (d:Document {id: $doc_id})-[*0..2]-(n) DETACH DELETE d, n",
-            {"doc_id": doc_id},
+            "MATCH (n {tenant_id: $tenant}) DETACH DELETE n",
+            {"tenant": test_tokens["tenant_a"]},
         )
 
 
 def test_text2cypher_preview_endpoint(client: TestClient, test_tokens: dict[str, str]):
-    """Verify POST /api/v1/rag/text2cypher previews sanitized Cypher and rejects unsafe operations."""
+    """Verify the preview returns tenant-bound Cypher."""
     headers = {"Authorization": f"Bearer {test_tokens['clinician_a']}"}
 
     # Safe translation preview
@@ -206,7 +217,7 @@ def test_text2cypher_preview_endpoint(client: TestClient, test_tokens: dict[str,
     data = res.json()
     assert "cypher_query" in data
     assert "d.tenant_id = $tenant_id" in data["sanitized_query"]
-    assert data["parameters"]["tenant_id"] == "tenant_hospital_a"
+    assert data["parameters"]["tenant_id"] == test_tokens["tenant_a"]
 
 
 def test_rag_rbac_authorization(client: TestClient, test_tokens: dict[str, str]):
@@ -223,7 +234,9 @@ def test_rag_rbac_authorization(client: TestClient, test_tokens: dict[str, str])
 def test_rag_audit_logging_zero_phi(client: TestClient, test_tokens: dict[str, str]):
     """Verify RAG query operations are recorded in the audit log with Zero PHI."""
     headers = {"Authorization": f"Bearer {test_tokens['clinician_a']}"}
-    private_patient_note = "Patient John Doe with confidential SSN 123-45-6789 diagnosed with Asthma"
+    private_patient_note = (
+        "Patient John Doe with confidential SSN 123-45-6789 diagnosed with Asthma"
+    )
 
     res = client.post(
         "/api/v1/rag/query",
@@ -234,7 +247,7 @@ def test_rag_audit_logging_zero_phi(client: TestClient, test_tokens: dict[str, s
 
     # Inspect audit log
     res_audit = client.get(
-        "/api/v1/audit/logs?action=RAG_QUERY&tenant_id=tenant_hospital_a",
+        f"/api/v1/audit/logs?action=RAG_QUERY&tenant_id={test_tokens['tenant_a']}",
         headers={"Authorization": f"Bearer {test_tokens['admin']}"},
     )
     assert res_audit.status_code == status.HTTP_200_OK
@@ -243,7 +256,7 @@ def test_rag_audit_logging_zero_phi(client: TestClient, test_tokens: dict[str, s
 
     latest_log = logs[0]
     assert latest_log["action"] == "RAG_QUERY"
-    assert latest_log["tenant_id"] == "tenant_hospital_a"
+    assert latest_log["tenant_id"] == test_tokens["tenant_a"]
     # Zero PHI verification: Ensure sensitive patient text is not directly logged
     assert "John Doe" not in str(latest_log["details"])
     assert "123-45-6789" not in str(latest_log["details"])

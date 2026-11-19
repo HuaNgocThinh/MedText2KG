@@ -1,0 +1,253 @@
+"""Known-score and adversarial evaluation checks."""
+
+import pytest
+
+from medtext2kg.eval.rag_triad import ClinicalRAGTriadEvaluator
+
+EVIDENCE = [{"subject": "Bronchitis", "predicate": "HAS_SYMPTOM", "object": "Cough"}]
+
+
+@pytest.mark.parametrize(
+    "answer,score",
+    [
+        ("Bronchitis presents with Cough.", 1.0),
+        ("", 0.0),
+        ("Bronchitis does not have Cough.", 0.0),
+        ("Bronchitis causes Cough.", 0.0),
+        ("Bronchitis requires 500 mg chemotherapy.", 0.0),
+        ("Asthma presents with Cough.", 0.0),
+        ("Bronchitis presents with Cough and requires chemotherapy.", 0.0),
+        ("Bronchitis presents with severe Cough.", 0.0),
+    ],
+)
+def test_claim_grounding(answer, score):
+    actual, grounded, hallucinated = ClinicalRAGTriadEvaluator().evaluate_faithfulness(
+        answer, EVIDENCE
+    )
+    assert actual == score
+    assert bool(grounded) == bool(score)
+    if answer and not score:
+        assert hallucinated
+
+
+def test_context_precision_denominator_and_predicate():
+    evaluator = ClinicalRAGTriadEvaluator()
+    irrelevant = {"subject": "Asthma", "predicate": "TREATS", "object": "Albuterol"}
+    assert (
+        evaluator.evaluate_context_precision(
+            "Bronchitis", EVIDENCE + [irrelevant], [["Bronchitis", "HAS_SYMPTOM", "Cough"]]
+        )
+        == 0.5
+    )
+    assert (
+        evaluator.evaluate_context_precision(
+            "Bronchitis", EVIDENCE, [["Bronchitis", "CAUSES", "Cough"]]
+        )
+        == 0.0
+    )
+    assert evaluator.evaluate_context_precision("Bronchitis", EVIDENCE, []) == 0.0
+    assert evaluator.evaluate_context_precision("Sepsis", EVIDENCE) == 0.0
+
+
+def test_empty_and_isolated_nodes_have_no_evidence():
+    evaluator = ClinicalRAGTriadEvaluator()
+    result = evaluator.evaluate("Bronchitis", [{"id": "1", "name": "Bronchitis"}], [], "")
+    assert (
+        result.context_precision
+        == result.faithfulness
+        == result.answer_relevance
+        == result.triad_score
+        == 0
+    )
+    assert result.evidence_triplets == []
+
+
+def test_raw_and_composite_known_score():
+    result = ClinicalRAGTriadEvaluator().evaluate(
+        "Bronchitis",
+        [{"id": "1", "name": "Bronchitis"}, {"id": "2", "name": "Cough"}],
+        [{"source": "1", "target": "2", "type": "HAS_SYMPTOM"}],
+        "Bronchitis presents with Cough. Unrelated cancer requires chemotherapy.",
+    )
+    assert result.context_precision == 1
+    assert result.faithfulness == 0.5
+    assert result.answer_relevance == 1
+    assert result.triad_score == 0.75
+    assert result.details["method"] == "conservative_lexical"
+
+
+@pytest.mark.parametrize(
+    "query,answer,score",
+    [
+        (
+            "Which patients are diagnosed with Flu?",
+            "- (Patient [doc:6])-[HAS_DISEASE]->(Flu)",
+            1.0,
+        ),
+        (
+            "Which patients are diagnosed with Flu?",
+            "- (Patient [doc:7])-[HAS_DISEASE]->(Cold)",
+            0.5,
+        ),
+        ("Find documents mentioning Fever", "- (Document doc:6)-[MENTIONS]->(Fever)", 1.0),
+        ("Find documents mentioning Fever", "- (Document doc:6)-[MENTIONS]->(Cough)", 0.6667),
+        ("Tell me about Cough", "- (Patient [doc:6])-[HAS_SYMPTOM]->(Fever)", 0.0),
+    ],
+)
+def test_answer_relevance_ignores_request_verbs_but_not_content(query, answer, score):
+    assert ClinicalRAGTriadEvaluator().evaluate_answer_relevance(query, answer) == score
+
+
+def test_actual_edge_contract_and_missing_endpoints():
+    evaluator = ClinicalRAGTriadEvaluator()
+    nodes = [{"id": "1", "name": "Bronchitis"}, {"id": "2", "name": "Cough"}]
+    edges = [
+        {"source": "1", "target": "2", "relation_type": "HAS_SYMPTOM"},
+        {"source": "1", "target": "missing", "relation_type": "HAS_SYMPTOM"},
+        {"source": "1", "target": "2"},
+    ]
+    result = evaluator.evaluate("Bronchitis", nodes, edges, "Bronchitis presents with Cough.")
+    assert result.evidence_triplets == EVIDENCE
+    assert result.faithfulness == 1.0
+
+
+def test_live_graph_preserves_zero_confidence_and_does_not_invent_edges(r5_live):
+    from medtext2kg.rag.graphrag_pipeline import ClinicalGraphRAGPipeline
+
+    tenant, sink, _, _ = r5_live
+    pipeline = ClinicalGraphRAGPipeline(driver=sink.driver)
+    with sink.session() as session:
+        session.run(
+            "CREATE (d:Entity:Disease {id: 'd', name: 'Bronchitis', tenant_id: $tenant, "
+            "confidence_score: 0.0}), "
+            "(s:Entity:Symptom {id: 's', name: 'Cough', tenant_id: $tenant, "
+            "confidence_score: 0.0}), "
+            "(q:QuarantineEntity {id: 'q', name: 'Private pending item', tenant_id: $tenant, "
+            "quarantined: true}), "
+            "(doc:Document {id: 'doc', tenant_id: $tenant, raw_text: 'PRIVATE FULL NOTE'})",
+            tenant=tenant,
+        ).consume()
+        nodes, edges, triplets, citations = {}, [], [], set()
+        pipeline._parse_records(
+            session.run(
+                "MATCH (d:Disease {tenant_id: $tenant}), (s:Symptom {tenant_id: $tenant}) "
+                "RETURN d, s",
+                tenant=tenant,
+            ),
+            nodes,
+            edges,
+            triplets,
+            citations,
+        )
+        assert len(nodes) == 2
+        assert edges == triplets == []
+        assert all(node["confidence_score"] == 0.0 for node in nodes.values())
+        pipeline._parse_records(
+            session.run("MATCH (n {tenant_id: $tenant}) RETURN n", tenant=tenant),
+            nodes,
+            edges,
+            triplets,
+            citations,
+        )
+        assert "q" not in nodes
+        assert "PRIVATE FULL NOTE" not in str(nodes)
+        session.run(
+            "MATCH (d:Disease {tenant_id: $tenant}), (s:Symptom {tenant_id: $tenant}) "
+            "CREATE (d)-[:HAS_SYMPTOM {confidence_score: 0.0}]->(s)",
+            tenant=tenant,
+        ).consume()
+    result = pipeline.query("What are the symptoms of Bronchitis?", tenant_id=tenant)
+    assert len(result["evidence_graph"]["edges"]) == 1
+    assert result["evidence_graph"]["edges"][0]["confidence"] == 0.0
+    metrics = ClinicalRAGTriadEvaluator().evaluate(
+        "Bronchitis",
+        result["evidence_graph"]["nodes"],
+        result["evidence_graph"]["edges"],
+        result["answer"],
+    )
+    assert metrics.faithfulness == 1.0
+    assert "Verified" not in result["answer"]
+    assert "Zero PHI" not in result["answer"]
+
+
+@pytest.mark.parametrize(
+    "status", ["PENDING", "PENDING_REVIEW", "NEEDS_REVIEW", "REJECTED", "REMAPPED"]
+)
+def test_live_graph_excludes_pending_nodes_and_incident_evidence(r5_live, status):
+    from medtext2kg.rag.graphrag_pipeline import ClinicalGraphRAGPipeline
+
+    tenant, sink, _, _ = r5_live
+    with sink.session() as session:
+        session.run(
+            "CREATE (d:Entity:Disease {id: 'd', tenant_id: $tenant, name: 'Bronchitis'}), "
+            "(s:Entity:Symptom {id: 's', tenant_id: $tenant, name: 'Private pending symptom', "
+            "canonical_id: 'SNOMED:pending', review_status: $status}), "
+            "(d)-[:HAS_SYMPTOM {tenant_id: $tenant}]->(s)",
+            tenant=tenant,
+            status=status,
+        ).consume()
+    pipeline = ClinicalGraphRAGPipeline(driver=sink.driver)
+    result = pipeline.query("What are the symptoms of Bronchitis?", tenant_id=tenant, max_hops=2)
+    assert result["evidence_graph"]["edges"] == []
+    assert "Private pending symptom" not in str(result)
+    assert "SNOMED:pending" not in result["citations"]
+    assert result["answer"] == "No clinical relationships were retrieved for this query."
+
+
+@pytest.mark.parametrize(
+    "relation, status",
+    [
+        ("QUARANTINED_RELATION", "MANUAL_APPROVED"),
+        ("HAS_SYMPTOM", "PENDING_REVIEW"),
+        ("HAS_SYMPTOM", "ADJUDICATED_REJECTED"),
+    ],
+)
+def test_live_graph_excludes_quarantine_or_pending_relations_between_main_nodes(
+    r5_live, relation, status
+):
+    from medtext2kg.rag.graphrag_pipeline import ClinicalGraphRAGPipeline
+
+    tenant, sink, _, _ = r5_live
+    with sink.session() as session:
+        session.run(
+            "CREATE (d:Entity:Disease {id: 'd', tenant_id: $tenant, name: 'Bronchitis'}), "
+            "(s:Entity:Symptom {id: 's', tenant_id: $tenant, name: 'Cough'}) "
+            f"CREATE (d)-[:{relation} {{tenant_id: $tenant, review_status: $status}}]->(s)",
+            tenant=tenant,
+            status=status,
+        ).consume()
+    result = ClinicalGraphRAGPipeline(driver=sink.driver).query(
+        "What are the symptoms of Bronchitis?",
+        tenant_id=tenant,
+        max_hops=2,
+    )
+    assert result["evidence_graph"]["edges"] == []
+    assert result["answer"] == "No clinical relationships were retrieved for this query."
+    assert all(node["label"] != "Entity" for node in result["evidence_graph"]["nodes"])
+
+
+def test_live_graph_map_edge_before_nodes_preserves_explicit_relationship(r5_live):
+    from medtext2kg.rag.graphrag_pipeline import ClinicalGraphRAGPipeline
+
+    tenant, sink, _, _ = r5_live
+    nodes, edges, triplets, citations = {}, [], [], set()
+    with sink.session() as session:
+        rows = session.run(
+            "RETURN {source: 'd', target: 's', relation_type: 'HAS_SYMPTOM', "
+            "confidence: 0.0} AS r, "
+            "{id: 'd', name: 'Bronchitis', label: 'Disease'} AS d, "
+            "{id: 's', name: 'Cough', label: 'Symptom'} AS s",
+        )
+        ClinicalGraphRAGPipeline(driver=sink.driver)._parse_records(
+            rows, nodes, edges, triplets, citations
+        )
+    assert len(edges) == 1
+    assert edges[0]["confidence"] == 0.0
+    assert triplets == ["(Bronchitis)-[HAS_SYMPTOM]->(Cough)"]
+
+
+def test_missing_graph_driver_fails_closed():
+    from medtext2kg.rag.graphrag_pipeline import ClinicalGraphRAGPipeline
+
+    with pytest.raises(RuntimeError, match="Graph retrieval is unavailable"):
+        ClinicalGraphRAGPipeline().query("Tell me about Asthma", tenant_id="isolated")

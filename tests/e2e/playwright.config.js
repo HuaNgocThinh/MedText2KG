@@ -39,7 +39,7 @@ module.exports = defineConfig({
       env: {
         ...process.env,
         PYTHONPATH: path.join(ROOT_DIR, 'src'),
-        NEO4J_PASSWORD: 'MedText2KG@2026',
+        DEMO_MODE: 'true',
       },
       url: 'http://127.0.0.1:8000/health/live',
       reuseExistingServer: true,

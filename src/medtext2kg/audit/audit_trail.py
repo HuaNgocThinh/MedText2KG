@@ -89,8 +89,8 @@ class AuditLogger:
     def _ensure_parent_dir(self) -> None:
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        except Exception as exc:
-            logger.warning("Could not create parent dir for audit log %s: %s", self.log_path, exc)
+        except OSError:
+            logger.warning("Could not create audit log directory")
 
     def log(
         self,
@@ -173,8 +173,8 @@ class AuditLogger:
                         if status and entry.status != status:
                             continue
                         results.append(entry)
-                    except Exception as exc:
-                        logger.warning("Corrupt audit line skipped: %s (%s)", line, exc)
+                    except ValueError:
+                        logger.warning("Corrupt audit record skipped")
 
         # Reverse to get newest first
         results.reverse()
@@ -204,4 +204,3 @@ class AuditLogger:
         with self._lock:
             if self.log_path.exists():
                 self.log_path.unlink()
-

@@ -109,7 +109,11 @@ def test_process_endpoint_persists_mocked_teacher_graph_to_neo4j(neo4j_client):
         "concept_ids": [disease_id, drug_id, symptom_id],
     }
 
-    neo4j_client.execute_write(cleanup_query, cleanup_parameters)
+    assert neo4j_client.execute_read(
+        "MATCH (node) WHERE node.patient_id = $patient_id "
+        "OR node.concept_id IN $concept_ids RETURN count(node) AS count",
+        cleanup_parameters,
+    ) == [{"count": 0}]
     try:
         response = api_client.post(
             "/api/v1/process",

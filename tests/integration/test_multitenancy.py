@@ -21,43 +21,46 @@ from medtext2kg.storage.query_guard import CypherQueryGuard
 
 
 @pytest.fixture
-def client() -> TestClient:
+def client(r5_live, monkeypatch) -> TestClient:
+    from medtext2kg.api import routes_v4
+
+    monkeypatch.setattr(routes_v4, "get_audit_logger", lambda: r5_live[3])
     return TestClient(app)
 
 
 @pytest.fixture
-def test_tokens():
+def test_tokens(r5_live, r5_other_live):
     validator = get_jwt_validator()
 
     user_clinician_a = AuthenticatedUser(
         user_id="usr-clinician-hosp-a",
         username="clinician_a",
         roles=[UserRole.CLINICIAN],
-        tenant_id="tenant_hospital_a",
+        tenant_id=r5_live[0],
     )
     user_clinician_b = AuthenticatedUser(
         user_id="usr-clinician-hosp-b",
         username="clinician_b",
         roles=[UserRole.CLINICIAN],
-        tenant_id="tenant_hospital_b",
+        tenant_id=r5_other_live[0],
     )
     user_reviewer_a = AuthenticatedUser(
         user_id="usr-reviewer-hosp-a",
         username="reviewer_a",
         roles=[UserRole.REVIEWER],
-        tenant_id="tenant_hospital_a",
+        tenant_id=r5_live[0],
     )
     user_reviewer_b = AuthenticatedUser(
         user_id="usr-reviewer-hosp-b",
         username="reviewer_b",
         roles=[UserRole.REVIEWER],
-        tenant_id="tenant_hospital_b",
+        tenant_id=r5_other_live[0],
     )
     user_auditor_a = AuthenticatedUser(
         user_id="usr-auditor-hosp-a",
         username="auditor_a",
         roles=[UserRole.AUDITOR],
-        tenant_id="tenant_hospital_a",
+        tenant_id=r5_live[0],
     )
     user_admin = AuthenticatedUser(
         user_id="usr-admin-system",
@@ -67,6 +70,8 @@ def test_tokens():
     )
 
     return {
+        "tenant_a": r5_live[0],
+        "tenant_b": r5_other_live[0],
         "clinician_a": validator.create_access_token(user_clinician_a),
         "clinician_b": validator.create_access_token(user_clinician_b),
         "reviewer_a": validator.create_access_token(user_reviewer_a),
@@ -76,7 +81,7 @@ def test_tokens():
     }
 
 
-def test_neo4j_multitenant_entity_segregation(neo4j_client):
+def test_neo4j_multitenant_entity_segregation(neo4j_client, r5_live, r5_other_live):
     """Ensure identical canonical medical concepts coexist independently across tenants."""
     sink = Neo4jSink(driver=neo4j_client.driver)
     sink.init_schema()
@@ -118,11 +123,11 @@ def test_neo4j_multitenant_entity_segregation(neo4j_client):
 
     try:
         # Ingest for Hospital A
-        res_a = sink.ingest_document(doc_a, tenant_id="tenant_hospital_a")
+        res_a = sink.ingest_document(doc_a, tenant_id=r5_live[0])
         assert res_a["status"] == "success"
 
         # Ingest for Hospital B
-        res_b = sink.ingest_document(doc_b, tenant_id="tenant_hospital_b")
+        res_b = sink.ingest_document(doc_b, tenant_id=r5_other_live[0])
         assert res_b["status"] == "success"
 
         # Verify two distinct Entity nodes exist with differing tenant_id
@@ -133,7 +138,7 @@ def test_neo4j_multitenant_entity_segregation(neo4j_client):
         )
         assert len(nodes) == 2
         tenants = {n["tenant_id"] for n in nodes}
-        assert tenants == {"tenant_hospital_a", "tenant_hospital_b"}
+        assert tenants == {r5_live[0], r5_other_live[0]}
 
         # Document A mentions pneumonia-a with tenant_hospital_a
         edges_a = neo4j_client.execute_read(
@@ -142,20 +147,18 @@ def test_neo4j_multitenant_entity_segregation(neo4j_client):
             {"doc_id": doc_a_id},
         )
         assert len(edges_a) == 1
-        assert edges_a[0]["tenant_id"] == "tenant_hospital_a"
-        assert edges_a[0]["entity_tenant"] == "tenant_hospital_a"
+        assert edges_a[0]["tenant_id"] == r5_live[0]
+        assert edges_a[0]["entity_tenant"] == r5_live[0]
 
     finally:
         # Cleanup
         neo4j_client.execute_write(
-            "MATCH (d:Document) WHERE d.id IN [$doc_a, $doc_b] DETACH DELETE d\n"
-            "WITH 1 AS dummy\n"
-            "MATCH (e:Entity {canonical_id: $canonical_id}) DETACH DELETE e",
-            {"doc_a": doc_a_id, "doc_b": doc_b_id, "canonical_id": canonical_concept},
+            "MATCH (n) WHERE n.tenant_id IN $tenants DETACH DELETE n",
+            {"tenants": [r5_live[0], r5_other_live[0]]},
         )
 
 
-def test_cypher_query_guard_zero_cross_tenant_leakage(neo4j_client):
+def test_cypher_query_guard_zero_cross_tenant_leakage(neo4j_client, r5_live, r5_other_live):
     """Verify CypherQueryGuard prevents queries from leaking data across tenant boundaries."""
     sink = Neo4jSink(driver=neo4j_client.driver)
     sink.init_schema()
@@ -179,29 +182,27 @@ def test_cypher_query_guard_zero_cross_tenant_leakage(neo4j_client):
     )
 
     try:
-        sink.ingest_document(doc, tenant_id="tenant_hospital_a")
+        sink.ingest_document(doc, tenant_id=r5_live[0])
 
         # Query with Hospital A tenant
-        query_a, params_a = CypherQueryGuard.build_subgraph_query(doc_id, "tenant_hospital_a")
+        query_a, params_a = CypherQueryGuard.build_subgraph_query(doc_id, r5_live[0])
         results_a = neo4j_client.execute_read(query_a, params_a)
         assert len(results_a) > 0
 
         # Query with Hospital B tenant -> MUST be 0 results (zero leakage)
-        query_b, params_b = CypherQueryGuard.build_subgraph_query(doc_id, "tenant_hospital_b")
+        query_b, params_b = CypherQueryGuard.build_subgraph_query(doc_id, r5_other_live[0])
         results_b = neo4j_client.execute_read(query_b, params_b)
         assert len(results_b) == 0
 
     finally:
         neo4j_client.execute_write(
-            "MATCH (d:Document {id: $doc_id}) DETACH DELETE d\n"
-            "WITH 1 AS dummy\n"
-            "MATCH (e:Entity {id: $node_id}) DETACH DELETE e",
-            {"doc_id": doc_id, "node_id": f"node-guard-{suffix}"},
+            "MATCH (n {tenant_id: $tenant}) DETACH DELETE n",
+            {"tenant": r5_live[0]},
         )
 
 
 def test_api_cross_tenant_subgraph_isolation(
-    client: TestClient, test_tokens: dict[str, str], neo4j_client
+    client: TestClient, test_tokens: dict[str, str], neo4j_client, r5_live, r5_other_live
 ):
     """Test API endpoint /api/v1/graph/subgraph/{doc_id} enforces tenant barrier."""
     suffix = uuid4().hex[:8]
@@ -242,13 +243,13 @@ def test_api_cross_tenant_subgraph_isolation(
 
     finally:
         neo4j_client.execute_write(
-            "MATCH (d:Document {id: $doc_id})-[*0..2]-(n) DETACH DELETE d, n",
-            {"doc_id": doc_id},
+            "MATCH (n {tenant_id: $tenant}) DETACH DELETE n",
+            {"tenant": r5_live[0]},
         )
 
 
 def test_api_cross_tenant_quarantine_isolation(
-    client: TestClient, test_tokens: dict[str, str], neo4j_client
+    client: TestClient, test_tokens: dict[str, str], neo4j_client, r5_live, r5_other_live
 ):
     """Test reviewer from Hospital B cannot inspect/adjudicate Hospital A's quarantine."""
     sink = Neo4jSink(driver=neo4j_client.driver)
@@ -275,7 +276,7 @@ def test_api_cross_tenant_quarantine_isolation(
     )
 
     try:
-        sink.ingest_document(doc, tenant_id="tenant_hospital_a")
+        sink.ingest_document(doc, tenant_id=r5_live[0])
 
         headers_rev_a = {"Authorization": f"Bearer {test_tokens['reviewer_a']}"}
         headers_rev_b = {"Authorization": f"Bearer {test_tokens['reviewer_b']}"}
@@ -308,19 +309,17 @@ def test_api_cross_tenant_quarantine_isolation(
             headers=headers_rev_a,
         )
         assert res_review_a.status_code == status.HTTP_200_OK
-        assert res_review_a.json()["status"] == "APPROVED"
+        assert res_review_a.json()["status"] == "MANUAL_APPROVED"
 
     finally:
         neo4j_client.execute_write(
-            "MATCH (d:Document {id: $doc_id}) DETACH DELETE d\n"
-            "WITH 1 AS dummy\n"
-            "MATCH (n {id: $q_id}) DETACH DELETE n",
-            {"doc_id": doc_id, "q_id": q_entity_id},
+            "MATCH (n {tenant_id: $tenant}) DETACH DELETE n",
+            {"tenant": r5_live[0]},
         )
 
 
 def test_api_x_tenant_id_header_isolation(
-    client: TestClient, test_tokens: dict[str, str], neo4j_client
+    client: TestClient, test_tokens: dict[str, str], neo4j_client, r5_live, r5_other_live
 ):
     """Test that X-Tenant-ID header strictly scopes subgraph and stats queries."""
     suffix = uuid4().hex[:8]
@@ -328,11 +327,11 @@ def test_api_x_tenant_id_header_isolation(
 
     headers_admin_a = {
         "Authorization": f"Bearer {test_tokens['admin']}",
-        "X-Tenant-ID": "tenant_hospital_a",
+        "X-Tenant-ID": r5_live[0],
     }
     headers_admin_b = {
         "Authorization": f"Bearer {test_tokens['admin']}",
-        "X-Tenant-ID": "tenant_hospital_b",
+        "X-Tenant-ID": r5_other_live[0],
     }
 
     # Ingest document for Hospital A
@@ -365,7 +364,7 @@ def test_api_x_tenant_id_header_isolation(
         # Batch job submission with X-Tenant-ID records correct tenant in audit
         res_batch = client.post(
             "/api/v1/jobs/submit",
-            json={"texts": ["Sample batch text for hospital B"], "batch_size": 10},
+            json={"texts": ["Sample batch text for hospital B"]},
             headers=headers_admin_b,
         )
         assert res_batch.status_code == status.HTTP_202_ACCEPTED
@@ -373,18 +372,16 @@ def test_api_x_tenant_id_header_isolation(
 
         # Audit logs check
         res_audit = client.get(
-            f"/api/v1/audit/logs?tenant_id=tenant_hospital_b&action=BATCH_SUBMIT",
+            f"/api/v1/audit/logs?tenant_id={r5_other_live[0]}&action=BATCH_SUBMIT",
             headers={"Authorization": f"Bearer {test_tokens['admin']}"},
         )
         assert res_audit.status_code == status.HTTP_200_OK
-        matching_audits = [
-            log for log in res_audit.json()["logs"] if log["resource_id"] == job_id
-        ]
+        matching_audits = [log for log in res_audit.json()["logs"] if log["resource_id"] == job_id]
         assert len(matching_audits) >= 1
-        assert matching_audits[0]["tenant_id"] == "tenant_hospital_b"
+        assert matching_audits[0]["tenant_id"] == r5_other_live[0]
 
     finally:
         neo4j_client.execute_write(
-            "MATCH (d:Document {id: $doc_id})-[*0..2]-(n) DETACH DELETE d, n",
-            {"doc_id": doc_id},
+            "MATCH (n {tenant_id: $tenant}) DETACH DELETE n",
+            {"tenant": r5_live[0]},
         )

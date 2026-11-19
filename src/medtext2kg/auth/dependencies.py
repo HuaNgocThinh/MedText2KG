@@ -11,11 +11,13 @@ from fastapi import Depends, Header, HTTPException, status
 from medtext2kg.auth.jwt_validator import (
     MOCK_STATIC_TOKENS,
     JWTAuthError,
+    JWTConfigurationError,
     JWTExpiredError,
     JWTInvalidSignatureError,
     get_jwt_validator,
 )
 from medtext2kg.auth.models import AuthenticatedUser, UserRole
+from medtext2kg.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +58,19 @@ def get_current_user(
             },
         )
 
-    validator = get_jwt_validator()
     clean_tenant = x_tenant_id.strip() if x_tenant_id and x_tenant_id.strip() else None
     try:
+        validator = get_jwt_validator()
         user = validator.decode_token(token, tenant_id=clean_tenant)
+    except JWTConfigurationError as exc:
+        logger.error("Authentication is not configured")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AUTH_NOT_CONFIGURED",
+                "message": "Authentication service is unavailable.",
+            },
+        ) from exc
     except JWTExpiredError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -92,14 +103,9 @@ def get_current_user(
         clean_tok = token.strip()
         if clean_tok.lower().startswith("bearer "):
             clean_tok = clean_tok[7:].strip()
-        is_mock_mode = getattr(validator, "auth_provider", "mock") == "mock"
-        is_mock_static = is_mock_mode and (
-            clean_tok in MOCK_STATIC_TOKENS
-            or user.user_id.startswith("usr-demo-")
-            or user.user_id.startswith("usr-researcher-")
-            or user.user_id.startswith("usr-physician-")
-            or user.user_id.startswith("usr-admin-")
-            or user.user_id.startswith("usr-auditor-")
+        is_mock_mode = validator.auth_provider == "mock"
+        is_mock_static = (
+            get_settings().demo_mode and is_mock_mode and clean_tok in MOCK_STATIC_TOKENS
         )
         if (
             user.has_tenant_access(req_tenant)
@@ -177,4 +183,3 @@ def require_tenant_access(target_tenant_id: str, user: AuthenticatedUser) -> Non
                 ),
             },
         )
-

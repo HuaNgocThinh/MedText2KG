@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/auth');
 
 test.describe('09 - API Failure & Error Recovery Workflows', () => {
   test.beforeEach(async ({ page }) => {
@@ -104,7 +104,7 @@ test.describe('09 - API Failure & Error Recovery Workflows', () => {
     await expect(page.locator('#quarantine-tbody')).toBeVisible();
 
     // Intercept review endpoint with 409 Conflict
-    await page.route('**/api/v1/quarantine/*/review', async (route) => {
+    await page.route('**/api/v1/quarantine/adjudicate', async (route) => {
       await route.fulfill({
         status: 409,
         contentType: 'application/json',

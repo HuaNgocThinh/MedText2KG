@@ -57,7 +57,8 @@ def test_index_save_load_preserves_documents_and_search_results(tmp_path):
 
 @pytest.mark.retrieval
 def test_real_faiss_backend_build_search_save_and_reload_when_installed(tmp_path):
-    pytest.importorskip("faiss")
+    faiss = pytest.importorskip("faiss")
+    assert hasattr(faiss, "IndexFlatIP"), "Installed FAISS backend is incomplete"
     pytest.importorskip("numpy")
     documents = build_ontology_documents(
         load_ontology(), load_ontology_retrieval_config()

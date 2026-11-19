@@ -6,11 +6,21 @@ import { useRouter } from 'next/navigation';
 import { Building2, LogOut, Activity, UserCog, User, ChevronDown } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import { PRESET_TENANTS } from '@/types/auth';
+import { useQuery } from '@tanstack/react-query';
+import { runtimeApi } from '@/services/api-client';
 
 export function NavigationHeader() {
   const router = useRouter();
   const { user, token, tenantId, setTenant, setRole, logout } = useAuthStore();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [roleError, setRoleError] = useState<string | null>(null);
+  const [isSwitchingRole, setIsSwitchingRole] = useState(false);
+  const { data: readiness, error: readinessError } = useQuery({
+    queryKey: ['runtime-readiness'],
+    queryFn: ({ signal }) => runtimeApi.getReadiness(signal),
+    refetchInterval: 30000,
+    retry: false,
+  });
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -50,14 +60,7 @@ export function NavigationHeader() {
     return 'Reviewer: PHYSICIAN';
   };
 
-  const getDisplayRole = () => {
-    const primaryRole = user?.roles?.[0];
-    if (primaryRole) return primaryRole;
-    const sel = getRoleSelectValue();
-    if (sel === 'test_token_researcher') return 'RESEARCHER';
-    if (sel === 'test_token_admin') return 'SYSTEM_ADMIN';
-    return 'PHYSICIAN';
-  };
+  const getDisplayRole = () => user?.roles?.[0] || user?.role || 'UNASSIGNED';
 
   const getRoleBadgeColor = (role?: string) => {
     switch (role) {
@@ -98,10 +101,12 @@ export function NavigationHeader() {
       <div
         id="health-bar"
         className="hidden md:flex items-center space-x-2 px-3 py-1 bg-slate-950/70 border border-slate-800 rounded-full text-xs font-mono"
-        title="API and Neo4j Database Operational"
+        title={readiness?.timestamp ? `Backend readiness checked at ${readiness.timestamp}` : 'Backend readiness has not been confirmed'}
       >
-        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-        <span className="text-slate-300 text-[11px] font-medium">All Systems Operational</span>
+        <span className={`w-2 h-2 rounded-full ${readiness?.status === 'ready' && !readinessError ? 'bg-emerald-400' : 'bg-amber-400'}`}></span>
+        <span className="text-slate-300 text-[11px] font-medium">
+          {readinessError ? 'Readiness unavailable' : readiness?.status === 'ready' ? 'Neo4j / Redis connected' : 'Checking connectivity'}
+        </span>
       </div>
 
       {/* Center / Right Controls: Multi-Tenant Switcher & Unified User Profile Dropdown */}
@@ -116,6 +121,9 @@ export function NavigationHeader() {
             onChange={(e) => setTenant(e.target.value)}
             className="bg-transparent text-slate-200 font-medium focus:outline-none cursor-pointer max-w-[85px] sm:max-w-none truncate text-xs"
           >
+            {!PRESET_TENANTS.some((t) => t.id === tenantId) && (
+              <option value={tenantId} className="bg-slate-800 text-slate-200">{tenantId}</option>
+            )}
             {PRESET_TENANTS.map((t) => (
               <option key={t.id} value={t.id} className="bg-slate-800 text-slate-200">
                 {t.name}
@@ -139,7 +147,7 @@ export function NavigationHeader() {
               <User className="w-3.5 h-3.5" />
             </div>
             <span id="user-username-display" className="font-medium text-slate-200 text-xs hidden sm:inline max-w-[130px] truncate">
-              {user?.username || 'demo_system_admin'}
+              {user?.username || 'Unknown user'}
             </span>
             <span
               id="active-role-badge"
@@ -169,16 +177,15 @@ export function NavigationHeader() {
             >
               {/* User Email & Account Details */}
               <div className="border-b border-slate-800 pb-2.5">
-                <div className="text-xs font-semibold text-slate-200">{user?.username || 'demo_system_admin'}</div>
-                <div className="text-[11px] text-slate-400 truncate">{user?.email || 'clinician@hospital-alpha.org'}</div>
+                <div className="text-xs font-semibold text-slate-200">{user?.username || 'Unknown user'}</div>
+                <div className="text-[11px] text-slate-400 truncate">{user?.email || 'Email unavailable'}</div>
                 <div className="mt-1.5 flex items-center space-x-1.5 text-[10px] text-emerald-400">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                  <span>HIPAA Certified • Active Session</span>
+                  <span>{readiness?.demo_mode ? 'Demo session' : 'Authenticated session'}</span>
                 </div>
               </div>
 
-              {/* Role Switcher (E2E & Demo Workflows) */}
-              <div className="space-y-1.5">
+              {readiness?.demo_mode && !readinessError && <div className="space-y-1.5">
                 <label htmlFor="role-select" className="text-[11px] font-medium text-slate-400 flex items-center space-x-1.5">
                   <UserCog className="w-3.5 h-3.5 text-slate-400" />
                   <span>Clinical Role Switcher:</span>
@@ -187,7 +194,14 @@ export function NavigationHeader() {
                   id="role-select"
                   data-testid="role-select"
                   value={getRoleSelectValue()}
-                  onChange={(e) => setRole(e.target.value)}
+                  disabled={isSwitchingRole}
+                  onChange={(e) => {
+                    setRoleError(null);
+                    setIsSwitchingRole(true);
+                    void setRole(e.target.value)
+                      .catch((error: unknown) => setRoleError(error instanceof Error ? error.message : 'Role switch failed.'))
+                      .finally(() => setIsSwitchingRole(false));
+                  }}
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-slate-200 text-xs font-medium focus:outline-none focus:border-sky-500 cursor-pointer"
                   aria-label="Active Clinical Role"
                 >
@@ -195,7 +209,8 @@ export function NavigationHeader() {
                   <option value="test_token_researcher" className="bg-slate-900 text-slate-200">Clinical Researcher</option>
                   <option value="test_token_admin" className="bg-slate-900 text-slate-200">System Admin</option>
                 </select>
-              </div>
+                {roleError && <p role="alert" className="text-xs text-rose-300">{roleError}</p>}
+              </div>}
 
               {/* Sign Out Action Button */}
               <div className="pt-2 border-t border-slate-800">

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, Self
@@ -12,12 +14,82 @@ from typing import Any, Self
 from neo4j import Driver, GraphDatabase, ManagedTransaction
 from pydantic import SecretStr
 
+from medtext2kg.common.status import ReviewStatus, normalize_review_status
 from medtext2kg.config import Settings, get_settings
+from medtext2kg.graph.client import Neo4jConfigurationError
 from medtext2kg.graphir.models import GraphIRDocument
 
 logger = logging.getLogger(__name__)
 
 IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9_]+$")
+RESERVED_PROPERTIES = frozenset(
+    {
+        "id",
+        "tenant_id",
+        "name",
+        "label",
+        "canonical_id",
+        "original_type",
+        "confidence",
+        "confidence_score",
+        "confidence_level",
+        "resolution_confidence",
+        "extraction_confidence",
+        "review_status",
+        "provenance_span",
+        "aliases_observed",
+        "created_at",
+        "updated_at",
+        "reviewer_id",
+        "reviewed_by",
+        "reviewed_at",
+        "adjudicated_by",
+        "adjudicated_at",
+        "quarantined",
+        "quarantine_reason",
+        "document_ids",
+        "remapped_from",
+        "merged_into",
+        "rejected",
+        "rejection_reason",
+        "clinical_rationale_sha256",
+        "clinical_rationale_len",
+        "_adjudication_lock",
+        "audit_event_id",
+        "source_document_id",
+    }
+)
+
+# Instance-level entities: model ids like ``patient_1`` are document-local, so merging them by
+# id would fuse every patient of a tenant into one node.
+DOCUMENT_SCOPED_LABELS = frozenset({"Patient"})
+
+
+def is_document_scoped(label: str) -> bool:
+    return sanitize_label(label) in DOCUMENT_SCOPED_LABELS
+
+
+def entity_identity(node: Any, document_id: str, tenant_id: str | None) -> str:
+    """Graph identity of a GraphIR node within its tenant."""
+    if is_document_scoped(node.label):
+        raw_id = f"{document_id}:{node.id}"
+    else:
+        raw_id = node.canonical_id or node.id
+    if tenant_id and tenant_id != "default_tenant":
+        return f"{tenant_id}:{raw_id}"
+    return raw_id
+
+
+def entity_properties(node: Any, document_id: str) -> dict[str, Any]:
+    properties = serialize_properties(node.properties)
+    if is_document_scoped(node.label):
+        properties["source_document_id"] = document_id
+    return properties
+
+
+def is_quarantine_candidate(value: Any) -> bool:
+    """True when a persisted review status still requires human adjudication."""
+    return normalize_review_status(value) == ReviewStatus.PENDING_REVIEW.value
 
 
 def sanitize_label(label: str) -> str:
@@ -41,7 +113,7 @@ def serialize_properties(properties: dict[str, Any]) -> dict[str, Any]:
     sanitized: dict[str, Any] = {}
     for key, value in properties.items():
         clean_key = re.sub(r"[^A-Za-z0-9_]", "_", str(key).strip())
-        if not clean_key:
+        if not clean_key or clean_key in RESERVED_PROPERTIES:
             continue
         if isinstance(value, (str, int, float, bool)):
             sanitized[clean_key] = value
@@ -84,8 +156,8 @@ class Neo4jSink:
             if raw_password is None and app_settings.neo4j_password is not None:
                 pw = app_settings.neo4j_password
                 raw_password = pw.get_secret_value() if isinstance(pw, SecretStr) else str(pw)
-            if not raw_password:
-                raw_password = "MedText2KG@2026"
+            if not isinstance(raw_password, str) or not raw_password.strip():
+                raise Neo4jConfigurationError("NEO4J_PASSWORD is required")
 
             self._driver = GraphDatabase.driver(
                 target_uri,
@@ -124,9 +196,7 @@ class Neo4jSink:
             # Drop legacy single-property Document.id constraint if it exists,
             # since it conflicts with composite (tenant_id, id) uniqueness.
             try:
-                session.run(
-                    "DROP CONSTRAINT document_id_unique IF EXISTS"
-                ).consume()
+                session.run("DROP CONSTRAINT document_id_unique IF EXISTS").consume()
                 logger.info("Dropped legacy single-property constraint document_id_unique")
             except Exception as exc:
                 logger.debug("No legacy document_id_unique constraint to drop: %s", exc)
@@ -147,7 +217,7 @@ class Neo4jSink:
         self._ensure_open()
         # The composite document constraint is already created by init_constraints().
         # This method only logs for backward compatibility.
-        logger.info("Tenant constraints verified (Document composite constraint created via init_constraints)")
+        logger.info("Tenant constraints verified (Document composite constraint is initialized)")
 
     def init_indexes(self) -> None:
         """Create indexes for multi-tenant query performance optimization."""
@@ -162,9 +232,10 @@ class Neo4jSink:
                 "FOR (e:Entity) ON (e.canonical_id, e.tenant_id)"
             ),
             (
-                "CREATE INDEX document_tenant_idx IF NOT EXISTS "
-                "FOR (d:Document) ON (d.tenant_id)"
+                "CREATE INDEX quarantine_tenant_status_created IF NOT EXISTS "
+                "FOR (q:QuarantineEntity) ON (q.tenant_id, q.review_status, q.created_at)"
             ),
+            ("CREATE INDEX document_tenant_idx IF NOT EXISTS FOR (d:Document) ON (d.tenant_id)"),
         ]
         with self._driver.session(**self._session_options()) as session:
             for query in indexes:
@@ -254,9 +325,7 @@ class Neo4jSink:
         )
 
         with self._driver.session(**self._session_options()) as session:
-            return session.execute_write(
-                self._ingest_transaction, doc, timestamp, effective_tenant
-            )
+            return session.execute_write(self._ingest_transaction, doc, timestamp, effective_tenant)
 
     def _ingest_transaction(
         self,
@@ -288,18 +357,14 @@ class Neo4jSink:
         node_id_map: dict[str, str] = {}
         quarantined_node_ids: set[str] = set()
         for node in doc.nodes:
-            raw_target_id = node.canonical_id or node.id
-            if tenant_id and tenant_id != "default_tenant":
-                target_id = f"{tenant_id}:{raw_target_id}"
-            else:
-                target_id = raw_target_id
+            target_id = entity_identity(node, doc.document_id, tenant_id)
 
             node_id_map[node.id] = target_id
-            if node.canonical_id:
+            if node.canonical_id and not is_document_scoped(node.label):
                 node_id_map[node.canonical_id] = target_id
             if (
                 getattr(node, "confidence_level", "HIGH") == "LOW"
-                or getattr(node, "review_status", "AUTO_APPROVED") == "NEEDS_REVIEW"
+                or is_quarantine_candidate(getattr(node, "review_status", "AUTO_APPROVED"))
                 or bool(node.properties.get("quarantined"))
             ):
                 quarantined_node_ids.add(target_id)
@@ -308,7 +373,7 @@ class Neo4jSink:
         # 2. Upsert Entities & Document MENTIONS
         for node in doc.nodes:
             clean_label = sanitize_label(node.label)
-            node_props = serialize_properties(node.properties)
+            node_props = entity_properties(node, doc.document_id)
             entity_id = node_id_map[node.id]
             raw_mention = node.raw_mention or node.provenance_span or node.name
             is_node_quarantined = entity_id in quarantined_node_ids
@@ -389,7 +454,7 @@ class Neo4jSink:
             tgt_id = node_id_map.get(edge.target_id, edge.target_id)
             is_edge_quarantined = (
                 getattr(edge, "confidence_level", "HIGH") == "LOW"
-                or getattr(edge, "review_status", "AUTO_APPROVED") == "NEEDS_REVIEW"
+                or is_quarantine_candidate(getattr(edge, "review_status", "AUTO_APPROVED"))
                 or bool(edge.properties.get("quarantined"))
                 or src_id in quarantined_node_ids
                 or tgt_id in quarantined_node_ids
@@ -421,7 +486,7 @@ class Neo4jSink:
                     confidence=edge.confidence,
                     confidence_score=getattr(edge, "confidence_score", edge.confidence),
                     confidence_level=getattr(edge, "confidence_level", "LOW"),
-                    review_status=getattr(edge, "review_status", "NEEDS_REVIEW"),
+                    review_status=getattr(edge, "review_status", ReviewStatus.PENDING_REVIEW.value),
                     properties=edge_props,
                     timestamp=timestamp,
                 )
@@ -519,7 +584,7 @@ class Neo4jSink:
         quarantined_entities_by_label: dict[str, dict[str, dict[str, Any]]] = {}
         mentions_batch: list[dict[str, Any]] = []
         quarantined_mentions_batch: list[dict[str, Any]] = []
-        doc_id_maps: dict[str, dict[str, str]] = {}
+        doc_id_maps: dict[tuple[str, str], dict[str, str]] = {}
         all_quarantined_node_ids: set[str] = set()
         unique_entity_ids: set[str] = set()
 
@@ -528,32 +593,27 @@ class Neo4jSink:
             doc_tenant = tenant_id or doc_meta_tenant or "default_tenant"
             node_id_map: dict[str, str] = {}
             for node in doc.nodes:
-                raw_target_id = node.canonical_id or node.id
-                if doc_tenant and doc_tenant != "default_tenant":
-                    target_id = f"{doc_tenant}:{raw_target_id}"
-                else:
-                    target_id = raw_target_id
+                target_id = entity_identity(node, doc.document_id, doc_tenant)
 
                 node_id_map[node.id] = target_id
-                if node.canonical_id:
+                if node.canonical_id and not is_document_scoped(node.label):
                     node_id_map[node.canonical_id] = target_id
 
                 if (
                     getattr(node, "confidence_level", "HIGH") == "LOW"
-                    or getattr(node, "review_status", "AUTO_APPROVED") == "NEEDS_REVIEW"
+                    or is_quarantine_candidate(getattr(node, "review_status", "AUTO_APPROVED"))
                     or bool(node.properties.get("quarantined"))
                 ):
                     all_quarantined_node_ids.add(target_id)
-                    all_quarantined_node_ids.add(node.id)
 
-            doc_id_maps[doc.document_id] = node_id_map
+            doc_id_maps[(doc_tenant, doc.document_id)] = node_id_map
 
             for node in doc.nodes:
                 clean_label = sanitize_label(node.label)
                 entity_id = node_id_map[node.id]
                 unique_entity_ids.add(entity_id)
                 raw_mention = node.raw_mention or node.provenance_span or node.name
-                node_props = serialize_properties(node.properties)
+                node_props = entity_properties(node, doc.document_id)
                 is_node_quarantined = entity_id in all_quarantined_node_ids
 
                 target_dict = (
@@ -697,8 +757,8 @@ class Neo4jSink:
 
         for doc in docs:
             doc_meta_tenant = doc.metadata.get("tenant_id") if doc.metadata else None
-            doc_tenant = doc_meta_tenant or "default_tenant"
-            node_id_map = doc_id_maps[doc.document_id]
+            doc_tenant = tenant_id or doc_meta_tenant or "default_tenant"
+            node_id_map = doc_id_maps[(doc_tenant, doc.document_id)]
             for edge in doc.edges:
                 clean_rel = sanitize_relation_type(edge.relation_type)
                 src_id = node_id_map.get(edge.source_id, edge.source_id)
@@ -707,7 +767,7 @@ class Neo4jSink:
 
                 is_edge_quarantined = (
                     getattr(edge, "confidence_level", "HIGH") == "LOW"
-                    or getattr(edge, "review_status", "AUTO_APPROVED") == "NEEDS_REVIEW"
+                    or is_quarantine_candidate(getattr(edge, "review_status", "AUTO_APPROVED"))
                     or bool(edge.properties.get("quarantined"))
                     or src_id in all_quarantined_node_ids
                     or tgt_id in all_quarantined_node_ids
@@ -728,7 +788,7 @@ class Neo4jSink:
 
                 if is_edge_quarantined:
                     edge_item["confidence_level"] = "LOW"
-                    edge_item["review_status"] = "NEEDS_REVIEW"
+                    edge_item["review_status"] = ReviewStatus.PENDING_REVIEW.value
                     quarantined_edges_batch.append(edge_item)
                 else:
                     if clean_rel not in edges_by_rel:
@@ -785,174 +845,42 @@ class Neo4jSink:
     def approve_quarantined_record(
         self,
         record_id: str,
-        reviewer_id: str = "HUMAN_REVIEWER",
+        reviewer_id: str,
         audit_logger: Any | None = None,
         *,
-        tenant_id: str | None = None,
+        tenant_id: str,
     ) -> bool:
-        """Promote a quarantined entity or relation to the Main Knowledge Graph.
+        from medtext2kg.quarantine.adjudicator import QuarantineAdjudicator
 
-        - Converts :QuarantineEntity to :Entity.
-        - Sets review_status='MANUAL_APPROVED' and records reviewer attribution.
-        - Converts incident :QUARANTINED_MENTIONS to :MENTIONS.
-        - Appends an audit trail entry if audit_logger is provided.
-        """
         self._ensure_open()
-        timestamp = datetime.now(timezone.utc).isoformat()
-
-        def _approve_tx(tx: ManagedTransaction) -> bool:
-            # 1. Try matching and promoting QuarantineEntity
-            query_entity = (
-                "MATCH (q:QuarantineEntity {id: $record_id}) "
-                "WHERE $tenant_id IS NULL OR $tenant_id = 'ALL' "
-                "   OR coalesce(q.tenant_id, 'default_tenant') = $tenant_id "
-                "SET q:Entity, "
-                "    q.review_status = 'MANUAL_APPROVED', "
-                "    q.reviewed_by = $reviewer_id, "
-                "    q.reviewed_at = $timestamp "
-                "REMOVE q:QuarantineEntity "
-                "WITH q "
-                "OPTIONAL MATCH (d:Document)-[qm:QUARANTINED_MENTIONS]->(q) "
-                "FOREACH (_ IN CASE WHEN qm IS NOT NULL THEN [1] ELSE [] END | "
-                "    MERGE (d)-[m:MENTIONS]->(q) "
-                "    SET m.created_at = coalesce(qm.created_at, $timestamp), "
-                "        m.raw_mention = qm.raw_mention, "
-                "        m.reviewed_at = $timestamp, "
-                "        m.tenant_id = q.tenant_id "
-                "    DELETE qm "
-                ") "
-                "RETURN count(q) AS entity_promoted"
-            )
-            res = tx.run(
-                query_entity,
-                record_id=record_id,
-                reviewer_id=reviewer_id,
-                tenant_id=tenant_id,
-                timestamp=timestamp,
-            ).single()
-
-            if res and res["entity_promoted"] > 0:
-                return True
-
-            # 2. Try matching and promoting QUARANTINED_RELATION
-            query_rel = (
-                "MATCH (s)-[r:QUARANTINED_RELATION]->(t) "
-                "WHERE (r.id = $record_id OR (s.id + '->' + t.id) = $record_id) "
-                "  AND ($tenant_id IS NULL OR $tenant_id = 'ALL' "
-                "       OR coalesce(r.tenant_id, 'default_tenant') = $tenant_id) "
-                "SET r.review_status = 'MANUAL_APPROVED', "
-                "    r.reviewed_by = $reviewer_id, "
-                "    r.reviewed_at = $timestamp "
-                "RETURN count(r) AS rel_promoted"
-            )
-            rel_res = tx.run(
-                query_rel,
-                record_id=record_id,
-                reviewer_id=reviewer_id,
-                tenant_id=tenant_id,
-                timestamp=timestamp,
-            ).single()
-
-            return bool(rel_res and rel_res["rel_promoted"] > 0)
-
-        with self._driver.session(**self._session_options()) as session:
-            success = session.execute_write(_approve_tx)
-
-        if success and audit_logger is not None:
-            audit_logger.log(
-                document_id=record_id,
-                actor=reviewer_id,
-                tenant_id=tenant_id or "default_tenant",
-                action="MANUAL_APPROVED",
-                details={"record_id": record_id, "reviewed_at": timestamp},
-            )
-
-        return success
-
-    def get_quarantine_records(
-        self,
-        status: str = "PENDING",
-        *,
-        tenant_id: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Retrieve quarantined records pending review or with matching status."""
-        self._ensure_open()
-
-        def _get_tx(tx: ManagedTransaction) -> list[dict[str, Any]]:
-            query = (
-                "MATCH (q:QuarantineEntity) "
-                "WHERE ($status = 'ALL' OR coalesce(q.review_status, 'PENDING') = $status) "
-                "  AND ($tenant_id IS NULL OR $tenant_id = 'ALL' "
-                "       OR coalesce(q.tenant_id, 'default_tenant') = $tenant_id) "
-                "OPTIONAL MATCH (d:Document)-[:QUARANTINED_MENTIONS]->(q) "
-                "RETURN q.id AS record_id, "
-                "       coalesce(d.id, 'UNKNOWN') AS document_id, "
-                "       coalesce(q.created_at, datetime().epochMillis) AS quarantined_at, "
-                "       coalesce(q.review_status, 'PENDING') AS status, "
-                "       coalesce(q.confidence_score, 0.0) AS confidence_score, "
-                "       1 AS entity_count, "
-                "       0 AS relationship_count, "
-                "       coalesce(q.quarantine_reason, 'Low confidence score') AS reason, "
-                "       coalesce(q.tenant_id, 'default_tenant') AS tenant_id "
-                "ORDER BY quarantined_at DESC "
-                "LIMIT 100"
-            )
-            res = tx.run(query, status=status, tenant_id=tenant_id)
-            return [dict(record) for record in res]
-
-        with self._driver.session(**self._session_options()) as session:
-            return session.execute_read(_get_tx)
+        QuarantineAdjudicator(self, audit_logger).adjudicate(
+            item_id=record_id,
+            action="APPROVE",
+            reviewer_id=reviewer_id,
+            tenant_id=tenant_id,
+        )
+        return True
 
     def reject_quarantined_record(
         self,
         record_id: str,
-        reviewer_id: str = "HUMAN_REVIEWER",
+        reviewer_id: str,
         reason: str = "",
         audit_logger: Any | None = None,
         *,
-        tenant_id: str | None = None,
+        tenant_id: str,
     ) -> bool:
-        """Mark a quarantined record as rejected during clinical review."""
+        from medtext2kg.quarantine.adjudicator import QuarantineAdjudicator
+
         self._ensure_open()
-        timestamp = datetime.now(timezone.utc).isoformat()
-
-        def _reject_tx(tx: ManagedTransaction) -> bool:
-            query = (
-                "MATCH (q:QuarantineEntity {id: $record_id}) "
-                "WHERE $tenant_id IS NULL OR $tenant_id = 'ALL' "
-                "   OR coalesce(q.tenant_id, 'default_tenant') = $tenant_id "
-                "SET q.review_status = 'REJECTED', "
-                "    q.reviewed_by = $reviewer_id, "
-                "    q.rejection_reason = $reason, "
-                "    q.reviewed_at = $timestamp "
-                "RETURN count(q) AS entity_rejected"
-            )
-            res = tx.run(
-                query,
-                record_id=record_id,
-                reviewer_id=reviewer_id,
-                reason=reason,
-                tenant_id=tenant_id,
-                timestamp=timestamp,
-            ).single()
-            return bool(res and res["entity_rejected"] > 0)
-
-        with self._driver.session(**self._session_options()) as session:
-            success = session.execute_write(_reject_tx)
-
-        if success and audit_logger is not None:
-            audit_logger.log(
-                document_id=record_id,
-                actor=reviewer_id,
-                tenant_id=tenant_id or "default_tenant",
-                action="MANUAL_REJECTED",
-                details={
-                    "record_id": record_id,
-                    "rejection_reason": reason,
-                    "reviewed_at": timestamp,
-                },
-            )
-        return success
+        QuarantineAdjudicator(self, audit_logger).adjudicate(
+            item_id=record_id,
+            action="REJECT",
+            reviewer_id=reviewer_id,
+            tenant_id=tenant_id,
+            rationale=reason,
+        )
+        return True
 
     def close(self) -> None:
         """Close driver if owned."""
@@ -973,6 +901,18 @@ class Neo4jSink:
         traceback: TracebackType | None,
     ) -> None:
         self.close()
+
+    @contextmanager
+    def session(self) -> Iterator[Any]:
+        """Public Neo4j session context manager for higher-level services."""
+        self._ensure_open()
+        with self._driver.session(**self._session_options()) as session:
+            yield session
+
+    def write_transaction(self, work: Callable[[ManagedTransaction], Any], **kwargs: Any) -> Any:
+        """Run a write transaction through the public session API."""
+        with self.session() as session:
+            return session.execute_write(work, **kwargs)
 
     def _session_options(self) -> dict[str, str]:
         return {"database": self._database} if self._database is not None else {}

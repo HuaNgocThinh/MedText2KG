@@ -1,20 +1,24 @@
 """FastAPI entrypoint for the MedText2KG pipeline and Clinical Workstation."""
 
-import os
+import asyncio
 import time
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Annotated, Any
 
 import redis
-from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from neo4j.exceptions import GqlError
 from pydantic import BaseModel
 
 from medtext2kg.api.models import ExtractRequest, ProcessRequest
+from medtext2kg.api.routes_batch import router as router_batch
+from medtext2kg.api.routes_quarantine import router as router_quarantine
 from medtext2kg.api.routes_rag import router as router_rag
 from medtext2kg.api.routes_v4 import router as router_v4
 from medtext2kg.api.security import AuthenticatedUser, UserRole, get_current_user
@@ -37,11 +41,39 @@ from medtext2kg.services.text2kg import (
 )
 
 
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    from medtext2kg.api import routes_batch, routes_quarantine, routes_rag, routes_v4
+    from medtext2kg.auth.jwt_validator import get_jwt_validator
+    from medtext2kg.batch.job_store import get_job_store, reset_job_store
+    from medtext2kg.pipeline.engine_factory import (
+        get_shared_student_model,
+        reset_shared_student_model,
+    )
+
+    try:
+        get_jwt_validator()
+        _, mode = await asyncio.to_thread(get_shared_student_model)
+        application.state.engine_mode = mode
+        store = get_job_store()
+        store.start()
+        store.mark_interrupted_jobs_failed()
+        yield
+    finally:
+        await asyncio.to_thread(routes_batch.close_shared_resources)
+        routes_quarantine.reset_adjudicator()
+        routes_v4.close_shared_resources()
+        routes_rag.close_shared_resources()
+        reset_job_store()
+        reset_shared_student_model()
+
+
 class HealthResponse(BaseModel):
     """Health check response schema."""
 
     status: str
     service: str
+    demo_mode: bool
 
 
 ExtractionServiceFactory = Callable[[], AbstractContextManager[MedicalExtractionService]]
@@ -98,7 +130,36 @@ def create_app(
         title="MedText2KG API",
         description="Medical Ontology-Aware Text-to-Knowledge-Graph API & Clinical Workstation",
         version="1.0.0",
+        lifespan=lifespan,
     )
+
+    @application.exception_handler(RequestValidationError)
+    async def validate_clinical_request(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith(
+            ("/api/v1/batch/", "/api/v1/quarantine/")
+        ) or request.url.path in {"/api/v1/batch", "/api/v1/jobs/submit"}:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "detail": {
+                        "code": "VALIDATION_FAILED",
+                        "message": "Clinical request was rejected.",
+                    }
+                },
+            )
+        return await request_validation_exception_handler(request, exc)
+
+    @application.exception_handler(redis.RedisError)
+    async def redis_unavailable(_request, _exc):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": {
+                    "code": "REDIS_UNAVAILABLE",
+                    "message": "Job storage is temporarily unavailable.",
+                }
+            },
+        )
 
     # Enable CORS for frontend workstation
     application.add_middleware(
@@ -113,13 +174,13 @@ def create_app(
     @application.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         """Service health check endpoint."""
-        return HealthResponse(status="ok", service="medtext2kg")
+        return HealthResponse(status="ok", service="medtext2kg", demo_mode=Settings().demo_mode)
 
     # Kubernetes / Docker Liveness probe
     @application.get("/health/live")
-    def health_live() -> dict[str, str]:
+    def health_live() -> dict[str, str | bool]:
         """Liveness probe indicating API server process is alive."""
-        return {"status": "live", "service": "medtext2kg"}
+        return {"status": "live", "service": "medtext2kg", "demo_mode": Settings().demo_mode}
 
     # Kubernetes / Docker Readiness probe with actual connectivity checks
     @application.get("/health/ready")
@@ -138,28 +199,30 @@ def create_app(
                 "status": "ok",
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
             }
-        except Exception as exc:
+        except Exception:
             is_ready = False
             components["neo4j"] = {
                 "status": "error",
-                "error": str(exc),
+                "error": "Service connectivity check failed.",
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
             }
 
         # Check Redis
         t0 = time.perf_counter()
         try:
-            r_client = redis.Redis.from_url(settings.redis_url, socket_timeout=2.0)
-            r_client.ping()
+            with redis.Redis.from_url(
+                settings.redis_url, socket_timeout=2.0, socket_connect_timeout=2.0
+            ) as r_client:
+                r_client.ping()
             components["redis"] = {
                 "status": "ok",
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
             }
-        except Exception as exc:
+        except Exception:
             is_ready = False
             components["redis"] = {
                 "status": "error",
-                "error": str(exc),
+                "error": "Service connectivity check failed.",
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
             }
 
@@ -168,6 +231,7 @@ def create_app(
 
         return {
             "status": "ready" if is_ready else "not_ready",
+            "demo_mode": settings.demo_mode,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "components": components,
         }
@@ -250,6 +314,10 @@ def create_app(
 
     # Mount R5 Clinical GraphRAG Routes (R5-03)
     application.include_router(router_rag)
+
+    # Mount R5 Batch Ingestion Telemetry & Quarantine HITL Routes (R5-04)
+    application.include_router(router_batch)
+    application.include_router(router_quarantine)
 
     return application
 

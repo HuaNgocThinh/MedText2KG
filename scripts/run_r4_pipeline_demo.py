@@ -83,7 +83,7 @@ def parse_args() -> argparse.ArgumentParser:
         "--neo4j-password",
         type=str,
         default=None,
-        help="Neo4j password (default: from .env or MedText2KG@2026)",
+        help="Neo4j password (default: from .env; required when not using --dry-run)",
     )
     parser.add_argument(
         "--dry-run",
@@ -199,8 +199,6 @@ def main() -> int:
         if pw is None and settings.neo4j_password is not None:
             raw_pw = settings.neo4j_password
             pw = raw_pw.get_secret_value() if hasattr(raw_pw, "get_secret_value") else str(raw_pw)
-        pw = pw or "MedText2KG@2026"
-
         print(f"Connecting to Neo4j at {uri} (user: {user})...")
         try:
             neo4j_sink = Neo4jSink(uri=uri, user=user, password=pw)

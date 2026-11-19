@@ -172,7 +172,7 @@ class SafeCypherValidator:
 
             vars_to_scope = [
                 v for v in sorted(vars_in_pattern)
-                if v not in scoped_variables and not re.search(rf"\b{v}\.tenant_id\b", part)
+                if v not in scoped_variables
             ]
 
             if not vars_to_scope:

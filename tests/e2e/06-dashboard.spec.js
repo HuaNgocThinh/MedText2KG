@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/auth');
 
 test.describe('06 - System Profiling & Benchmark Dashboard Workflow', () => {
   test.beforeEach(async ({ page }) => {

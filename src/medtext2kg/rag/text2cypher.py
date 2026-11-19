@@ -199,7 +199,7 @@ class ClinicalText2CypherEngine:
                 q,
                 re.IGNORECASE,
             )
-            disease_name = disease_match.group(1).strip() if disease_match else "bronchitis"
+            disease_name = disease_match.group(1).strip() if disease_match else q
             cypher = (
                 "MATCH (d) "
                 "WHERE (d:Disease OR coalesce(d.type, d.label, '') = 'Disease') "
@@ -217,7 +217,7 @@ class ClinicalText2CypherEngine:
                 q,
                 re.IGNORECASE,
             )
-            disease_name = disease_match.group(1).strip() if disease_match else "pneumonia"
+            disease_name = disease_match.group(1).strip() if disease_match else q
             cypher = (
                 "MATCH (d) "
                 "WHERE (d:Disease OR coalesce(d.type, d.label, '') = 'Disease') "
@@ -236,7 +236,7 @@ class ClinicalText2CypherEngine:
                 q,
                 re.IGNORECASE,
             )
-            disease_name = disease_match.group(1).strip() if disease_match else "diabetes"
+            disease_name = disease_match.group(1).strip() if disease_match else q
             cypher = (
                 "MATCH (d) "
                 "WHERE (d:Disease OR coalesce(d.type, d.label, '') = 'Disease') "
@@ -255,7 +255,7 @@ class ClinicalText2CypherEngine:
                 q,
                 re.IGNORECASE,
             )
-            disease_name = disease_match.group(1).strip() if disease_match else "pneumonia"
+            disease_name = disease_match.group(1).strip() if disease_match else q
             cypher = (
                 "MATCH (p) WHERE (p:Patient OR coalesce(p.type, p.label, '') = 'Patient') "
                 "MATCH (p)-[r:DIAGNOSED_WITH|HAS_DISEASE]-(d) "
@@ -273,7 +273,7 @@ class ClinicalText2CypherEngine:
                 q,
                 re.IGNORECASE,
             )
-            entity_name = entity_match.group(1).strip() if entity_match else "asthma"
+            entity_name = entity_match.group(1).strip() if entity_match else q
             cypher = (
                 "MATCH (doc:Document)-[r:MENTIONS]-(e) "
                 "WHERE (toLower(coalesce(e.mention, e.canonical_name, e.name, e.concept_name, e.raw_mention, e.provenance_span, e.canonical_id, e.id, '')) CONTAINS toLower($entity_name) "
@@ -310,7 +310,7 @@ class ClinicalText2CypherEngine:
                 "knowledge", "records", "system", "neo4j"
             }
         ]
-        concept = " ".join(words[-2:]) if len(words) >= 2 else (words[0] if words else "hypertension")
+        concept = " ".join(words[-2:]) if len(words) >= 2 else (words[0] if words else q)
         cypher = (
             "MATCH (e) "
             "WHERE (toLower(coalesce(e.mention, e.canonical_name, e.name, e.concept_name, e.raw_mention, e.provenance_span, e.canonical_id, e.id, '')) CONTAINS toLower($entity_name) "

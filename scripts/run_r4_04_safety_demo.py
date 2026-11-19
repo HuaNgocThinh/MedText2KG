@@ -59,14 +59,10 @@ def setup_logging(verbose: bool) -> None:
 
 def cleanup_demo_nodes(sink: Neo4jSink) -> None:
     """Wipe previous demo records."""
-    query = (
-        "MATCH (d:Document) WHERE d.id STARTS WITH 'r404-demo-' DETACH DELETE d"
-    )
+    query = "MATCH (d:Document) WHERE d.id STARTS WITH 'r404-demo-' DETACH DELETE d"
     with sink.driver.session(database=sink.database) as session:
         session.run(query).consume()
-        session.run(
-            "MATCH (n) WHERE n.id STARTS WITH 'r404-demo-' DETACH DELETE n"
-        ).consume()
+        session.run("MATCH (n) WHERE n.id STARTS WITH 'r404-demo-' DETACH DELETE n").consume()
 
 
 def query_safety_counts(sink: Neo4jSink) -> dict[str, int]:
@@ -107,7 +103,7 @@ def main() -> int:
     neo4j_uri = args.neo4j_uri or settings.neo4j_uri
     neo4j_user = settings.neo4j_username
     raw_pw = settings.neo4j_password
-    neo4j_password = raw_pw.get_secret_value() if raw_pw else "MedText2KG@2026"
+    neo4j_password = raw_pw.get_secret_value() if raw_pw else None
 
     try:
         sink = Neo4jSink(uri=neo4j_uri, user=neo4j_user, password=neo4j_password)
@@ -253,6 +249,7 @@ def main() -> int:
         record_id=target_q_id,
         reviewer_id="DR_ALICE_WALKER",
         audit_logger=audit_logger,
+        tenant_id="default_tenant",
     )
     assert promoted is True, "Promotion failed!"
 

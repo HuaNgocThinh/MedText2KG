@@ -59,6 +59,60 @@ def test_pipeline_process_oversized_text_rejected(
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
+def test_schema_initialization_failure_closes_sink_and_fails_closed(monkeypatch, caplog):
+    from fastapi import HTTPException
+
+    from medtext2kg.api import routes_v4
+
+    secret = "SYNTHETIC_GRAPH_CREDENTIAL_91231"
+
+    class FailingSchemaSink:
+        closed = False
+
+        def init_schema(self):
+            raise RuntimeError(secret)
+
+        def close(self):
+            self.closed = True
+
+    sink = FailingSchemaSink()
+    monkeypatch.setattr(routes_v4, "_neo4j_sink", None)
+    monkeypatch.setattr(routes_v4, "_pipeline", None)
+    monkeypatch.setattr(routes_v4, "Neo4jSink", lambda: sink)
+    with pytest.raises(HTTPException) as failure:
+        routes_v4.get_neo4j_sink()
+    assert failure.value.status_code == 503
+    assert failure.value.detail["code"] == "NEO4J_UNAVAILABLE"
+    assert sink.closed
+    assert routes_v4._neo4j_sink is None
+    assert routes_v4._pipeline is None
+    assert secret not in caplog.text
+    assert secret not in str(failure.value.detail)
+
+
+def test_pipeline_api_failure_does_not_expose_input_or_exception(
+    client, auth_headers_researcher, monkeypatch, caplog
+):
+    from medtext2kg.api import routes_v4
+
+    secret = "SYNTHETIC_PATIENT_IDENTIFIER_90129"
+
+    class FailingPipeline:
+        def process_text(self, *args, **kwargs):
+            raise RuntimeError(secret)
+
+    monkeypatch.setattr(routes_v4, "get_pipeline", lambda: FailingPipeline())
+    response = client.post(
+        "/api/v1/pipeline/process",
+        json={"text": secret, "document_id": secret, "persist": False},
+        headers=auth_headers_researcher,
+    )
+    assert response.status_code == 500
+    assert response.json()["detail"]["code"] == "PIPELINE_EXECUTION_ERROR"
+    assert secret not in response.text
+    assert secret not in caplog.text
+
+
 # 2. Deidentify Endpoint
 def test_deidentify_endpoint(client: TestClient):
     payload = {"text": "Patient Robert Paulsen (SSN: 000-11-2222) evaluated on 2026-03-01."}
@@ -82,66 +136,71 @@ def test_resolve_endpoint(client: TestClient):
 
 
 # 4. Quarantine List Endpoint
-def test_quarantine_list_authenticated(client: TestClient, auth_headers_physician: dict[str, str]):
-    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
-        mock_sink = MagicMock()
-        mock_sink.get_quarantine_records.return_value = [
-            {
-                "record_id": "rec-1",
-                "document_id": "doc-1",
-                "quarantined_at": "2026-11-03T00:00:00Z",
-                "status": "PENDING",
-                "confidence_score": 0.45,
-                "entity_count": 1,
-                "relationship_count": 0,
-                "reason": "Low confidence",
-            }
-        ]
-        mock_sink_fn.return_value = mock_sink
-
-        response = client.get("/api/v1/quarantine/", headers=auth_headers_physician)
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-        assert "records" in data
-        assert "total_records" in data
-        assert len(data["records"]) == 1
+def test_quarantine_list_authenticated(client, auth_headers_physician, r5_live):
+    tenant, sink, _, _ = r5_live
+    with sink.session() as session:
+        session.run(
+            "CREATE (:QuarantineEntity {id: 'rec-1', tenant_id: $tenant, "
+            "review_status: 'PENDING', confidence_score: 0.45})",
+            tenant=tenant,
+        ).consume()
+    response = client.get(
+        "/api/v1/quarantine/",
+        headers={**auth_headers_physician, "X-Tenant-ID": tenant},
+    )
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert data["total_records"] == 1
+    assert len(data["records"]) == 1
+    assert data["records"][0]["record_id"] == "rec-1"
+    assert data["records"][0]["status"] == "PENDING_REVIEW"
 
 
 # 5. Quarantine Review Endpoint
-def test_quarantine_review_flow(client: TestClient, auth_headers_physician: dict[str, str]):
-    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
-        mock_sink = MagicMock()
-        mock_sink.approve_quarantined_record.return_value = True
-        mock_sink_fn.return_value = mock_sink
+def test_quarantine_review_flow(client, auth_headers_physician, r5_live):
+    from medtext2kg.quarantine.adjudicator import QuarantineAdjudicator
 
-        review_payload = {
-            "action": "approve",
-            "notes": "Verified by attending physician",
-        }
+    tenant, sink, _, audit = r5_live
+    with sink.session() as session:
+        session.run(
+            "CREATE (:QuarantineEntity {id: 'legacy-item', tenant_id: $tenant, "
+            "mention: 'Asthma', canonical_id: 'SNOMED:195967001', "
+            "review_status: 'PENDING_REVIEW', confidence_score: 0.4})",
+            tenant=tenant,
+        ).consume()
+    headers = {**auth_headers_physician, "X-Tenant-ID": tenant}
+    with patch(
+        "medtext2kg.api.routes_quarantine.get_adjudicator",
+        return_value=QuarantineAdjudicator(sink, audit),
+    ):
         response = client.post(
-            "/api/v1/quarantine/rec-test-123/review",
-            json=review_payload,
-            headers=auth_headers_physician,
+            "/api/v1/quarantine/legacy-item/review",
+            json={"action": "approve", "notes": "Verified clinical context"},
+            headers=headers,
         )
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-        assert data["record_id"] == "rec-test-123"
-        assert data["status"] == "APPROVED"
-        assert data["reviewer_id"] == "dr_physician_01"
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "MANUAL_APPROVED"
+        assert response.json()["audit_event_id"] == audit.get_logs()[-1].event_id
+        repeated = client.post(
+            "/api/v1/quarantine/legacy-item/review", json={"action": "approve"}, headers=headers
+        )
+        assert repeated.status_code == 409
 
 
-def test_quarantine_review_not_found(client: TestClient, auth_headers_physician: dict[str, str]):
-    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
-        mock_sink = MagicMock()
-        mock_sink.approve_quarantined_record.return_value = False
-        mock_sink_fn.return_value = mock_sink
+def test_quarantine_review_not_found(client, auth_headers_physician, r5_live):
+    from medtext2kg.quarantine.adjudicator import QuarantineAdjudicator
 
+    tenant, sink, _, audit = r5_live
+    with patch(
+        "medtext2kg.api.routes_quarantine.get_adjudicator",
+        return_value=QuarantineAdjudicator(sink, audit),
+    ):
         response = client.post(
             "/api/v1/quarantine/non_existent_rec_9999/review",
             json={"action": "approve"},
-            headers=auth_headers_physician,
+            headers={**auth_headers_physician, "X-Tenant-ID": tenant},
         )
-        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.status_code == 404
 
 
 # 6. Audit List Endpoint
@@ -154,7 +213,7 @@ def test_audit_list(client: TestClient, auth_headers_researcher: dict[str, str])
 
 
 # 7. Asynchronous Batch Job Submit Endpoint
-def test_job_submit_endpoint(client: TestClient, auth_headers_researcher: dict[str, str]):
+def test_job_submit_endpoint(client: TestClient, auth_headers_researcher: dict[str, str], r5_live):
     payload = {
         "items": [
             {"document_id": "BATCH-01", "text": "Patient has acute bronchitis."},
@@ -162,7 +221,11 @@ def test_job_submit_endpoint(client: TestClient, auth_headers_researcher: dict[s
         ],
         "priority": "normal",
     }
-    response = client.post("/api/v1/jobs/submit", json=payload, headers=auth_headers_researcher)
+    response = client.post(
+        "/api/v1/jobs/submit",
+        json=payload,
+        headers={**auth_headers_researcher, "X-Tenant-ID": r5_live[0]},
+    )
     assert response.status_code == status.HTTP_202_ACCEPTED
     data = response.json()
     assert data["job_id"].startswith("job-")

@@ -22,6 +22,7 @@ from medtext2kg.graphir.models import (
     GraphIRDocument,
     normalize_node_id,
 )
+from medtext2kg.pipeline.engine_factory import get_shared_student_model
 from medtext2kg.resolution.entity_resolver import EntityResolver
 from medtext2kg.safety.audit import AuditLogger
 from medtext2kg.safety.confidence import ConfidenceScorer
@@ -62,6 +63,7 @@ class MockStudentEngine:
                 "id": patient_id,
                 "label": "Patient",
                 "name": "Patient 1",
+                "confidence": 1.0,
                 "properties": {"provenance": "clinical_encounter"},
             }
         )
@@ -98,6 +100,7 @@ class MockStudentEngine:
                             "id": d_id,
                             "label": "Disease",
                             "name": formal_name,
+                            "confidence": 0.98,
                             "properties": {"concept_name": formal_name},
                             "provenance_span": term,
                         }
@@ -145,6 +148,7 @@ class MockStudentEngine:
                             "id": s_id,
                             "label": "Symptom",
                             "name": formal_name,
+                            "confidence": 0.95,
                             "properties": {},
                             "provenance_span": term,
                         }
@@ -179,6 +183,7 @@ class MockStudentEngine:
                             "id": dr_id,
                             "label": "Drug",
                             "name": formal_name,
+                            "confidence": 0.96,
                             "properties": {},
                             "provenance_span": term,
                         }
@@ -220,6 +225,7 @@ class MockStudentEngine:
                             "id": t_id,
                             "label": "Test",
                             "name": formal_name,
+                            "confidence": 0.94,
                             "properties": {},
                             "provenance_span": term,
                         }
@@ -261,7 +267,9 @@ class EndToEndPipeline:
         latency_tracker: LatencyTracker | None = None,
     ) -> None:
         self.retriever = retriever
-        self.student_model = student_model or MockStudentEngine()
+        if student_model is None:
+            student_model, _engine_mode = get_shared_student_model()
+        self.student_model = student_model
         self.validator = validator or SchemaValidator()
         self.neo4j_sink = neo4j_sink
         self.entity_resolver = entity_resolver or EntityResolver()
@@ -382,14 +390,11 @@ class EndToEndPipeline:
         def _execute_retrieval() -> Any:
             if self.retriever is None:
                 return None
-            try:
-                if hasattr(self.retriever, "retrieve"):
-                    return self.retriever.retrieve(clean_text)
-                if hasattr(self.retriever, "get_context"):
-                    return self.retriever.get_context(clean_text)
-            except Exception as exc:
-                logger.warning("Ontology retrieval failed, continuing: %s", exc)
-            return None
+            if hasattr(self.retriever, "retrieve"):
+                return self.retriever.retrieve(clean_text)
+            if hasattr(self.retriever, "get_context"):
+                return self.retriever.get_context(clean_text)
+            raise TypeError("Unsupported ontology retriever protocol")
 
         if self.latency_tracker is not None:
             with self.latency_tracker.measure_stage("t_retrieval"):
@@ -399,16 +404,11 @@ class EndToEndPipeline:
 
         # Step 3: Model Inference
         def _execute_inference() -> Any:
-            try:
-                if hasattr(self.student_model, "predict"):
-                    return self.student_model.predict(clean_text, context=context)
-                elif callable(self.student_model):
-                    return self.student_model(clean_text, context=context)
-                raise TypeError(f"Unsupported student model type: {type(self.student_model)}")
-            except TypeError:
-                if hasattr(self.student_model, "predict"):
-                    return self.student_model.predict(clean_text)
-                return self.student_model(clean_text)
+            if hasattr(self.student_model, "predict"):
+                return self.student_model.predict(clean_text, context=context)
+            if callable(self.student_model):
+                return self.student_model(clean_text, context=context)
+            raise TypeError("Unsupported student model protocol")
 
         if self.latency_tracker is not None:
             with self.latency_tracker.measure_stage("t_inference"):
@@ -487,14 +487,16 @@ class EndToEndPipeline:
                     ingest_res = self.neo4j_sink.ingest_document(scored_doc)
                 scored_doc.metadata["neo4j_ingestion"] = ingest_res
                 logger.info("Successfully ingested document %s into Neo4j", doc_id)
-            except Exception as exc:
-                logger.error("Failed to ingest document %s into Neo4j: %s", doc_id, exc)
-                scored_doc.metadata["neo4j_ingestion_error"] = str(exc)
+            except Exception:
+                logger.error("Neo4j ingestion failed")
+                scored_doc.metadata["neo4j_ingestion_error"] = "NEO4J_UNAVAILABLE"
                 if self.audit_logger is not None:
                     self.audit_logger.log(
                         document_id=doc_id,
+                        tenant_id=effective_tenant,
                         action="REJECTED",
-                        details={"error": str(exc), "stage": "neo4j_ingestion"},
+                        status="FAILURE",
+                        details={"error_code": "NEO4J_UNAVAILABLE", "stage": "neo4j_ingestion"},
                     )
                 raise
 
@@ -503,6 +505,7 @@ class EndToEndPipeline:
             audit_action = "QUARANTINED" if quarantine_needed else "INGEST_APPROVED"
             self.audit_logger.log(
                 document_id=doc_id,
+                tenant_id=effective_tenant,
                 action=audit_action,
                 details={
                     "quarantine_required": quarantine_needed,

@@ -1,6 +1,6 @@
 // @ts-check
 const path = require('path');
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/auth');
 
 const VIEWPORTS = [
   { name: '1440-desktop', width: 1440, height: 900, filename: 'responsive-1440-desktop.png' },

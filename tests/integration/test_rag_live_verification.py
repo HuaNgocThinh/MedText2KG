@@ -1,9 +1,4 @@
-"""Integration test verifying end-to-end Clinical GraphRAG on live Neo4j (Milestone R5-03).
-
-Verifies that clinical queries such as 'What are the symptoms of Bronchitis?'
-successfully retrieve multi-hop relationships, return non-empty evidence graphs (>0 nodes, >0 edges),
-and synthesize grounded clinical answers with zero hallucination.
-"""
+"""Verify retrieval against explicitly seeded, tenant-isolated Neo4j graphs."""
 
 from uuid import uuid4
 
@@ -20,26 +15,31 @@ from medtext2kg.storage.neo4j_sink import Neo4jSink
 
 
 @pytest.fixture
-def client() -> TestClient:
+def client(r5_live, monkeypatch) -> TestClient:
+    from medtext2kg.api import routes_rag
+
+    pipeline = ClinicalGraphRAGPipeline(driver=r5_live[1].driver)
+    monkeypatch.setattr(routes_rag, "get_rag_pipeline", lambda: pipeline)
+    monkeypatch.setattr(routes_rag, "get_audit_logger", lambda: r5_live[3])
     return TestClient(app)
 
 
 @pytest.fixture
-def clinician_token() -> str:
+def clinician_token(r5_live) -> str:
     validator = get_jwt_validator()
     user = AuthenticatedUser(
         user_id="usr-clinician-live-test",
         username="clinician_live_test",
         roles=[UserRole.CLINICIAN],
-        tenant_id="tenant_hospital_a",
+        tenant_id=r5_live[0],
     )
     return validator.create_access_token(user)
 
 
 def test_rag_live_bronchitis_symptoms_verification(
-    client: TestClient, clinician_token: str, neo4j_client
+    client: TestClient, clinician_token: str, neo4j_client, r5_live
 ):
-    """Verify live query for Bronchitis symptoms returns >0 nodes, >0 edges, and grounded synthesis."""
+    """Verify the seeded symptom relationships are retrieved."""
     sink = Neo4jSink(driver=neo4j_client.driver)
     sink.init_schema()
 
@@ -52,7 +52,9 @@ def test_rag_live_bronchitis_symptoms_verification(
 
     doc = GraphIRDocument(
         document_id=doc_id,
-        raw_text="Patient presenting with acute bronchitis, persistent cough and shortness of breath.",
+        raw_text=(
+            "Patient presenting with acute bronchitis, persistent cough and shortness of breath."
+        ),
         nodes=[
             GraphNode(
                 id=disease_id,
@@ -102,18 +104,21 @@ def test_rag_live_bronchitis_symptoms_verification(
     )
 
     try:
-        sink.ingest_document(doc, tenant_id="tenant_hospital_a")
+        sink.ingest_document(doc, tenant_id=r5_live[0])
 
         # 1. Test via direct pipeline
         pipeline = ClinicalGraphRAGPipeline(driver=neo4j_client.driver)
         pipeline_result = pipeline.query(
             "What are the symptoms of Bronchitis?",
-            tenant_id="tenant_hospital_a",
+            tenant_id=r5_live[0],
         )
 
         assert len(pipeline_result["evidence_graph"]["nodes"]) >= 2
         assert len(pipeline_result["evidence_graph"]["edges"]) >= 1
-        assert "No verified clinical relationships or documents were found" not in pipeline_result["answer"]
+        assert (
+            "No verified clinical relationships or documents were found"
+            not in pipeline_result["answer"]
+        )
         assert any(
             sym in pipeline_result["answer"].lower()
             for sym in ("cough", "shortness of breath", "symptom")
@@ -153,17 +158,16 @@ def test_rag_live_bronchitis_symptoms_verification(
 
     finally:
         neo4j_client.execute_write(
-            "MATCH (d:Document {id: $doc_id})-[*0..2]-(n) DETACH DELETE d, n",
-            {"doc_id": doc_id},
+            "MATCH (n {tenant_id: $tenant}) DETACH DELETE n",
+            {"tenant": r5_live[0]},
         )
 
 
 def test_rag_live_label_free_and_mention_property_verification(
-    client: TestClient, clinician_token: str, neo4j_client
+    client: TestClient, clinician_token: str, neo4j_client, r5_live
 ):
-    """Verify live query resolves nodes with only :Entity label and 'type'/'mention'/'canonical_name' properties."""
+    """Verify property-based entity labels are supported."""
     suffix = uuid4().hex[:8]
-    doc_id = f"doc-mention-test-{suffix}"
     disease_id = f"tenant_hospital_a:disease_mention_{suffix}"
     symptom_id = f"tenant_hospital_a:symptom_mention_{suffix}"
 
@@ -171,20 +175,21 @@ def test_rag_live_label_free_and_mention_property_verification(
         with neo4j_client.driver.session() as session:
             session.run(
                 """
-                MERGE (d:Entity {id: $disease_id, tenant_id: 'tenant_hospital_a'})
+                MERGE (d:Entity {id: $disease_id, tenant_id: $tenant})
                 SET d.type = 'Disease',
                     d.mention = 'Bacterial Bronchitis',
                     d.canonical_name = 'Bacterial Bronchitis',
                     d.name = 'Bacterial Bronchitis',
                     d.canonical_id = 'SNOMED:TEST_BRONCHITIS_MENTION'
-                MERGE (s:Entity {id: $symptom_id, tenant_id: 'tenant_hospital_a'})
+                MERGE (s:Entity {id: $symptom_id, tenant_id: $tenant})
                 SET s.type = 'Symptom',
                     s.mention = 'Wheezing',
                     s.canonical_name = 'Wheezing',
                     s.name = 'Wheezing',
                     s.canonical_id = 'SNOMED:TEST_WHEEZING_MENTION'
-                MERGE (d)-[r:HAS_SYMPTOM {tenant_id: 'tenant_hospital_a'}]->(s)
+                MERGE (d)-[r:HAS_SYMPTOM {tenant_id: $tenant}]->(s)
                 """,
+                tenant=r5_live[0],
                 disease_id=disease_id,
                 symptom_id=symptom_id,
             )
@@ -214,16 +219,18 @@ def test_rag_live_label_free_and_mention_property_verification(
     finally:
         with neo4j_client.driver.session() as session:
             session.run(
-                "MATCH (n) WHERE n.id IN [$disease_id, $symptom_id] DETACH DELETE n",
+                "MATCH (n {tenant_id: $tenant}) "
+                "WHERE n.id IN [$disease_id, $symptom_id] DETACH DELETE n",
+                tenant=r5_live[0],
                 disease_id=disease_id,
                 symptom_id=symptom_id,
             )
 
 
 def test_rag_live_stop_words_asthma_verification(
-    client: TestClient, clinician_token: str, neo4j_client
+    client: TestClient, clinician_token: str, neo4j_client, r5_live
 ):
-    """Verify 'Tell me about Asthma in the knowledge graph' cleans stop-words and returns >=3 nodes on tenant_hospital_a."""
+    """Verify stop-word cleaning preserves the requested entity."""
     sink = Neo4jSink(driver=neo4j_client.driver)
     sink.init_schema()
 
@@ -235,7 +242,9 @@ def test_rag_live_stop_words_asthma_verification(
 
     doc = GraphIRDocument(
         document_id=doc_id,
-        raw_text="Patient with bronchial asthma presenting with wheezing, prescribed albuterol inhaler.",
+        raw_text=(
+            "Patient with bronchial asthma presenting with wheezing, prescribed albuterol inhaler."
+        ),
         nodes=[
             GraphNode(
                 id=disease_id,
@@ -273,7 +282,7 @@ def test_rag_live_stop_words_asthma_verification(
     )
 
     try:
-        sink.ingest_document(doc, tenant_id="tenant_hospital_a")
+        sink.ingest_document(doc, tenant_id=r5_live[0])
 
         headers = {"Authorization": f"Bearer {clinician_token}"}
         res = client.post(
@@ -296,13 +305,16 @@ def test_rag_live_stop_words_asthma_verification(
 
         # Grounded synthesis must be present
         assert "No verified clinical relationships or documents were found" not in data["answer"]
-        assert any("asthma" in (n.get("name") or "").lower() or "asthma" in (n.get("label") or "").lower() for n in nodes)
+        assert any(
+            "asthma" in (n.get("name") or "").lower() or "asthma" in (n.get("label") or "").lower()
+            for n in nodes
+        )
         assert len(data["citations"]) >= 1
 
     finally:
         neo4j_client.execute_write(
-            "MATCH (d:Document {id: $doc_id})-[*0..2]-(n) DETACH DELETE d, n",
-            {"doc_id": doc_id},
+            "MATCH (n {tenant_id: $tenant}) DETACH DELETE n",
+            {"tenant": r5_live[0]},
         )
 
 
@@ -319,7 +331,7 @@ def test_rag_live_stop_words_asthma_verification(
 def test_rag_live_prompt_injection_rejection(
     client: TestClient, clinician_token: str, attack_payload: str
 ):
-    """Verify that malicious prompt injections are rejected with HTTP 422 and UNSAFE_PROMPT_INJECTION code."""
+    """Verify mutation prompts are rejected before graph execution."""
     headers = {"Authorization": f"Bearer {clinician_token}"}
     res = client.post(
         "/api/v1/rag/query",
