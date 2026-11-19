@@ -14,7 +14,7 @@ from medtext2kg.common.status import ErrorCode
 from medtext2kg.config import Settings
 from medtext2kg.graph.client import Neo4jConfigurationError
 from medtext2kg.graphir.models import GraphIRDocument, GraphNode
-from medtext2kg.storage.neo4j_sink import Neo4jSink, entity_identity
+from medtext2kg.storage.neo4j_sink import Neo4jSchemaError, Neo4jSink, entity_identity
 
 
 class _MemoryStore:
@@ -78,6 +78,34 @@ def test_neo4j_sink_requires_explicit_password(password):
         with pytest.raises(Neo4jConfigurationError, match="NEO4J_PASSWORD"):
             Neo4jSink(settings=settings)
     factory.assert_not_called()
+
+
+def test_required_schema_constraint_failure_fails_closed():
+    class FailingResult:
+        def consume(self):
+            return None
+
+        def single(self):
+            return None
+
+    class FailingSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def run(self, query, **_kwargs):
+            if "FOR (n:Entity)" in query:
+                raise RuntimeError("synthetic constraint failure")
+            return FailingResult()
+
+    class FailingDriver:
+        def session(self, **_kwargs):
+            return FailingSession()
+
+    with pytest.raises(Neo4jSchemaError, match="required Neo4j uniqueness constraint"):
+        Neo4jSink(driver=FailingDriver()).init_constraints()
 
 
 def test_direct_parser_enforces_upload_limit():

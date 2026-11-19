@@ -159,15 +159,32 @@ class ClinicalText2CypherEngine:
         """Generate an entity-centered neighborhood fallback query (1-2 hop) scoped to tenant."""
         raw_cypher = (
             "MATCH (center) "
-            "WHERE (toLower(coalesce(center.mention, center.canonical_name, center.name, center.concept_name, center.raw_mention, center.provenance_span, center.canonical_id, center.id, '')) CONTAINS toLower($entity_name) "
-            "   OR toLower($entity_name) CONTAINS toLower(coalesce(center.mention, center.canonical_name, center.name, center.concept_name, center.raw_mention, center.provenance_span, center.canonical_id, center.id, ''))) "
+            "WHERE NOT center:QuarantineEntity "
+            "  AND coalesce(center.review_status, 'AUTO_APPROVED') IN $approved_statuses "
+            "  AND ("
+            "toLower(coalesce(center.mention, center.canonical_name, center.name, "
+            "center.concept_name, center.raw_mention, center.provenance_span, "
+            "center.canonical_id, center.id, '')) CONTAINS toLower($entity_name) "
+            "OR toLower($entity_name) CONTAINS "
+            "toLower(coalesce(center.mention, center.canonical_name, center.name, "
+            "center.concept_name, center.raw_mention, center.provenance_span, "
+            "center.canonical_id, center.id, ''))) "
             "OPTIONAL MATCH (center)-[r]-(neighbor) "
+            "WHERE NOT neighbor:QuarantineEntity "
+            "  AND coalesce(neighbor.review_status, 'AUTO_APPROVED') IN $approved_statuses "
             "RETURN center, r, neighbor"
         )
         return self.validator.validate_and_sanitize(
             raw_cypher,
             tenant_id=tenant_id,
-            parameters={"entity_name": entity_name},
+            parameters={
+                "entity_name": entity_name,
+                "approved_statuses": [
+                    "AUTO_APPROVED",
+                    "VERIFIED_WITH_WARNING",
+                    "MANUAL_APPROVED",
+                ],
+            },
         )
 
     def _generate_raw_cypher(

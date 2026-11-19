@@ -194,6 +194,34 @@ def test_live_graph_excludes_pending_nodes_and_incident_evidence(r5_live, status
     assert result["answer"] == "No clinical relationships were retrieved for this query."
 
 
+def test_live_graph_does_not_expose_pending_document_text_or_citation(r5_live):
+    from medtext2kg.rag.graphrag_pipeline import ClinicalGraphRAGPipeline
+
+    tenant, sink, _, _ = r5_live
+    document_id = "pending-document-text"
+    pending_id = "pending-hypertension"
+    with sink.session() as session:
+        session.run(
+            "CREATE (d:Document {id: $document_id, tenant_id: $tenant, "
+            "raw_text: 'PRIVATE PENDING HYPERTENSION NOTE'}), "
+            "(q:QuarantineEntity {id: $pending_id, tenant_id: $tenant, name: 'Hypertension', "
+            "review_status: 'PENDING_REVIEW', quarantined: true}), "
+            "(d)-[:QUARANTINED_MENTIONS {tenant_id: $tenant, "
+            "review_status: 'PENDING_REVIEW'}]->(q)",
+            document_id=document_id,
+            pending_id=pending_id,
+            tenant=tenant,
+        ).consume()
+
+    result = ClinicalGraphRAGPipeline(driver=sink.driver).query(
+        "Find documents mentioning Hypertension", tenant_id=tenant
+    )
+    assert f"Document:{document_id}" not in result["citations"]
+    assert "PRIVATE PENDING HYPERTENSION NOTE" not in str(result)
+    assert document_id not in str(result["evidence_graph"])
+    assert result["answer"] == "No clinical relationships were retrieved for this query."
+
+
 @pytest.mark.parametrize(
     "relation, status",
     [

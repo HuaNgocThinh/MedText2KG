@@ -191,6 +191,29 @@ def _to_response(job: BatchTelemetry) -> BatchTelemetryResponse:
     )
 
 
+async def enforce_json_payload_limit(request: Request) -> None:
+    """Reject JSON bodies over the configured limit, including chunked requests."""
+    limit = get_settings().batch_max_upload_bytes
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > limit:
+                raise http_error(
+                    413,
+                    ErrorCode.PAYLOAD_TOO_LARGE,
+                    f"Payload exceeds the maximum size of {limit} bytes.",
+                )
+        except ValueError:
+            pass
+    body = await request.body()
+    if len(body) > limit:
+        raise http_error(
+            413,
+            ErrorCode.PAYLOAD_TOO_LARGE,
+            f"Payload exceeds the maximum size of {limit} bytes.",
+        )
+
+
 def _execute_in_background(
     processor: ClinicalBatchProcessor,
     job_id: str,
@@ -274,13 +297,14 @@ def download_sample(
 
 
 @router.post("/submit", response_model=BatchUploadResponse, status_code=202)
-def submit_narratives(
+async def submit_narratives(
     payload: BatchSubmitRequest,
     request: Request,
     user: Annotated[AuthenticatedUser, Depends(require_role(UserRole.CLINICIAN))],
 ) -> BatchUploadResponse:
     """Submit a JSON array of clinical narratives as a batch job."""
     settings = get_settings()
+    await enforce_json_payload_limit(request)
     tenant_id = resolve_tenant(user, request.headers.get("X-Tenant-ID"))
     if len(payload.texts) > settings.batch_max_documents:
         raise http_error(

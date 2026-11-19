@@ -3,7 +3,7 @@
 import pytest
 
 from medtext2kg.graphir.models import GraphEdge, GraphIRDocument, GraphNode
-from medtext2kg.quarantine.adjudicator import QuarantineAdjudicator
+from medtext2kg.quarantine.adjudicator import IdentityConflictError, QuarantineAdjudicator
 
 
 @pytest.fixture
@@ -182,6 +182,98 @@ def test_approve_quarantined_record_promotes_to_main_graph(live_sink):
     assert len(logs) == 1
     assert logs[0].user_id == "reviewer"
     assert logs[0].resource_id == item_id
+
+
+def test_approve_collision_is_rejected_without_mutating_either_document(live_sink):
+    sink, tenant, audit = live_sink
+    canonical_id = "SNOMED:999999999"
+    approved_doc = GraphIRDocument(
+        document_id="doc-collision-approved",
+        raw_text="Synthetic approved hypertension mention.",
+        nodes=[
+            GraphNode(
+                id="approved-disease",
+                label="Disease",
+                name="Hypertension",
+                canonical_id=canonical_id,
+            )
+        ],
+    )
+    pending_doc = GraphIRDocument(
+        document_id="doc-collision-pending",
+        raw_text="Synthetic pending hypertension mention.",
+        nodes=[
+            GraphNode(
+                id="pending-disease",
+                label="Disease",
+                name="Hypertension variant",
+                canonical_id=canonical_id,
+                confidence_level="LOW",
+                review_status="PENDING_REVIEW",
+            )
+        ],
+    )
+    sink.ingest_document(approved_doc, tenant_id=tenant)
+    sink.ingest_document(pending_doc, tenant_id=tenant)
+    item_id = f"{tenant}:{canonical_id}"
+
+    with pytest.raises(IdentityConflictError):
+        QuarantineAdjudicator(sink, audit).adjudicate(
+            item_id=item_id,
+            action="APPROVE",
+            reviewer_id="collision-reviewer",
+            reviewer_role="REVIEWER",
+            tenant_id=tenant,
+        )
+
+    with sink.session() as session:
+        documents = session.run(
+            "MATCH (d:Document {tenant_id: $tenant}) "
+            "WHERE d.id IN ['doc-collision-approved', 'doc-collision-pending'] "
+            "RETURN d.id AS id ORDER BY id",
+            tenant=tenant,
+        ).value("id")
+        assert documents == ["doc-collision-approved", "doc-collision-pending"]
+        labels = session.run(
+            "MATCH (n {id: $item_id, tenant_id: $tenant}) "
+            "RETURN n:Entity AS approved, n:QuarantineEntity AS pending, "
+            "n.review_status AS status",
+            item_id=item_id,
+            tenant=tenant,
+        ).data()
+        assert sorted(labels, key=lambda row: row["approved"]) == [
+            {"approved": False, "pending": True, "status": "PENDING_REVIEW"},
+            {"approved": True, "pending": False, "status": "AUTO_APPROVED"},
+        ]
+        assert (
+            session.run(
+                "MATCH (:Document {id: 'doc-collision-approved', tenant_id: $tenant})"
+                "-[:MENTIONS]->(:Entity {id: $item_id, tenant_id: $tenant}) "
+                "RETURN count(*) AS count",
+                tenant=tenant,
+                item_id=item_id,
+            ).single()["count"]
+            == 1
+        )
+        assert (
+            session.run(
+                "MATCH (:Document {id: 'doc-collision-pending', tenant_id: $tenant})"
+                "-[:QUARANTINED_MENTIONS]->(:QuarantineEntity {id: $item_id, tenant_id: $tenant}) "
+                "RETURN count(*) AS count",
+                tenant=tenant,
+                item_id=item_id,
+            ).single()["count"]
+            == 1
+        )
+        assert (
+            session.run(
+                "MATCH (r:AdjudicationRecord {item_id: $item_id, tenant_id: $tenant}) "
+                "RETURN count(r) AS count",
+                tenant=tenant,
+                item_id=item_id,
+            ).single()["count"]
+            == 0
+        )
 
 
 @pytest.mark.parametrize("method_name", ["approve_quarantined_record", "reject_quarantined_record"])

@@ -333,18 +333,28 @@ def resolve_mention(
     status_code=status.HTTP_202_ACCEPTED,
     summary="Submit Asynchronous Batch Ingestion Job (Alias)",
 )
-def submit_batch_job(
+async def submit_batch_job(
     request: JobSubmitRequest,
     user: Annotated[
         AuthenticatedUser,
         Depends(require_role(UserRole.CLINICIAN, UserRole.SYSTEM_ADMIN)),
     ],
+    http_request: Request,
     x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
 ) -> JobSubmitResponse:
-    from medtext2kg.api.routes_batch import create_job, get_processor, http_error, resolve_tenant
+    from medtext2kg.api.routes_batch import (
+        create_job,
+        enforce_json_payload_limit,
+        get_processor,
+        http_error,
+        resolve_tenant,
+    )
     from medtext2kg.batch.batch_processor import BatchInputError
     from medtext2kg.common.status import ErrorCode
 
+    # This legacy endpoint accepts the same JSON contract and must enforce the
+    # same byte limit as /api/v1/batch/submit.
+    await enforce_json_payload_limit(http_request)
     tenant = resolve_tenant(user, x_tenant_id)
     if request.texts is not None and request.items is not None:
         raise http_error(400, ErrorCode.VALIDATION_FAILED, "Provide texts or items, not both.")

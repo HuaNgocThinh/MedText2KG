@@ -124,15 +124,27 @@ class ClinicalGraphRAGPipeline:
                     # Step E: Vector / Document context search for tenant
                     concept_kw = params.get("entity_name")
                     doc_query = (
-                        "MATCH (d:Document) "
-                        "WHERE d.tenant_id = $tenant_id "
+                        "MATCH (d:Document)-[m:MENTIONS]->(e:Entity) "
+                        "WHERE d.tenant_id = $tenant_id AND e.tenant_id = $tenant_id "
+                        "  AND coalesce(e.review_status, 'AUTO_APPROVED') IN $approved_statuses "
+                        "  AND coalesce(m.review_status, 'AUTO_APPROVED') IN $approved_statuses "
                         "  AND ($concept IS NULL OR "
-                        "toLower(d.raw_text) CONTAINS toLower($concept)) "
-                        "RETURN d.id AS doc_id, d.raw_text AS text "
+                        "toLower(coalesce(e.mention, e.canonical_name, e.name, "
+                        "e.concept_name, e.raw_mention, e.provenance_span, "
+                        "e.canonical_id, e.id, '')) "
+                        "CONTAINS toLower($concept)) "
+                        "RETURN DISTINCT d.id AS doc_id, d.raw_text AS text "
                         "LIMIT 3"
                     )
                     doc_records = session.run(
-                        doc_query, tenant_id=tenant_id, concept=concept_kw
+                        doc_query,
+                        tenant_id=tenant_id,
+                        concept=concept_kw,
+                        approved_statuses=[
+                            ReviewStatus.AUTO_APPROVED.value,
+                            ReviewStatus.VERIFIED_WITH_WARNING.value,
+                            ReviewStatus.MANUAL_APPROVED.value,
+                        ],
                     ).data()
                     for d_rec in doc_records:
                         doc_id = d_rec.get("doc_id")

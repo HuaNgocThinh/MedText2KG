@@ -65,6 +65,10 @@ RESERVED_PROPERTIES = frozenset(
 DOCUMENT_SCOPED_LABELS = frozenset({"Patient"})
 
 
+class Neo4jSchemaError(RuntimeError):
+    """Required Neo4j schema invariants could not be initialized."""
+
+
 def is_document_scoped(label: str) -> bool:
     return sanitize_label(label) in DOCUMENT_SCOPED_LABELS
 
@@ -199,14 +203,18 @@ class Neo4jSink:
                 session.run("DROP CONSTRAINT document_id_unique IF EXISTS").consume()
                 logger.info("Dropped legacy single-property constraint document_id_unique")
             except Exception as exc:
-                logger.debug("No legacy document_id_unique constraint to drop: %s", exc)
+                raise Neo4jSchemaError(
+                    "Failed to inspect or remove the legacy Document uniqueness constraint."
+                ) from exc
 
             for query in constraints:
                 try:
                     session.run(query).consume()
                     logger.info("Executed Neo4j constraint: %s", query)
                 except Exception as exc:
-                    logger.warning("Failed executing constraint %r: %s", query, exc)
+                    raise Neo4jSchemaError(
+                        "Failed to initialize a required Neo4j uniqueness constraint."
+                    ) from exc
 
     def init_tenant_constraints(self) -> None:
         """Create multi-tenant uniqueness constraints for enterprise partition isolation.
@@ -260,7 +268,9 @@ class Neo4jSink:
                     session.run(query).consume()
                     logger.info("Executed Neo4j quarantine constraint: %s", query)
                 except Exception as exc:
-                    logger.warning("Failed executing constraint %r: %s", query, exc)
+                    raise Neo4jSchemaError(
+                        "Failed to initialize the required quarantine uniqueness constraint."
+                    ) from exc
 
     def init_schema(self) -> None:
         """Initialize all constraints and indexes for Main Graph, Quarantine, and Multi-Tenancy."""
@@ -307,7 +317,10 @@ class Neo4jSink:
                             query.split("(")[1].split(")")[0] if "(" in query else "nodes",
                         )
                 except Exception as exc:
-                    logger.warning("Legacy tenant migration query failed: %s", exc)
+                    raise Neo4jSchemaError(
+                        "Failed to complete the legacy tenant migration required before "
+                        "schema initialization."
+                    ) from exc
 
     def ingest_document(
         self,

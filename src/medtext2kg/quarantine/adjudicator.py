@@ -108,6 +108,16 @@ class AlreadyAdjudicatedError(AdjudicationError):
         )
 
 
+class IdentityConflictError(AdjudicationError):
+    http_status = 409
+
+    def __init__(self, item_id: str) -> None:
+        super().__init__(
+            "An approved entity with this tenant-scoped identity already exists.",
+            code=ErrorCode.QUARANTINE_IDENTITY_CONFLICT,
+        )
+
+
 class OntologyUnavailableError(AdjudicationError):
     http_status = 503
 
@@ -345,6 +355,15 @@ class QuarantineAdjudicator:
         status = normalize_review_status(props.get("review_status"))
         if not row["pending_label"] or status != ReviewStatus.PENDING_REVIEW:
             raise AlreadyAdjudicatedError(item_id, status)
+        if action == AdjudicationAction.APPROVE:
+            identity_conflict = tx.run(
+                "MATCH (target:Entity {id: $item_id, tenant_id: $tenant_id}) "
+                "RETURN elementId(target) AS eid LIMIT 1",
+                item_id=item_id,
+                tenant_id=tenant_id,
+            ).single()
+            if identity_conflict is not None:
+                raise IdentityConflictError(item_id)
         eid = row["eid"]
         status = {
             AdjudicationAction.APPROVE: ReviewStatus.MANUAL_APPROVED,

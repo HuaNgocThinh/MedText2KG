@@ -132,6 +132,49 @@ def test_upload_limits_and_duplicates(client, r5_live, monkeypatch):
     assert response.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
 
 
+def test_json_submit_enforces_configured_payload_limit(client, r5_live, monkeypatch):
+    from medtext2kg.config import Settings
+
+    tenant, _, _, _ = r5_live
+    payload = {"texts": ["synthetic narrative"]}
+    body = json.dumps(payload, separators=(",", ":")).encode()
+    telemetry = BatchTelemetry(
+        job_id="json-limit-job",
+        tenant_id=tenant,
+        status="PENDING",
+        total_docs=1,
+    )
+    monkeypatch.setattr(
+        routes_batch,
+        "create_job",
+        lambda items, *, tenant_id, filename, user: telemetry,
+    )
+    monkeypatch.setattr(
+        routes_batch,
+        "get_settings",
+        lambda: Settings(batch_max_upload_bytes=len(body), demo_mode=True),
+    )
+    response = client.post(
+        "/api/v1/batch/submit",
+        headers={**headers(tenant), "Content-Type": "application/json"},
+        content=body,
+    )
+    assert response.status_code == 202, response.text
+
+    monkeypatch.setattr(
+        routes_batch,
+        "get_settings",
+        lambda: Settings(batch_max_upload_bytes=len(body) - 1, demo_mode=True),
+    )
+    response = client.post(
+        "/api/v1/batch/submit",
+        headers={**headers(tenant), "Content-Type": "application/json"},
+        content=body,
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
+
+
 def test_quarantine_canonical_listing_review_history(client, r5_live):
     tenant, sink, _, audit = r5_live
     with sink.session() as session:
