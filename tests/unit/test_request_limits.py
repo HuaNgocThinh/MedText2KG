@@ -4,7 +4,9 @@ import asyncio
 import json
 
 import pytest
+from fastapi.testclient import TestClient
 
+from medtext2kg.api.main import create_app
 from medtext2kg.api.request_limits import BatchPayloadLimitMiddleware
 from medtext2kg.config import Settings
 
@@ -120,3 +122,27 @@ def test_non_batch_endpoint_is_unaffected(monkeypatch):
     )
     assert sent[0]["status"] == 200
     assert sent[1]["body"] == b"123"
+
+
+def test_actual_fastapi_oversized_batch_preserves_cors_headers(monkeypatch):
+    settings = Settings(batch_max_upload_bytes=2, demo_mode=True)
+    monkeypatch.setattr("medtext2kg.api.request_limits.get_settings", lambda: settings)
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/batch/submit",
+        headers={
+            "Origin": "http://allowed.example",
+            "Content-Type": "application/json",
+            "Content-Length": "3",
+        },
+        content=b"{} ",
+    )
+
+    assert response.status_code == 413
+    assert response.headers["access-control-allow-origin"] == "http://allowed.example"
+    assert response.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
+
+    health = client.get("/health", headers={"Origin": "http://allowed.example"})
+    assert health.status_code == 200
+    assert health.headers["access-control-allow-origin"] == "http://allowed.example"

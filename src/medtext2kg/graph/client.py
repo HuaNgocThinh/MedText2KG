@@ -1,6 +1,7 @@
 """Reusable synchronous Neo4j client built on the official Python driver."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Self
 
@@ -9,13 +10,38 @@ from pydantic import SecretStr
 
 from medtext2kg.config import Settings, get_settings
 
-REQUIRED_CONSTRAINT_NAMES = frozenset(
-    {
-        "entity_id_unique",
-        "document_tenant_id_unique",
-        "quarantine_tenant_unique",
-    }
-)
+
+@dataclass(frozen=True)
+class RequiredConstraint:
+    """Read-only schema contract checked before the API reports readiness."""
+
+    constraint_type: str
+    entity_type: str
+    labels_or_types: tuple[str, ...]
+    properties: tuple[str, ...]
+
+
+REQUIRED_CONSTRAINTS = {
+    "entity_id_unique": RequiredConstraint(
+        constraint_type="UNIQUENESS",
+        entity_type="NODE",
+        labels_or_types=("Entity",),
+        properties=("id",),
+    ),
+    "document_tenant_id_unique": RequiredConstraint(
+        constraint_type="UNIQUENESS",
+        entity_type="NODE",
+        labels_or_types=("Document",),
+        properties=("tenant_id", "id"),
+    ),
+    "quarantine_tenant_unique": RequiredConstraint(
+        constraint_type="UNIQUENESS",
+        entity_type="NODE",
+        labels_or_types=("QuarantineEntity",),
+        properties=("id", "tenant_id"),
+    ),
+}
+REQUIRED_CONSTRAINT_NAMES = frozenset(REQUIRED_CONSTRAINTS)
 
 
 class Neo4jConfigurationError(ValueError):
@@ -77,13 +103,43 @@ class Neo4jClient:
 
     def verify_required_schema(self) -> None:
         """Verify required uniqueness constraints without changing the database."""
-        rows = self.execute_read("SHOW CONSTRAINTS YIELD name RETURN name")
-        present = {str(row.get("name")) for row in rows}
-        missing = sorted(REQUIRED_CONSTRAINT_NAMES - present)
-        if missing:
+        rows = self.execute_read(
+            "SHOW CONSTRAINTS YIELD name, type, entityType, labelsOrTypes, properties "
+            "RETURN name, type, entityType, labelsOrTypes, properties"
+        )
+        by_name = {str(row.get("name")): row for row in rows if row.get("name") is not None}
+        problems: list[str] = []
+        for name, expected in REQUIRED_CONSTRAINTS.items():
+            actual = by_name.get(name)
+            if actual is None:
+                problems.append(f"{name}: missing")
+                continue
+            mismatches: list[str] = []
+            if str(actual.get("type", "")).upper() != expected.constraint_type:
+                mismatches.append("type")
+            if str(actual.get("entityType", "")).upper() != expected.entity_type:
+                mismatches.append("entityType")
+            if self._metadata_sequence(actual.get("labelsOrTypes")) != expected.labels_or_types:
+                mismatches.append("labelsOrTypes")
+            if self._metadata_sequence(actual.get("properties")) != expected.properties:
+                mismatches.append("properties")
+            if mismatches:
+                problems.append(f"{name}: invalid {', '.join(mismatches)}")
+        if problems:
             raise Neo4jConfigurationError(
-                "Required Neo4j schema constraints are missing: " + ", ".join(missing)
+                "Required Neo4j schema constraints are invalid: " + "; ".join(problems)
             )
+
+    @staticmethod
+    def _metadata_sequence(value: Any) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            return (value,)
+        try:
+            return tuple(str(item) for item in value)
+        except TypeError:
+            return (str(value),)
 
     def execute_read(
         self,

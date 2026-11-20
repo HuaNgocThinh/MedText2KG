@@ -160,7 +160,9 @@ def test_legacy_tenant_migration_runs_in_one_write_transaction():
 def test_late_approve_constraint_error_is_reported_as_identity_conflict():
     class Sink:
         def write_transaction(self, _work, **_kwargs):
-            raise ConstraintError("synthetic Entity uniqueness conflict")
+            raise ConstraintError(
+                "Node(0) already exists with label `Entity` and property `id` = 'shared'"
+            )
 
     class Audit:
         def __init__(self):
@@ -179,6 +181,33 @@ def test_late_approve_constraint_error_is_reported_as_identity_conflict():
         )
     assert audit.events[0]["status"] == "DENIED"
     assert audit.events[0]["details"]["error_code"] == "QUARANTINE_IDENTITY_CONFLICT"
+
+
+def test_non_identity_constraint_error_is_not_reported_as_identity_conflict():
+    class Sink:
+        def write_transaction(self, _work, **_kwargs):
+            raise ConstraintError(
+                "Node(0) already exists with label `Document` and properties "
+                "`tenant_id` = 'tenant', `id` = 'doc'"
+            )
+
+    class Audit:
+        def __init__(self):
+            self.events = []
+
+        def log(self, **event):
+            self.events.append(event)
+
+    audit = Audit()
+    with pytest.raises(ConstraintError):
+        QuarantineAdjudicator(Sink(), audit, allowlist=frozenset({"HAS_DISEASE"})).adjudicate(
+            item_id="tenant:shared",
+            action="APPROVE",
+            reviewer_id="reviewer",
+            tenant_id="tenant",
+        )
+    assert audit.events[0]["status"] == "FAILURE"
+    assert audit.events[0]["details"]["error_code"] == ErrorCode.NEO4J_UNAVAILABLE.value
 
 
 def test_direct_parser_enforces_upload_limit():

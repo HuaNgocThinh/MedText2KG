@@ -120,6 +120,18 @@ class IdentityConflictError(AdjudicationError):
         )
 
 
+def _is_entity_identity_constraint_error(exc: ConstraintError) -> bool:
+    """Recognize Neo4j's Entity.id uniqueness violation without masking others."""
+    message = f"{getattr(exc, 'message', '')} {exc}"
+    return bool(
+        re.search(
+            r"label\s+[`\"']?Entity[`\"']?.*property\s+[`\"']?id\b",
+            message,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+    )
+
+
 class OntologyUnavailableError(AdjudicationError):
     http_status = 503
 
@@ -302,7 +314,10 @@ class QuarantineAdjudicator:
                     details=details,
                 )
             except ConstraintError as exc:
-                if clean_action == AdjudicationAction.APPROVE:
+                if (
+                    clean_action == AdjudicationAction.APPROVE
+                    and _is_entity_identity_constraint_error(exc)
+                ):
                     raise IdentityConflictError(item_id) from exc
                 raise
         except AdjudicationError as exc:

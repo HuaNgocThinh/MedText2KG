@@ -162,7 +162,9 @@ def create_app(
             },
         )
 
-    # Enable CORS for frontend workstation
+    # Keep CORS outermost so early middleware responses, including 413 payload
+    # rejections, retain the same cross-origin response headers as routes.
+    application.add_middleware(BatchPayloadLimitMiddleware)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -170,7 +172,6 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    application.add_middleware(BatchPayloadLimitMiddleware)
 
     # Legacy Health check
     @application.get("/health", response_model=HealthResponse)

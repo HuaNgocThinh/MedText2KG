@@ -83,23 +83,97 @@ def test_verify_required_schema_is_read_only_and_accepts_all_constraints(client,
         driver,
         "execute_read",
         [
-            {"name": "entity_id_unique"},
-            {"name": "document_tenant_id_unique"},
-            {"name": "quarantine_tenant_unique"},
+            {
+                "name": "entity_id_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["Entity"],
+                "properties": ["id"],
+            },
+            {
+                "name": "document_tenant_id_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["Document"],
+                "properties": ["tenant_id", "id"],
+            },
+            {
+                "name": "quarantine_tenant_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["QuarantineEntity"],
+                "properties": ["id", "tenant_id"],
+            },
         ],
     )
 
     neo4j_client.verify_required_schema()
 
-    transaction.run.assert_called_once_with("SHOW CONSTRAINTS YIELD name RETURN name", {})
+    transaction.run.assert_called_once_with(
+        "SHOW CONSTRAINTS YIELD name, type, entityType, labelsOrTypes, properties "
+        "RETURN name, type, entityType, labelsOrTypes, properties",
+        {},
+    )
     session.execute_write.assert_not_called()
 
 
 def test_verify_required_schema_rejects_missing_constraint(client, driver):
     neo4j_client, _ = client
-    configure_transaction(driver, "execute_read", [{"name": "entity_id_unique"}])
+    configure_transaction(
+        driver,
+        "execute_read",
+        [
+            {
+                "name": "entity_id_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["Entity"],
+                "properties": ["id"],
+            }
+        ],
+    )
 
     with pytest.raises(Neo4jConfigurationError, match="missing"):
+        neo4j_client.verify_required_schema()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("type", "NODE_PROPERTY_EXISTENCE"),
+        ("labelsOrTypes", ["WrongLabel"]),
+        ("properties", ["wrong_property"]),
+    ],
+)
+def test_verify_required_schema_rejects_semantic_mismatch(client, driver, field, value):
+    neo4j_client, _ = client
+    rows = [
+        {
+            "name": "entity_id_unique",
+            "type": "UNIQUENESS",
+            "entityType": "NODE",
+            "labelsOrTypes": ["Entity"],
+            "properties": ["id"],
+        },
+        {
+            "name": "document_tenant_id_unique",
+            "type": "UNIQUENESS",
+            "entityType": "NODE",
+            "labelsOrTypes": ["Document"],
+            "properties": ["tenant_id", "id"],
+        },
+        {
+            "name": "quarantine_tenant_unique",
+            "type": "UNIQUENESS",
+            "entityType": "NODE",
+            "labelsOrTypes": ["QuarantineEntity"],
+            "properties": ["id", "tenant_id"],
+        },
+    ]
+    rows[0][field] = value
+    configure_transaction(driver, "execute_read", rows)
+
+    with pytest.raises(Neo4jConfigurationError, match="invalid"):
         neo4j_client.verify_required_schema()
 
 
