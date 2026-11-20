@@ -9,6 +9,14 @@ from pydantic import SecretStr
 
 from medtext2kg.config import Settings, get_settings
 
+REQUIRED_CONSTRAINT_NAMES = frozenset(
+    {
+        "entity_id_unique",
+        "document_tenant_id_unique",
+        "quarantine_tenant_unique",
+    }
+)
+
 
 class Neo4jConfigurationError(ValueError):
     """Neo4j credentials required for persistence are missing or invalid."""
@@ -66,6 +74,16 @@ class Neo4jClient:
         """Ask the driver to connect and verify the configured server is reachable."""
         self._ensure_open()
         self._driver.verify_connectivity()
+
+    def verify_required_schema(self) -> None:
+        """Verify required uniqueness constraints without changing the database."""
+        rows = self.execute_read("SHOW CONSTRAINTS YIELD name RETURN name")
+        present = {str(row.get("name")) for row in rows}
+        missing = sorted(REQUIRED_CONSTRAINT_NAMES - present)
+        if missing:
+            raise Neo4jConfigurationError(
+                "Required Neo4j schema constraints are missing: " + ", ".join(missing)
+            )
 
     def execute_read(
         self,

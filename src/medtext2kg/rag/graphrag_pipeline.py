@@ -85,8 +85,7 @@ class ClinicalGraphRAGPipeline:
                                 "MATCH (d:Document)-[r:MENTIONS]-(e) "
                                 "WHERE d.tenant_id = $tenant_id AND e.tenant_id = $tenant_id "
                                 "  AND NOT e:QuarantineEntity "
-                                "  AND (toLower(d.raw_text) CONTAINS toLower($concept) "
-                                "       OR toLower(coalesce(e.mention, e.canonical_name, e.name, "
+                                "  AND (toLower(coalesce(e.mention, e.canonical_name, e.name, "
                                 "e.concept_name, e.raw_mention, e.provenance_span, e.canonical_id, "
                                 "e.id, '')) CONTAINS toLower($concept)) "
                                 "RETURN d, r, e "
@@ -133,7 +132,7 @@ class ClinicalGraphRAGPipeline:
                         "e.concept_name, e.raw_mention, e.provenance_span, "
                         "e.canonical_id, e.id, '')) "
                         "CONTAINS toLower($concept)) "
-                        "RETURN DISTINCT d.id AS doc_id, d.raw_text AS text "
+                        "RETURN DISTINCT d.id AS doc_id "
                         "LIMIT 3"
                     )
                     doc_records = session.run(
@@ -150,24 +149,6 @@ class ClinicalGraphRAGPipeline:
                         doc_id = d_rec.get("doc_id")
                         if doc_id:
                             citations_set.add(f"Document:{doc_id}")
-                            # If no graph nodes found from Cypher, add Document as evidence node
-                            if not graph_nodes:
-                                d_node_id = str(doc_id)
-                                snippet = str(d_rec.get("text") or "")[:120]
-                                d_node = {
-                                    "id": d_node_id,
-                                    "name": f"Document {doc_id}",
-                                    "label": "Document",
-                                    "canonical_id": None,
-                                    "confidence_score": 0.0,
-                                    "provenance_offsets": None,
-                                    "properties": {
-                                        "id": doc_id,
-                                        "tenant_id": tenant_id,
-                                        "text_snippet": snippet,
-                                    },
-                                }
-                                graph_nodes[d_node_id] = d_node
             except Exception:
                 raise RuntimeError("Graph retrieval is unavailable") from None
 

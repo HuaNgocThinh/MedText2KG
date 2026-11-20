@@ -90,6 +90,24 @@ def test_schema_initialization_failure_closes_sink_and_fails_closed(monkeypatch,
     assert secret not in str(failure.value.detail)
 
 
+def test_readiness_rejects_connected_but_unvalidated_schema(client):
+    with (
+        patch("medtext2kg.api.main.Neo4jClient.from_settings") as neo_factory,
+        patch("medtext2kg.api.main.redis.Redis.from_url") as redis_factory,
+    ):
+        neo_client = MagicMock()
+        neo_client.verify_required_schema.side_effect = RuntimeError("missing constraint")
+        neo_factory.return_value.__enter__.return_value = neo_client
+        redis_factory.return_value.ping.return_value = True
+
+        response = client.get("/health/ready")
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    data = response.json()
+    assert data["status"] == "not_ready"
+    assert data["components"]["neo4j"]["schema_validated"] is False
+
+
 def test_pipeline_api_failure_does_not_expose_input_or_exception(
     client, auth_headers_researcher, monkeypatch, caplog
 ):

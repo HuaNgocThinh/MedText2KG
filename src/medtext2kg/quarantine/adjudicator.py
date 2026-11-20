@@ -7,6 +7,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from neo4j.exceptions import ConstraintError
+
 from medtext2kg.audit.audit_trail import AuditLogger
 from medtext2kg.common.status import (
     AdjudicationAction,
@@ -287,17 +289,22 @@ class QuarantineAdjudicator:
             ):
                 raise InvalidConceptCodeError(code)
             allowed = self.allowlist if clean_action != AdjudicationAction.REJECT else frozenset()
-            result = self.sink.write_transaction(
-                self._apply,
-                item_id=item_id,
-                tenant_id=tenant,
-                action=clean_action,
-                reviewer_id=reviewer_id,
-                code=code,
-                now=datetime.now(timezone.utc).isoformat(),
-                allowed=allowed,
-                details=details,
-            )
+            try:
+                result = self.sink.write_transaction(
+                    self._apply,
+                    item_id=item_id,
+                    tenant_id=tenant,
+                    action=clean_action,
+                    reviewer_id=reviewer_id,
+                    code=code,
+                    now=datetime.now(timezone.utc).isoformat(),
+                    allowed=allowed,
+                    details=details,
+                )
+            except ConstraintError as exc:
+                if clean_action == AdjudicationAction.APPROVE:
+                    raise IdentityConflictError(item_id) from exc
+                raise
         except AdjudicationError as exc:
             self.audit.log(
                 **context,

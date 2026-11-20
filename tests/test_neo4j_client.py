@@ -77,6 +77,32 @@ def test_driver_is_created_once_and_reused_for_all_operations(client, driver):
     assert neo4j_client.driver is driver
 
 
+def test_verify_required_schema_is_read_only_and_accepts_all_constraints(client, driver):
+    neo4j_client, _ = client
+    session, transaction = configure_transaction(
+        driver,
+        "execute_read",
+        [
+            {"name": "entity_id_unique"},
+            {"name": "document_tenant_id_unique"},
+            {"name": "quarantine_tenant_unique"},
+        ],
+    )
+
+    neo4j_client.verify_required_schema()
+
+    transaction.run.assert_called_once_with("SHOW CONSTRAINTS YIELD name RETURN name", {})
+    session.execute_write.assert_not_called()
+
+
+def test_verify_required_schema_rejects_missing_constraint(client, driver):
+    neo4j_client, _ = client
+    configure_transaction(driver, "execute_read", [{"name": "entity_id_unique"}])
+
+    with pytest.raises(Neo4jConfigurationError, match="missing"):
+        neo4j_client.verify_required_schema()
+
+
 def test_execute_write_uses_managed_write_transaction(client, driver):
     neo4j_client, _ = client
     write_session, write_transaction = configure_transaction(

@@ -305,10 +305,11 @@ class Neo4jSink:
                 "RETURN count(q) AS migrated"
             ),
         ]
-        with self._driver.session(**self._session_options()) as session:
+
+        def migrate(tx: ManagedTransaction) -> None:
             for query in migration_queries:
                 try:
-                    result = session.run(query).single()
+                    result = tx.run(query).single()
                     migrated = result["migrated"] if result else 0
                     if migrated > 0:
                         logger.info(
@@ -321,6 +322,17 @@ class Neo4jSink:
                         "Failed to complete the legacy tenant migration required before "
                         "schema initialization."
                     ) from exc
+
+        try:
+            with self._driver.session(**self._session_options()) as session:
+                session.execute_write(migrate)
+        except Neo4jSchemaError:
+            raise
+        except Exception as exc:
+            raise Neo4jSchemaError(
+                "Failed to complete the legacy tenant migration required before "
+                "schema initialization."
+            ) from exc
 
     def ingest_document(
         self,

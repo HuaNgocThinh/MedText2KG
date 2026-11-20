@@ -132,7 +132,8 @@ def test_upload_limits_and_duplicates(client, r5_live, monkeypatch):
     assert response.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
 
 
-def test_json_submit_enforces_configured_payload_limit(client, r5_live, monkeypatch):
+@pytest.mark.parametrize("route", ["/api/v1/batch/submit", "/api/v1/jobs/submit"])
+def test_json_submit_enforces_configured_payload_limit(client, r5_live, monkeypatch, route):
     from medtext2kg.config import Settings
 
     tenant, _, _, _ = r5_live
@@ -155,7 +156,7 @@ def test_json_submit_enforces_configured_payload_limit(client, r5_live, monkeypa
         lambda: Settings(batch_max_upload_bytes=len(body), demo_mode=True),
     )
     response = client.post(
-        "/api/v1/batch/submit",
+        route,
         headers={**headers(tenant), "Content-Type": "application/json"},
         content=body,
     )
@@ -167,7 +168,7 @@ def test_json_submit_enforces_configured_payload_limit(client, r5_live, monkeypa
         lambda: Settings(batch_max_upload_bytes=len(body) - 1, demo_mode=True),
     )
     response = client.post(
-        "/api/v1/batch/submit",
+        route,
         headers={**headers(tenant), "Content-Type": "application/json"},
         content=body,
     )

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from neo4j.exceptions import ConstraintError
 
 from medtext2kg.batch.batch_processor import BatchInputError, ClinicalBatchProcessor
 from medtext2kg.batch.job_store import BatchTelemetry
@@ -14,6 +15,7 @@ from medtext2kg.common.status import ErrorCode
 from medtext2kg.config import Settings
 from medtext2kg.graph.client import Neo4jConfigurationError
 from medtext2kg.graphir.models import GraphIRDocument, GraphNode
+from medtext2kg.quarantine.adjudicator import IdentityConflictError, QuarantineAdjudicator
 from medtext2kg.storage.neo4j_sink import Neo4jSchemaError, Neo4jSink, entity_identity
 
 
@@ -106,6 +108,77 @@ def test_required_schema_constraint_failure_fails_closed():
 
     with pytest.raises(Neo4jSchemaError, match="required Neo4j uniqueness constraint"):
         Neo4jSink(driver=FailingDriver()).init_constraints()
+
+
+def test_legacy_tenant_migration_runs_in_one_write_transaction():
+    class Result:
+        def __init__(self, migrated):
+            self.migrated = migrated
+
+        def single(self):
+            return {"migrated": self.migrated}
+
+    class Transaction:
+        def __init__(self):
+            self.calls = 0
+
+        def run(self, _query):
+            self.calls += 1
+            if self.calls == 2:
+                raise RuntimeError("synthetic later migration failure")
+            return Result(1)
+
+    class Session:
+        def __init__(self):
+            self.transaction = Transaction()
+            self.execute_write_calls = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute_write(self, work):
+            self.execute_write_calls += 1
+            return work(self.transaction)
+
+    class Driver:
+        def __init__(self):
+            self.session_instance = Session()
+
+        def session(self, **_kwargs):
+            return self.session_instance
+
+    driver = Driver()
+    with pytest.raises(Neo4jSchemaError, match="legacy tenant migration"):
+        Neo4jSink(driver=driver).migrate_legacy_tenant_data()
+    assert driver.session_instance.execute_write_calls == 1
+    assert driver.session_instance.transaction.calls == 2
+
+
+def test_late_approve_constraint_error_is_reported_as_identity_conflict():
+    class Sink:
+        def write_transaction(self, _work, **_kwargs):
+            raise ConstraintError("synthetic Entity uniqueness conflict")
+
+    class Audit:
+        def __init__(self):
+            self.events = []
+
+        def log(self, **event):
+            self.events.append(event)
+
+    audit = Audit()
+    with pytest.raises(IdentityConflictError):
+        QuarantineAdjudicator(Sink(), audit, allowlist=frozenset({"HAS_DISEASE"})).adjudicate(
+            item_id="tenant:shared",
+            action="APPROVE",
+            reviewer_id="reviewer",
+            tenant_id="tenant",
+        )
+    assert audit.events[0]["status"] == "DENIED"
+    assert audit.events[0]["details"]["error_code"] == "QUARANTINE_IDENTITY_CONFLICT"
 
 
 def test_direct_parser_enforces_upload_limit():

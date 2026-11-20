@@ -222,6 +222,39 @@ def test_live_graph_does_not_expose_pending_document_text_or_citation(r5_live):
     assert result["answer"] == "No clinical relationships were retrieved for this query."
 
 
+def test_mixed_status_document_withholds_pending_assertion_text(r5_live):
+    from medtext2kg.rag.graphrag_pipeline import ClinicalGraphRAGPipeline
+
+    tenant, sink, _, _ = r5_live
+    document_id = "mixed-status-document"
+    with sink.session() as session:
+        session.run(
+            "CREATE (d:Document {id: $document_id, tenant_id: $tenant, "
+            "raw_text: 'APPROVED ASSERTION A. PRIVATE PENDING ASSERTION B.'}), "
+            "(a:Entity:Disease {id: 'approved-a', tenant_id: $tenant, name: 'Approved A', "
+            "review_status: 'AUTO_APPROVED'}), "
+            "(b:QuarantineEntity:Disease {id: 'pending-b', tenant_id: $tenant, "
+            "name: 'Pending B', review_status: 'PENDING_REVIEW', quarantined: true}), "
+            "(d)-[:MENTIONS {tenant_id: $tenant, review_status: 'AUTO_APPROVED'}]->(a), "
+            "(d)-[:QUARANTINED_MENTIONS {tenant_id: $tenant, "
+            "review_status: 'PENDING_REVIEW'}]->(b)",
+            document_id=document_id,
+            tenant=tenant,
+        ).consume()
+
+    pipeline = ClinicalGraphRAGPipeline(driver=sink.driver)
+    approved_result = pipeline.query("Find documents mentioning Approved A", tenant_id=tenant)
+    assert "PRIVATE PENDING ASSERTION B" not in str(approved_result)
+    assert "Pending B" not in str(approved_result)
+    assert f"Document:{document_id}" in approved_result["citations"]
+
+    pending_result = pipeline.query("Find documents mentioning Pending B", tenant_id=tenant)
+    assert "PRIVATE PENDING ASSERTION B" not in str(pending_result)
+    assert "Pending B" not in str(pending_result)
+    assert f"Document:{document_id}" not in pending_result["citations"]
+    assert pending_result["evidence_graph"]["edges"] == []
+
+
 @pytest.mark.parametrize(
     "relation, status",
     [

@@ -17,6 +17,7 @@ from neo4j.exceptions import GqlError
 from pydantic import BaseModel
 
 from medtext2kg.api.models import ExtractRequest, ProcessRequest
+from medtext2kg.api.request_limits import BatchPayloadLimitMiddleware
 from medtext2kg.api.routes_batch import router as router_batch
 from medtext2kg.api.routes_quarantine import router as router_quarantine
 from medtext2kg.api.routes_rag import router as router_rag
@@ -169,6 +170,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    application.add_middleware(BatchPayloadLimitMiddleware)
 
     # Legacy Health check
     @application.get("/health", response_model=HealthResponse)
@@ -185,7 +187,7 @@ def create_app(
     # Kubernetes / Docker Readiness probe with actual connectivity checks
     @application.get("/health/ready")
     def health_ready(response: Response) -> dict[str, Any]:
-        """Readiness probe verifying actual connectivity to Neo4j and Redis."""
+        """Readiness probe verifying connectivity and required schema invariants."""
         settings = Settings()
         components: dict[str, dict[str, Any]] = {}
         is_ready = True
@@ -195,8 +197,10 @@ def create_app(
         try:
             with Neo4jClient.from_settings() as client:
                 client.verify_connectivity()
+                client.verify_required_schema()
             components["neo4j"] = {
                 "status": "ok",
+                "schema_validated": True,
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
             }
         except Exception:
@@ -204,6 +208,7 @@ def create_app(
             components["neo4j"] = {
                 "status": "error",
                 "error": "Service connectivity check failed.",
+                "schema_validated": False,
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
             }
 
