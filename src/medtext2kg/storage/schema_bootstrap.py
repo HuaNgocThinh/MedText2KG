@@ -53,15 +53,31 @@ class BootstrapPlan:
     missing_indexes: tuple[str, ...] = ()
     invalid_constraints: tuple[str, ...] = ()
     legacy_constraints: tuple[str, ...] = ()
+    incompatible_constraints: tuple[str, ...] = ()
     business_node_counts: dict[str, int] = field(default_factory=dict)
     can_apply: bool = False
 
     @property
+    def schema_ready(self) -> bool:
+        """Whether the complete expected contract is currently installed."""
+        return not (
+            self.missing_constraints
+            or self.missing_indexes
+            or self.invalid_constraints
+            or self.legacy_constraints
+            or self.incompatible_constraints
+        )
+
+    @property
     def ready(self) -> bool:
-        return not self.invalid_constraints and not self.legacy_constraints
+        """Backward-compatible alias for :attr:`schema_ready`."""
+        return self.schema_ready
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        payload["schema_ready"] = self.schema_ready
+        payload["schema_version_semantics"] = "expected_contract_version_not_persisted"
+        return payload
 
 
 class SchemaBootstrapper:
@@ -133,6 +149,7 @@ class SchemaBootstrapper:
 
         by_constraint = {str(row.get("name")): row for row in constraints}
         invalid_constraints: list[str] = []
+        incompatible_constraints: list[str] = []
         for name in REQUIRED_CONSTRAINTS:
             actual = by_constraint.get(name)
             if actual is None:
@@ -140,6 +157,13 @@ class SchemaBootstrapper:
             mismatches = required_constraint_mismatches(name, actual)
             if mismatches:
                 invalid_constraints.append(f"{name}: invalid {', '.join(mismatches)}")
+
+        for row in constraints:
+            if _is_legacy_document_identity_constraint(row):
+                name = str(row.get("name") or "<unnamed>")
+                incompatible_constraints.append(
+                    f"{name}: uniqueness on Document.id conflicts with tenant-scoped identity"
+                )
 
         legacy = (
             (LEGACY_DOCUMENT_CONSTRAINT,) if LEGACY_DOCUMENT_CONSTRAINT in by_constraint else ()
@@ -161,9 +185,11 @@ class SchemaBootstrapper:
             missing_indexes=tuple(name for name in expected_index_names if name not in by_index),
             invalid_constraints=tuple(invalid_constraints),
             legacy_constraints=legacy,
+            incompatible_constraints=tuple(incompatible_constraints),
             business_node_counts=business_counts,
             can_apply=not invalid_constraints
             and not legacy
+            and not incompatible_constraints
             and (business_counts["total"] == 0 or not self._has_missing_required(by_constraint)),
         )
 
@@ -178,6 +204,11 @@ class SchemaBootstrapper:
             raise SchemaBootstrapError(
                 "Legacy constraints require explicit migration: "
                 + ", ".join(plan.legacy_constraints)
+            )
+        if plan.incompatible_constraints:
+            raise SchemaBootstrapError(
+                "Semantically incompatible constraints require explicit migration: "
+                + "; ".join(plan.incompatible_constraints)
             )
         if plan.missing_constraints or plan.missing_indexes:
             missing = ", ".join((*plan.missing_constraints, *plan.missing_indexes))
@@ -194,6 +225,11 @@ class SchemaBootstrapper:
             raise SchemaBootstrapError(
                 "Legacy constraints require explicit migration: "
                 + ", ".join(plan.legacy_constraints)
+            )
+        if plan.incompatible_constraints:
+            raise SchemaBootstrapError(
+                "Semantically incompatible constraints require explicit migration: "
+                + "; ".join(plan.incompatible_constraints)
             )
         if plan.business_node_counts["total"] and plan.missing_constraints:
             raise SchemaBootstrapError(
@@ -239,3 +275,13 @@ class SchemaBootstrapper:
     @staticmethod
     def _index_name(statement: str) -> str:
         return statement.split("CREATE INDEX ", 1)[1].split(" IF NOT EXISTS", 1)[0]
+
+
+def _is_legacy_document_identity_constraint(row: dict[str, Any]) -> bool:
+    """Detect a legacy Document.id uniqueness constraint independent of its name."""
+    return (
+        str(row.get("type", "")).upper() == "UNIQUENESS"
+        and str(row.get("entityType", "")).upper() == "NODE"
+        and Neo4jClient._metadata_sequence(row.get("labelsOrTypes")) == ("Document",)
+        and Neo4jClient._metadata_sequence(row.get("properties")) == ("id",)
+    )

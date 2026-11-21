@@ -55,7 +55,12 @@ def main(argv: list[str] | None = None) -> int:
                 "result": plan.as_dict(),
             }
             print(json.dumps(payload, indent=2, sort_keys=True))
-            if plan.invalid_constraints or plan.legacy_constraints or not plan.can_apply:
+            if (
+                plan.invalid_constraints
+                or plan.legacy_constraints
+                or plan.incompatible_constraints
+                or not plan.can_apply
+            ):
                 return 2
             if args.apply and not plan.ready:
                 return 2

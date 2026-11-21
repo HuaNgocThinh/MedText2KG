@@ -38,6 +38,16 @@ CONSTRAINT_ROWS = [
     },
 ]
 
+INDEX_ROWS = [
+    {"name": name, "type": "RANGE", "entityType": "NODE"}
+    for name in (
+        "document_content_hash",
+        "entity_canonical_tenant",
+        "quarantine_tenant_status_created",
+        "document_tenant_idx",
+    )
+]
+
 
 class _Result:
     def __init__(self, rows=None):
@@ -98,6 +108,8 @@ def test_empty_database_plan_is_read_only_and_versioned():
 
     assert plan.schema_version == SCHEMA_VERSION
     assert plan.can_apply
+    assert not plan.schema_ready
+    assert not plan.ready
     assert plan.missing_constraints == tuple(row["name"] for row in CONSTRAINT_ROWS)
     assert plan.missing_indexes == tuple(
         statement.split("CREATE INDEX ", 1)[1].split(" IF NOT EXISTS", 1)[0]
@@ -132,6 +144,42 @@ def test_incompatible_constraint_fails_closed_without_writes():
         bootstrapper.apply()
 
     assert not any(query.startswith("CREATE ") for query in driver._bootstrap_state["queries"])
+
+
+def test_semantic_legacy_document_constraint_fails_closed_regardless_of_name():
+    legacy = {
+        "name": "old_document_identity_constraint",
+        "type": "UNIQUENESS",
+        "entityType": "NODE",
+        "labelsOrTypes": ["Document"],
+        "properties": ["id"],
+    }
+    driver = _driver(constraints=[legacy])
+    bootstrapper = SchemaBootstrapper(driver=driver)
+
+    plan = bootstrapper.inspect()
+    assert plan.incompatible_constraints == (
+        "old_document_identity_constraint: uniqueness on Document.id "
+        "conflicts with tenant-scoped identity",
+    )
+    assert not plan.can_apply
+    assert not plan.schema_ready
+    with pytest.raises(SchemaBootstrapError, match="Semantically incompatible"):
+        bootstrapper.apply()
+    assert not any(query.startswith("CREATE ") for query in driver._bootstrap_state["queries"])
+
+
+def test_complete_schema_is_ready_and_reports_expected_version_semantics():
+    driver = _driver(constraints=CONSTRAINT_ROWS, indexes=INDEX_ROWS)
+    plan = SchemaBootstrapper(driver=driver).inspect()
+
+    assert plan.can_apply
+    assert plan.schema_ready
+    assert plan.ready
+    payload = plan.as_dict()
+    assert payload["schema_version"] == SCHEMA_VERSION
+    assert payload["schema_ready"] is True
+    assert payload["schema_version_semantics"] == "expected_contract_version_not_persisted"
 
 
 def test_nonempty_database_with_missing_schema_is_not_migrated():

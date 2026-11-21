@@ -191,10 +191,13 @@ uv run python scripts/bootstrap_neo4j_schema.py --apply --json
 ```
 
 The apply operation is idempotent when the required constraints and indexes
-already exist. A missing or semantically incorrect constraint, legacy
-`document_id_unique` constraint, or non-empty database with missing required
-constraints fails closed. Existing legacy data must be migrated by a separately
-approved operation; this repository does not migrate it automatically.
+already exist. A missing or semantically incorrect constraint, including a
+legacy `Document.id` uniqueness constraint under an unexpected name, or a
+non-empty database with missing required constraints fails closed. Existing
+legacy data must be migrated by a separately approved operation; this
+repository does not migrate it automatically. The JSON plan reports
+`schema_ready` separately from `can_apply`; `schema_version` is the expected
+contract version (`r5-04-v1`), not a persisted migration record.
 
 The startup sequence is therefore:
 
@@ -203,19 +206,22 @@ Disposable Neo4j -> bootstrap_neo4j_schema.py --apply -> API startup
                    readiness (read-only verification) -> business requests
 ```
 
-For a reproducible isolated browser acceptance run, start disposable Neo4j
-and Redis on non-default ports and provide the password without putting it in
-the command history:
+For a reproducible isolated browser acceptance run, the runner provisions its
+own Neo4j and Redis containers with unique ownership labels, loopback-only
+published ports, and temporary `/data` storage. It refuses externally supplied
+service URLs, occupied ports, and pre-existing containers; it removes only
+containers whose ownership labels it verifies:
 
 ```bash
-export R5_E2E_NEO4J_PASSWORD='local-disposable-password'
 uv run bash scripts/run_r5_04_e2e_isolated.sh
 ```
 
-The runner uses Neo4j `17687`, Redis `16379`, FastAPI `18000`, and Next.js
-`13000` by default, rebuilds the frontend with the matching backend URL, sets
-`DEMO_MODE=true` (mock inference), disables unrelated server reuse, and stores
-the Playwright JSON report under `artifacts/r5-04-e2e/<commit-sha>/`.
+Optional `R5_E2E_NEO4J_PORT`, `R5_E2E_REDIS_PORT`, `R5_E2E_API_PORT`, and
+`R5_E2E_FRONTEND_PORT` overrides are checked for conflicts before any container
+is created. The runner rebuilds the frontend with the matching backend URL,
+sets `DEMO_MODE=true` (mock inference), disables Playwright server reuse, and
+stores a commit/dirty-worktree manifest plus the JSON report under
+`artifacts/r5-04-e2e/<commit-sha>/`.
 
 ## Teacher configuration
 

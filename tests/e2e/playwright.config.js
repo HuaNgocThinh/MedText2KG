@@ -8,6 +8,7 @@ const { defineConfig, devices } = require('@playwright/test');
 const apiURL = process.env.PLAYWRIGHT_API_URL || 'http://127.0.0.1:8000';
 const frontendURL = process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:3000';
 const reuseExistingServer = process.env.PLAYWRIGHT_REUSE_EXISTING_SERVER === 'true';
+const managedServers = process.env.PLAYWRIGHT_MANAGED_SERVERS !== 'false';
 let commitSHA = process.env.PLAYWRIGHT_COMMIT_SHA;
 if (!commitSHA) {
   try {
@@ -50,7 +51,7 @@ module.exports = defineConfig({
       },
     },
   ],
-  webServer: [
+  webServer: managedServers ? [
     {
       command: `uv run python -m uvicorn medtext2kg.api.main:app --port ${apiPort}`,
       cwd: ROOT_DIR,
@@ -59,16 +60,16 @@ module.exports = defineConfig({
         PYTHONPATH: path.join(ROOT_DIR, 'src'),
         DEMO_MODE: 'true',
       },
-      url: `${apiURL}/health/live`,
+      url: `${apiURL}/health/ready`,
       reuseExistingServer,
       timeout: 30000,
     },
     {
-      command: `npm run start -- -p ${frontendPort}`,
+      command: `npm run start -- --hostname 127.0.0.1 -p ${frontendPort}`,
       cwd: path.join(ROOT_DIR, 'frontend'),
       url: frontendURL,
       reuseExistingServer,
       timeout: 60000,
     },
-  ],
+  ] : undefined,
 });
