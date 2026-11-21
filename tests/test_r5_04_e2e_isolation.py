@@ -225,9 +225,74 @@ def test_owned_container_accepts_expected_image_reference_and_id(monkeypatch):
     )
 
 
+def test_cleanup_refuses_container_when_image_id_resolution_fails(monkeypatch):
+    monkeypatch.setattr(
+        runner,
+        "_docker_json",
+        lambda _args: {
+            "Name": "/runner-service",
+            "Image": "sha256:actual",
+            "Config": {
+                "Image": "neo4j:5.26-community",
+                "Labels": {runner.OWNER_LABEL: "owner", runner.ROLE_LABEL: "neo4j"},
+            },
+            "State": {"Running": False},
+            "HostConfig": {
+                "Tmpfs": {"/data": "rw"},
+                "Binds": [],
+                "PortBindings": {"7687/tcp": [{"HostIp": "127.0.0.1", "HostPort": "12345"}]},
+            },
+        },
+    )
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(runner, "_run", fake_run)
+    runner._cleanup_owned(
+        {
+            "container-id": (
+                "runner-service",
+                "neo4j",
+                12345,
+                7687,
+                "neo4j:5.26-community",
+                None,
+            )
+        },
+        "owner",
+    )
+
+    assert not any(args[:3] == ["docker", "rm", "--force"] for args in calls)
+
+
+def test_image_id_resolution_failure_is_fail_closed(monkeypatch):
+    monkeypatch.setattr(
+        runner,
+        "_run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=["docker", "image", "inspect"],
+            returncode=1,
+            stdout="",
+            stderr="image unavailable",
+        ),
+    )
+    with pytest.raises(IsolationError, match="could not resolve Docker image"):
+        runner._docker_image_id("neo4j:5.26-community")
+
+
 def test_runner_signal_handler_is_controlled_for_cleanup():
     with pytest.raises(RunnerInterrupted) as interruption:
         runner._signal_handler(15, None)
+    assert interruption.value.signal_number == 15
+
+
+def test_signal_is_deferred_until_container_registration_section_finishes():
+    with pytest.raises(RunnerInterrupted) as interruption:
+        with runner._defer_signals():
+            runner._signal_handler(15, None)
     assert interruption.value.signal_number == 15
 
 

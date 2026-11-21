@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -36,6 +37,27 @@ class RunnerInterrupted(RuntimeError):
     def __init__(self, signal_number: int) -> None:
         self.signal_number = signal_number
         super().__init__(f"runner interrupted by signal {signal_number}")
+
+
+_signal_defer_depth = 0
+_deferred_signal: int | None = None
+
+
+@contextmanager
+def _defer_signals():
+    """Defer controlled interruption while a created resource is registered."""
+    global _signal_defer_depth, _deferred_signal
+    if _signal_defer_depth == 0:
+        _deferred_signal = None
+    _signal_defer_depth += 1
+    try:
+        yield
+    finally:
+        _signal_defer_depth -= 1
+        if _signal_defer_depth == 0 and _deferred_signal is not None:
+            signal_number = _deferred_signal
+            _deferred_signal = None
+            raise RunnerInterrupted(signal_number)
 
 
 @dataclass(frozen=True)
@@ -370,16 +392,21 @@ def _cleanup_owned(
         image,
         image_id,
     ) in containers.items():
+        if image_id is None:
+            print(
+                f"refusing cleanup of unverified container {name} ({container_id}): "
+                "immutable image ID is unavailable",
+                file=sys.stderr,
+            )
+            continue
         try:
-            image_check = {"expected_image": image}
-            if image_id is not None:
-                image_check["expected_image_id"] = image_id
             _assert_owned_container(
                 container_id,
                 owner=owner,
                 role=role,
                 expected_name=name,
-                **image_check,
+                expected_image=image,
+                expected_image_id=image_id,
                 expected_host_port=host_port,
                 expected_container_port=container_port,
                 require_running=False,
@@ -467,6 +494,10 @@ def _wait_for_neo4j(
 
 
 def _signal_handler(signal_number: int, _frame: object) -> None:
+    global _deferred_signal
+    if _signal_defer_depth:
+        _deferred_signal = signal_number
+        return
     raise RunnerInterrupted(signal_number)
 
 
@@ -664,25 +695,25 @@ def main(argv: list[str] | None = None) -> int:
                 neo4j_env_file = Path(handle.name)
                 neo4j_env_file.chmod(0o600)
                 handle.write(f"NEO4J_AUTH=neo4j/{password}\n")
-            neo4j_id = _start_container(
-                name=neo4j_name,
-                role="neo4j",
-                owner=owner,
-                image=args.neo4j_image,
-                host_port=ports["neo4j"],
-                container_port=7687,
-                extra_args=["--env-file", str(neo4j_env_file), "--tmpfs", "/logs:rw,size=256m"],
-            )
-            containers[neo4j_id] = (
-                neo4j_name,
-                "neo4j",
-                ports["neo4j"],
-                7687,
-                args.neo4j_image,
-                None,
-            )
             neo4j_image_id = _docker_image_id(args.neo4j_image)
-            containers[neo4j_id] = (*containers[neo4j_id][:-1], neo4j_image_id)
+            with _defer_signals():
+                neo4j_id = _start_container(
+                    name=neo4j_name,
+                    role="neo4j",
+                    owner=owner,
+                    image=args.neo4j_image,
+                    host_port=ports["neo4j"],
+                    container_port=7687,
+                    extra_args=["--env-file", str(neo4j_env_file), "--tmpfs", "/logs:rw,size=256m"],
+                )
+                containers[neo4j_id] = (
+                    neo4j_name,
+                    "neo4j",
+                    ports["neo4j"],
+                    7687,
+                    args.neo4j_image,
+                    neo4j_image_id,
+                )
             _assert_owned_container(
                 neo4j_id,
                 owner=owner,
@@ -694,26 +725,26 @@ def main(argv: list[str] | None = None) -> int:
                 expected_container_port=7687,
                 require_running=False,
             )
-            redis_id = _start_container(
-                name=redis_name,
-                role="redis",
-                owner=owner,
-                image=args.redis_image,
-                host_port=ports["redis"],
-                container_port=6379,
-                extra_args=[],
-                command_args=["redis-server", "--save", "", "--appendonly", "no"],
-            )
-            containers[redis_id] = (
-                redis_name,
-                "redis",
-                ports["redis"],
-                6379,
-                args.redis_image,
-                None,
-            )
             redis_image_id = _docker_image_id(args.redis_image)
-            containers[redis_id] = (*containers[redis_id][:-1], redis_image_id)
+            with _defer_signals():
+                redis_id = _start_container(
+                    name=redis_name,
+                    role="redis",
+                    owner=owner,
+                    image=args.redis_image,
+                    host_port=ports["redis"],
+                    container_port=6379,
+                    extra_args=[],
+                    command_args=["redis-server", "--save", "", "--appendonly", "no"],
+                )
+                containers[redis_id] = (
+                    redis_name,
+                    "redis",
+                    ports["redis"],
+                    6379,
+                    args.redis_image,
+                    redis_image_id,
+                )
             _assert_owned_container(
                 redis_id,
                 owner=owner,

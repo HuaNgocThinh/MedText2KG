@@ -1,6 +1,6 @@
 // @ts-check
 const { test, expect } = require('./helpers/auth');
-const { switchRole } = require('./helpers/auth');
+const { isExpectedReadinessReloadAbort, switchRole } = require('./helpers/auth');
 
 test.describe('01 - Startup, Shell Navigation & App Router', () => {
   test('should load application root, redirect to /workbench, and render shell layout with RBAC controls', async ({ page }) => {
@@ -18,21 +18,17 @@ test.describe('01 - Startup, Shell Navigation & App Router', () => {
 
     const failedRequests = [];
     let roleReloadInProgress = false;
-    const switchRoleDuringNavigation = async (role) => {
-      roleReloadInProgress = true;
-      try {
-        await switchRole(page, role);
-      } finally {
-        roleReloadInProgress = false;
-      }
-    };
+    const switchRoleDuringNavigation = (role) => switchRole(page, role, {
+      onReloadStart: () => { roleReloadInProgress = true; },
+      onReloadEnd: () => { roleReloadInProgress = false; },
+    });
     page.on('requestfailed', (req) => {
       const failure = req.failure()?.errorText;
       // React Query aborts in-flight fetches when the old document is
-      // unmounted by the intentional role-switch reload.  Treat only these
-      // navigation-scoped GET cancellations as expected; all other request
-      // failures (including readiness failures outside reload) remain fatal.
-      if (roleReloadInProgress && req.method() === 'GET' && failure === 'net::ERR_ABORTED') {
+      // unmounted by the intentional role-switch reload. Treat only the
+      // readiness request cancellation as expected; all other request
+      // failures remain fatal.
+      if (isExpectedReadinessReloadAbort(req, failure, roleReloadInProgress)) {
         return;
       }
       failedRequests.push(`${req.method()} ${req.url()} (${failure})`);
@@ -78,6 +74,19 @@ test.describe('01 - Startup, Shell Navigation & App Router', () => {
     expect(failedRequests).toEqual([]);
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
+  });
+
+  test('only classifies readiness reload cancellation as expected', () => {
+    const request = (url) => ({ method: () => 'GET', url: () => url });
+    expect(isExpectedReadinessReloadAbort(
+      request('http://127.0.0.1/health/ready'), 'net::ERR_ABORTED', true,
+    )).toBe(true);
+    expect(isExpectedReadinessReloadAbort(
+      request('http://127.0.0.1/api/v1/graph/stats'), 'net::ERR_ABORTED', true,
+    )).toBe(false);
+    expect(isExpectedReadinessReloadAbort(
+      request('http://127.0.0.1/health/ready'), 'net::ERR_ABORTED', false,
+    )).toBe(false);
   });
 
   test('should navigate via Sidebar to all major clinical subsystems', async ({ page }) => {

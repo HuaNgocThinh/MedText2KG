@@ -65,7 +65,14 @@ finally:
   }, { auto: true }],
 });
 
-async function switchRole(page, role) {
+function isExpectedReadinessReloadAbort(request, errorText, reloadInProgress) {
+  if (!reloadInProgress || request.method() !== 'GET' || errorText !== 'net::ERR_ABORTED') {
+    return false;
+  }
+  return new URL(request.url()).pathname === '/health/ready';
+}
+
+async function switchRole(page, role, { onReloadStart, onReloadEnd } = {}) {
   const tenant = await page.evaluate(() => localStorage.getItem('medtext2kg_auth_tenant'));
   expect(tenant).toMatch(/^r5_e2e_/);
   const roles = {
@@ -80,7 +87,12 @@ async function switchRole(page, role) {
     localStorage.setItem('medtext2kg_auth_tenant', tenant);
     localStorage.removeItem('medtext2kg_logged_out');
   }, { auth, tenant });
-  await page.reload();
+  onReloadStart?.();
+  try {
+    await page.reload();
+  } finally {
+    onReloadEnd?.();
+  }
 }
 
-module.exports = { test, expect, switchRole };
+module.exports = { test, expect, switchRole, isExpectedReadinessReloadAbort };
