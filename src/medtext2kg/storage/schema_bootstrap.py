@@ -9,9 +9,11 @@ from neo4j import Driver
 
 from medtext2kg.graph.client import (
     REQUIRED_CONSTRAINTS,
+    SCHEMA_METADATA_INDEX_QUERY,
     SCHEMA_METADATA_QUERY,
     Neo4jClient,
     required_constraint_mismatches,
+    required_index_mismatches,
 )
 
 SCHEMA_VERSION = "r5-04-v1"
@@ -34,11 +36,6 @@ INDEX_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX document_tenant_idx IF NOT EXISTS FOR (d:Document) ON (d.tenant_id)",
 )
 
-SCHEMA_METADATA_INDEX_QUERY = (
-    "SHOW INDEXES YIELD name, type, entityType, labelsOrTypes, properties "
-    "RETURN name, type, entityType, labelsOrTypes, properties"
-)
-
 
 class SchemaBootstrapError(RuntimeError):
     """Schema inspection or explicit bootstrap failed closed."""
@@ -52,6 +49,7 @@ class BootstrapPlan:
     missing_constraints: tuple[str, ...] = ()
     missing_indexes: tuple[str, ...] = ()
     invalid_constraints: tuple[str, ...] = ()
+    invalid_indexes: tuple[str, ...] = ()
     legacy_constraints: tuple[str, ...] = ()
     incompatible_constraints: tuple[str, ...] = ()
     business_node_counts: dict[str, int] = field(default_factory=dict)
@@ -64,6 +62,7 @@ class BootstrapPlan:
             self.missing_constraints
             or self.missing_indexes
             or self.invalid_constraints
+            or self.invalid_indexes
             or self.legacy_constraints
             or self.incompatible_constraints
         )
@@ -170,6 +169,14 @@ class SchemaBootstrapper:
         )
         by_index = {str(row.get("name")): row for row in indexes}
         expected_index_names = tuple(self._index_name(statement) for statement in INDEX_STATEMENTS)
+        invalid_indexes: list[str] = []
+        for name in expected_index_names:
+            actual = by_index.get(name)
+            if actual is None:
+                continue
+            mismatches = required_index_mismatches(name, actual)
+            if mismatches:
+                invalid_indexes.append(f"{name}: invalid {', '.join(mismatches)}")
         count_row = counts[0] if counts else {}
         business_counts = {
             "total": int(count_row.get("total", 0) or 0),
@@ -184,10 +191,12 @@ class SchemaBootstrapper:
             ),
             missing_indexes=tuple(name for name in expected_index_names if name not in by_index),
             invalid_constraints=tuple(invalid_constraints),
+            invalid_indexes=tuple(invalid_indexes),
             legacy_constraints=legacy,
             incompatible_constraints=tuple(incompatible_constraints),
             business_node_counts=business_counts,
             can_apply=not invalid_constraints
+            and not invalid_indexes
             and not legacy
             and not incompatible_constraints
             and (business_counts["total"] == 0 or not self._has_missing_required(by_constraint)),
@@ -199,6 +208,10 @@ class SchemaBootstrapper:
         if plan.invalid_constraints:
             raise SchemaBootstrapError(
                 "Invalid required constraints: " + "; ".join(plan.invalid_constraints)
+            )
+        if plan.invalid_indexes:
+            raise SchemaBootstrapError(
+                "Invalid required indexes: " + "; ".join(plan.invalid_indexes)
             )
         if plan.legacy_constraints:
             raise SchemaBootstrapError(
@@ -220,6 +233,10 @@ class SchemaBootstrapper:
         if plan.invalid_constraints:
             raise SchemaBootstrapError(
                 "Invalid required constraints: " + "; ".join(plan.invalid_constraints)
+            )
+        if plan.invalid_indexes:
+            raise SchemaBootstrapError(
+                "Invalid required indexes: " + "; ".join(plan.invalid_indexes)
             )
         if plan.legacy_constraints:
             raise SchemaBootstrapError(

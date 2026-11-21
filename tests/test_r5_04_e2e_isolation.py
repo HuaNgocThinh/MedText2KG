@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import socket
 import subprocess
 import sys
@@ -11,12 +12,19 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
+import r5_04_e2e_runner as runner  # noqa: E402
 from r5_04_e2e_runner import (  # noqa: E402
+    DockerDaemon,
     IsolationError,
+    RunnerInterrupted,
     _assert_name_free,
+    _assert_owned_container,
+    _source_manifest_hash,
+    _validate_docker_endpoint,
     assert_port_available,
     choose_available_port,
     parse_loopback_endpoint,
+    resolve_docker_daemon,
     validate_external_endpoint_overrides,
 )
 
@@ -68,3 +76,117 @@ def test_runner_refuses_preexisting_container(monkeypatch):
     monkeypatch.setattr("r5_04_e2e_runner._run", fake_run)
     with pytest.raises(IsolationError, match="pre-existing container"):
         _assert_name_free("shared-neo4j")
+
+
+def test_docker_endpoint_accepts_local_unix_socket_and_rejects_remote_transports():
+    daemon = _validate_docker_endpoint(
+        "unix:///Users/test/.docker/run/docker.sock",
+        context="desktop-linux",
+        source="docker_context",
+    )
+    assert daemon == DockerDaemon(
+        context="desktop-linux",
+        endpoint="unix:///Users/test/.docker/run/docker.sock",
+        source="docker_context",
+    )
+    for endpoint in ("tcp://127.0.0.1:2375", "ssh://user@example.com"):
+        with pytest.raises(IsolationError, match="non-local"):
+            _validate_docker_endpoint(endpoint, context="remote", source="docker_context")
+
+
+def test_docker_host_local_unix_override_is_accepted():
+    daemon = resolve_docker_daemon({"DOCKER_HOST": "unix:///var/run/docker.sock"})
+    assert daemon.context == "<DOCKER_HOST>"
+    assert daemon.endpoint == "unix:///var/run/docker.sock"
+
+
+def test_docker_context_resolution_rejects_remote_context(monkeypatch):
+    def fake_run(args, **_kwargs):
+        if args[-2:] == ["context", "show"]:
+            return subprocess.CompletedProcess(args, 0, stdout="remote\n", stderr="")
+        return subprocess.CompletedProcess(
+            args,
+            0,
+            stdout=json.dumps([{"Endpoints": {"docker": {"Host": "ssh://user@example.com"}}}]),
+            stderr="",
+        )
+
+    monkeypatch.setattr(runner, "_run", fake_run)
+    with pytest.raises(IsolationError, match="non-local"):
+        resolve_docker_daemon({})
+
+
+def test_docker_host_remote_override_is_rejected_without_daemon_access():
+    with pytest.raises(IsolationError, match="non-local"):
+        resolve_docker_daemon({"DOCKER_HOST": "tcp://docker.example.test:2376"})
+
+
+def test_owned_container_requires_expected_loopback_port_binding(monkeypatch):
+    monkeypatch.setattr(
+        runner,
+        "_docker_json",
+        lambda _args: {
+            "Name": "/runner-neo4j",
+            "Config": {"Labels": {runner.OWNER_LABEL: "owner", runner.ROLE_LABEL: "neo4j"}},
+            "State": {"Running": True},
+            "HostConfig": {
+                "Tmpfs": {"/data": "rw"},
+                "Binds": [],
+                "PortBindings": {"7687/tcp": [{"HostIp": "127.0.0.1", "HostPort": "12345"}]},
+            },
+        },
+    )
+    _assert_owned_container(
+        "container-id",
+        owner="owner",
+        role="neo4j",
+        expected_name="runner-neo4j",
+        expected_host_port=12345,
+        expected_container_port=7687,
+    )
+    with pytest.raises(IsolationError, match="port binding"):
+        _assert_owned_container(
+            "container-id",
+            owner="owner",
+            role="neo4j",
+            expected_name="runner-neo4j",
+            expected_host_port=12346,
+            expected_container_port=7687,
+        )
+
+
+def test_runner_signal_handler_is_controlled_for_cleanup():
+    with pytest.raises(RunnerInterrupted) as interruption:
+        runner._signal_handler(15, None)
+    assert interruption.value.signal_number == 15
+
+
+def test_source_manifest_hash_changes_for_backend_frontend_and_e2e_files(tmp_path):
+    paths = ["src/service.py", "frontend/src/app.ts", "tests/e2e/spec.js"]
+    for path in paths:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("initial\n", encoding="utf-8")
+
+    original = _source_manifest_hash(tmp_path, paths)
+    for path in paths:
+        target = tmp_path / path
+        target.write_text("changed\n", encoding="utf-8")
+        assert _source_manifest_hash(tmp_path, paths) != original
+        target.write_text("initial\n", encoding="utf-8")
+
+
+def test_source_manifest_does_not_include_environment_secrets(tmp_path):
+    source = tmp_path / "src" / "service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("safe\n", encoding="utf-8")
+    secret = tmp_path / ".env"
+    secret.write_text("NEO4J_PASSWORD=do-not-hash\n", encoding="utf-8")
+
+    discovered = runner._discover_test_relevant_paths(tmp_path)
+    safe_hash = _source_manifest_hash(tmp_path, ["src/service.py", ".env"])
+    secret.write_text("NEO4J_PASSWORD=changed-secret\n", encoding="utf-8")
+
+    assert "src/service.py" in discovered
+    assert ".env" not in discovered
+    assert _source_manifest_hash(tmp_path, ["src/service.py", ".env"]) == safe_hash

@@ -57,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(payload, indent=2, sort_keys=True))
             if (
                 plan.invalid_constraints
+                or plan.invalid_indexes
                 or plan.legacy_constraints
                 or plan.incompatible_constraints
                 or not plan.can_apply

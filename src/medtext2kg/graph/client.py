@@ -21,6 +21,16 @@ class RequiredConstraint:
     properties: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class RequiredIndex:
+    """Read-only schema contract checked for required performance indexes."""
+
+    index_type: str
+    entity_type: str
+    labels_or_types: tuple[str, ...]
+    properties: tuple[str, ...]
+
+
 REQUIRED_CONSTRAINTS = {
     "entity_id_unique": RequiredConstraint(
         constraint_type="UNIQUENESS",
@@ -42,9 +52,40 @@ REQUIRED_CONSTRAINTS = {
     ),
 }
 REQUIRED_CONSTRAINT_NAMES = frozenset(REQUIRED_CONSTRAINTS)
+REQUIRED_INDEXES = {
+    "document_content_hash": RequiredIndex(
+        index_type="RANGE",
+        entity_type="NODE",
+        labels_or_types=("Document",),
+        properties=("content_sha256",),
+    ),
+    "entity_canonical_tenant": RequiredIndex(
+        index_type="RANGE",
+        entity_type="NODE",
+        labels_or_types=("Entity",),
+        properties=("canonical_id", "tenant_id"),
+    ),
+    "quarantine_tenant_status_created": RequiredIndex(
+        index_type="RANGE",
+        entity_type="NODE",
+        labels_or_types=("QuarantineEntity",),
+        properties=("tenant_id", "review_status", "created_at"),
+    ),
+    "document_tenant_idx": RequiredIndex(
+        index_type="RANGE",
+        entity_type="NODE",
+        labels_or_types=("Document",),
+        properties=("tenant_id",),
+    ),
+}
+REQUIRED_INDEX_NAMES = frozenset(REQUIRED_INDEXES)
 
 SCHEMA_METADATA_QUERY = (
     "SHOW CONSTRAINTS YIELD name, type, entityType, labelsOrTypes, properties "
+    "RETURN name, type, entityType, labelsOrTypes, properties"
+)
+SCHEMA_METADATA_INDEX_QUERY = (
+    "SHOW INDEXES YIELD name, type, entityType, labelsOrTypes, properties "
     "RETURN name, type, entityType, labelsOrTypes, properties"
 )
 
@@ -106,17 +147,24 @@ class Neo4jClient:
         self._ensure_open()
         self._driver.verify_connectivity()
 
-    def verify_required_schema(self) -> None:
-        """Verify required uniqueness constraints without changing the database."""
+    def verify_required_schema(self, *, include_indexes: bool = False) -> None:
+        """Verify required schema metadata without changing the database."""
         rows = self.execute_read(SCHEMA_METADATA_QUERY)
         validate_required_schema_rows(rows)
+        if include_indexes:
+            index_rows = self.execute_read(SCHEMA_METADATA_INDEX_QUERY)
+            validate_required_index_rows(index_rows)
 
-    def verify_required_schema_on_driver(self) -> None:
-        """Verify the required schema using this client's already-open driver."""
+    def verify_required_schema_on_driver(self, *, include_indexes: bool = False) -> None:
+        """Verify schema using this client's already-open driver."""
         self._ensure_open()
         with self._driver.session(**self._session_options()) as session:
             rows = [record.data() for record in session.run(SCHEMA_METADATA_QUERY)]
         validate_required_schema_rows(rows)
+        if include_indexes:
+            with self._driver.session(**self._session_options()) as session:
+                index_rows = [record.data() for record in session.run(SCHEMA_METADATA_INDEX_QUERY)]
+            validate_required_index_rows(index_rows)
 
     @staticmethod
     def _metadata_sequence(value: Any) -> tuple[str, ...]:
@@ -208,6 +256,39 @@ def required_constraint_mismatches(name: str, actual: Mapping[str, Any]) -> tupl
     expected = REQUIRED_CONSTRAINTS[name]
     mismatches: list[str] = []
     if str(actual.get("type", "")).upper() != expected.constraint_type:
+        mismatches.append("type")
+    if str(actual.get("entityType", "")).upper() != expected.entity_type:
+        mismatches.append("entityType")
+    if Neo4jClient._metadata_sequence(actual.get("labelsOrTypes")) != expected.labels_or_types:
+        mismatches.append("labelsOrTypes")
+    if Neo4jClient._metadata_sequence(actual.get("properties")) != expected.properties:
+        mismatches.append("properties")
+    return tuple(mismatches)
+
+
+def validate_required_index_rows(rows: list[Mapping[str, Any]]) -> None:
+    """Validate required index metadata without performing writes."""
+    by_name = {str(row.get("name")): row for row in rows if row.get("name") is not None}
+    problems: list[str] = []
+    for name in REQUIRED_INDEXES:
+        actual = by_name.get(name)
+        if actual is None:
+            problems.append(f"{name}: missing")
+            continue
+        mismatches = required_index_mismatches(name, actual)
+        if mismatches:
+            problems.append(f"{name}: invalid {', '.join(mismatches)}")
+    if problems:
+        raise Neo4jConfigurationError(
+            "Required Neo4j schema indexes are invalid: " + "; ".join(problems)
+        )
+
+
+def required_index_mismatches(name: str, actual: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return semantic mismatches for one named required index."""
+    expected = REQUIRED_INDEXES[name]
+    mismatches: list[str] = []
+    if str(actual.get("type", "")).upper() != expected.index_type:
         mismatches.append("type")
     if str(actual.get("entityType", "")).upper() != expected.entity_type:
         mismatches.append("entityType")

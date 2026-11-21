@@ -127,6 +127,7 @@ def test_readiness_rejects_connected_but_unvalidated_schema(client):
 
         response = client.get("/health/ready")
 
+    neo_client.verify_required_schema.assert_called_once_with(include_indexes=True)
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     data = response.json()
     assert data["status"] == "not_ready"

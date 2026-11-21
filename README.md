@@ -196,8 +196,11 @@ legacy `Document.id` uniqueness constraint under an unexpected name, or a
 non-empty database with missing required constraints fails closed. Existing
 legacy data must be migrated by a separately approved operation; this
 repository does not migrate it automatically. The JSON plan reports
-`schema_ready` separately from `can_apply`; `schema_version` is the expected
-contract version (`r5-04-v1`), not a persisted migration record.
+`schema_ready` separately from `can_apply`; it includes semantic validation of
+the required uniqueness constraints and performance indexes. `/health/ready`
+uses the same read-only contract, so missing or incompatible indexes are not
+reported as operationally ready. `schema_version` is the expected contract
+version (`r5-04-v1`), not a persisted migration record.
 
 The startup sequence is therefore:
 
@@ -215,6 +218,12 @@ containers whose ownership labels it verifies:
 ```bash
 uv run bash scripts/run_r5_04_e2e_isolated.sh
 ```
+
+Before provisioning, the runner resolves the effective Docker context and
+rejects `DOCKER_HOST`/contexts that resolve to TCP, SSH, or other remote
+endpoints. The manifest records the accepted local Unix-socket context and the
+dirty-worktree source hash used for the run. Credentials, `.env` files,
+checkpoints, and generated artifacts are excluded from that hash.
 
 Optional `R5_E2E_NEO4J_PORT`, `R5_E2E_REDIS_PORT`, `R5_E2E_API_PORT`, and
 `R5_E2E_FRONTEND_PORT` overrides are checked for conflicts before any container

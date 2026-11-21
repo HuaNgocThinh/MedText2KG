@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from medtext2kg.graph.client import REQUIRED_INDEXES
 from medtext2kg.storage.schema_bootstrap import (
     CONSTRAINT_STATEMENTS,
     INDEX_STATEMENTS,
@@ -39,13 +40,14 @@ CONSTRAINT_ROWS = [
 ]
 
 INDEX_ROWS = [
-    {"name": name, "type": "RANGE", "entityType": "NODE"}
-    for name in (
-        "document_content_hash",
-        "entity_canonical_tenant",
-        "quarantine_tenant_status_created",
-        "document_tenant_idx",
-    )
+    {
+        "name": name,
+        "type": expected.index_type,
+        "entityType": expected.entity_type,
+        "labelsOrTypes": list(expected.labels_or_types),
+        "properties": list(expected.properties),
+    }
+    for name, expected in REQUIRED_INDEXES.items()
 ]
 
 
@@ -85,7 +87,16 @@ class _Session:
             )
         if query.startswith("CREATE INDEX"):
             name = query.split("CREATE INDEX ", 1)[1].split(" IF NOT EXISTS", 1)[0]
-            self.state["indexes"].append({"name": name, "type": "RANGE", "entityType": "NODE"})
+            expected = REQUIRED_INDEXES[name]
+            self.state["indexes"].append(
+                {
+                    "name": name,
+                    "type": expected.index_type,
+                    "entityType": expected.entity_type,
+                    "labelsOrTypes": list(expected.labels_or_types),
+                    "properties": list(expected.properties),
+                }
+            )
         return _Result()
 
 
@@ -180,6 +191,31 @@ def test_complete_schema_is_ready_and_reports_expected_version_semantics():
     assert payload["schema_version"] == SCHEMA_VERSION
     assert payload["schema_ready"] is True
     assert payload["schema_version_semantics"] == "expected_contract_version_not_persisted"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("type", "TEXT"),
+        ("entityType", "RELATIONSHIP"),
+        ("labelsOrTypes", ["WrongLabel"]),
+        ("properties", ["wrong_property"]),
+    ],
+)
+def test_invalid_index_definition_is_not_schema_ready_or_replaced(field, value):
+    bad_indexes = [dict(row) for row in INDEX_ROWS]
+    bad_indexes[0][field] = value
+    driver = _driver(constraints=CONSTRAINT_ROWS, indexes=bad_indexes)
+    bootstrapper = SchemaBootstrapper(driver=driver)
+
+    plan = bootstrapper.inspect()
+
+    assert plan.invalid_indexes == (f"document_content_hash: invalid {field}",)
+    assert not plan.schema_ready
+    assert not plan.can_apply
+    with pytest.raises(SchemaBootstrapError, match="Invalid required indexes"):
+        bootstrapper.apply()
+    assert not any(query.startswith("CREATE ") for query in driver._bootstrap_state["queries"])
 
 
 def test_nonempty_database_with_missing_schema_is_not_migrated():

@@ -198,7 +198,7 @@ def create_app(
         try:
             with Neo4jClient.from_settings() as client:
                 client.verify_connectivity()
-                client.verify_required_schema()
+                client.verify_required_schema(include_indexes=True)
             components["neo4j"] = {
                 "status": "ok",
                 "schema_validated": True,

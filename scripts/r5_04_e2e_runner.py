@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -27,6 +28,23 @@ RUNNER_VERSION = "r5-04-isolated-v2"
 
 class IsolationError(RuntimeError):
     """Raised when the runner cannot prove local service isolation."""
+
+
+class RunnerInterrupted(RuntimeError):
+    """Raised by the controlled signal handler so cleanup still runs."""
+
+    def __init__(self, signal_number: int) -> None:
+        self.signal_number = signal_number
+        super().__init__(f"runner interrupted by signal {signal_number}")
+
+
+@dataclass(frozen=True)
+class DockerDaemon:
+    """Resolved Docker daemon endpoint after local-only validation."""
+
+    context: str
+    endpoint: str
+    source: str
 
 
 @dataclass(frozen=True)
@@ -142,6 +160,81 @@ def _run(
     )
 
 
+def _validate_docker_endpoint(endpoint: str, *, context: str, source: str) -> DockerDaemon:
+    """Allow only local Unix-socket Docker endpoints."""
+    try:
+        parsed = urlsplit(endpoint)
+    except ValueError as exc:
+        raise IsolationError("Docker endpoint is malformed") from exc
+    if parsed.scheme != "unix" or parsed.netloc or not parsed.path:
+        raise IsolationError(
+            f"Docker context {context!r} resolves to a non-local endpoint; "
+            "only Unix-socket Docker endpoints are allowed"
+        )
+    return DockerDaemon(context=context, endpoint=endpoint, source=source)
+
+
+def _context_endpoint(environment: dict[str, str], context: str) -> DockerDaemon:
+    result = _run(
+        ["docker", "context", "inspect", context],
+        env=environment,
+        capture_output=True,
+    )
+    try:
+        rows = json.loads(result.stdout)
+        endpoint = rows[0]["Endpoints"]["docker"]["Host"]
+    except (IndexError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise IsolationError(f"could not resolve Docker context {context!r}") from exc
+    return _validate_docker_endpoint(str(endpoint), context=context, source="docker_context")
+
+
+def resolve_docker_daemon(environment: dict[str, str]) -> DockerDaemon:
+    """Resolve Docker's effective context/host and reject remote daemons."""
+    context_override = environment.get("DOCKER_CONTEXT")
+    host_override = environment.get("DOCKER_HOST")
+
+    if context_override:
+        context_info = _context_endpoint(environment, context_override)
+        if host_override:
+            # Docker contexts take precedence over DOCKER_HOST. Validate both
+            # values so a hidden remote override can never be accepted.
+            host_info = _validate_docker_endpoint(
+                host_override,
+                context=context_override,
+                source="DOCKER_HOST",
+            )
+            if host_info.endpoint != context_info.endpoint:
+                raise IsolationError(
+                    "DOCKER_HOST and DOCKER_CONTEXT resolve to different Docker endpoints"
+                )
+        return context_info
+
+    if host_override:
+        return _validate_docker_endpoint(
+            host_override,
+            context="<DOCKER_HOST>",
+            source="DOCKER_HOST",
+        )
+
+    result = _run(["docker", "context", "show"], env=environment, capture_output=True)
+    context = result.stdout.strip()
+    if not context:
+        raise IsolationError("Docker did not report an active context")
+    return _context_endpoint(environment, context)
+
+
+def _assert_docker_available(environment: dict[str, str] | None = None) -> DockerDaemon:
+    environment = environment or dict(os.environ)
+    if shutil.which("docker") is None:
+        raise IsolationError("docker executable is required for isolated E2E")
+    daemon = resolve_docker_daemon(environment)
+    try:
+        _run(["docker", "info"], env=environment, capture_output=True)
+    except subprocess.CalledProcessError as exc:
+        raise IsolationError("Docker daemon is unavailable") from exc
+    return daemon
+
+
 def _docker_json(args: list[str]) -> dict[str, object]:
     result = _run(["docker", "inspect", *args], capture_output=True)
     try:
@@ -149,15 +242,6 @@ def _docker_json(args: list[str]) -> dict[str, object]:
         return rows[0]
     except (IndexError, json.JSONDecodeError) as exc:
         raise IsolationError("docker inspect returned invalid metadata") from exc
-
-
-def _assert_docker_available() -> None:
-    if shutil.which("docker") is None:
-        raise IsolationError("docker executable is required for isolated E2E")
-    try:
-        _run(["docker", "info"], capture_output=True)
-    except subprocess.CalledProcessError as exc:
-        raise IsolationError("docker daemon is unavailable") from exc
 
 
 def _assert_name_free(name: str) -> None:
@@ -171,6 +255,9 @@ def _assert_owned_container(
     *,
     owner: str,
     role: str,
+    expected_name: str | None = None,
+    expected_host_port: int | None = None,
+    expected_container_port: int | None = None,
     require_running: bool = True,
 ) -> dict[str, object]:
     metadata = _docker_json([container_id])
@@ -178,12 +265,30 @@ def _assert_owned_container(
     labels = config.get("Labels") or {}
     if labels.get(OWNER_LABEL) != owner or labels.get(ROLE_LABEL) != role:
         raise IsolationError(f"container {container_id} is not owned by this runner")
+    if expected_name is not None and str(metadata.get("Name", "")).lstrip("/") != expected_name:
+        raise IsolationError(f"container {container_id} has an unexpected identity")
     state = metadata.get("State") or {}
     if require_running and not state.get("Running"):
         raise IsolationError(f"owned {role} container is not running")
-    tmpfs = (metadata.get("HostConfig") or {}).get("Tmpfs") or {}
+    host_config = metadata.get("HostConfig") or {}
+    tmpfs = host_config.get("Tmpfs") or {}
     if "/data" not in tmpfs:
         raise IsolationError(f"owned {role} container lacks temporary /data storage")
+    if host_config.get("Binds"):
+        raise IsolationError(f"owned {role} container has non-temporary storage bindings")
+    if (expected_host_port is None) != (expected_container_port is None):
+        raise IsolationError("expected Docker port binding must specify both ports")
+    if expected_host_port is not None and expected_container_port is not None:
+        port_key = f"{expected_container_port}/tcp"
+        bindings = host_config.get("PortBindings") or {}
+        entries = bindings.get(port_key) or []
+        if len(entries) != 1:
+            raise IsolationError(f"owned {role} container has an unexpected port binding")
+        binding = entries[0] or {}
+        if binding.get("HostIp") != "127.0.0.1" or str(binding.get("HostPort")) != str(
+            expected_host_port
+        ):
+            raise IsolationError(f"owned {role} container has an unexpected port binding")
     return metadata
 
 
@@ -230,10 +335,18 @@ def _start_container(
     return container_id
 
 
-def _cleanup_owned(containers: dict[str, tuple[str, str]], owner: str) -> None:
-    for container_id, (name, role) in containers.items():
+def _cleanup_owned(containers: dict[str, tuple[str, str, int, int]], owner: str) -> None:
+    for container_id, (name, role, host_port, container_port) in containers.items():
         try:
-            _assert_owned_container(container_id, owner=owner, role=role, require_running=False)
+            _assert_owned_container(
+                container_id,
+                owner=owner,
+                role=role,
+                expected_name=name,
+                expected_host_port=host_port,
+                expected_container_port=container_port,
+                require_running=False,
+            )
         except (IsolationError, subprocess.CalledProcessError):
             print(
                 f"refusing cleanup of unverified container {name} ({container_id})", file=sys.stderr
@@ -242,11 +355,25 @@ def _cleanup_owned(containers: dict[str, tuple[str, str]], owner: str) -> None:
         _run(["docker", "rm", "--force", container_id], check=False, capture_output=True)
 
 
-def _wait_for_redis(container_id: str, *, owner: str, role: str) -> None:
+def _wait_for_redis(
+    container_id: str,
+    *,
+    owner: str,
+    role: str,
+    expected_name: str,
+    host_port: int,
+    container_port: int,
+) -> None:
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         metadata = _assert_owned_container(
-            container_id, owner=owner, role=role, require_running=False
+            container_id,
+            owner=owner,
+            role=role,
+            expected_name=expected_name,
+            expected_host_port=host_port,
+            expected_container_port=container_port,
+            require_running=False,
         )
         if not (metadata.get("State") or {}).get("Running"):
             if (metadata.get("State") or {}).get("Status") == "exited":
@@ -264,11 +391,26 @@ def _wait_for_redis(container_id: str, *, owner: str, role: str) -> None:
     raise IsolationError("disposable Redis did not become ready")
 
 
-def _wait_for_neo4j(env: dict[str, str], *, owner: str, role: str, container_id: str) -> None:
+def _wait_for_neo4j(
+    env: dict[str, str],
+    *,
+    owner: str,
+    role: str,
+    container_id: str,
+    expected_name: str,
+    host_port: int,
+    container_port: int,
+) -> None:
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         metadata = _assert_owned_container(
-            container_id, owner=owner, role=role, require_running=False
+            container_id,
+            owner=owner,
+            role=role,
+            expected_name=expected_name,
+            expected_host_port=host_port,
+            expected_container_port=container_port,
+            require_running=False,
         )
         if not (metadata.get("State") or {}).get("Running"):
             if (metadata.get("State") or {}).get("Status") == "exited":
@@ -287,22 +429,136 @@ def _wait_for_neo4j(env: dict[str, str], *, owner: str, role: str, container_id:
     raise IsolationError("disposable Neo4j did not become ready")
 
 
-def _git_metadata(relevant_paths: list[str]) -> dict[str, object]:
+def _signal_handler(signal_number: int, _frame: object) -> None:
+    raise RunnerInterrupted(signal_number)
+
+
+def _install_signal_handlers() -> dict[int, signal.Handlers]:
+    previous: dict[int, signal.Handlers] = {}
+    for signal_number in (signal.SIGINT, signal.SIGTERM):
+        previous[signal_number] = signal.getsignal(signal_number)
+        signal.signal(signal_number, _signal_handler)
+    return previous
+
+
+def _restore_signal_handlers(previous: dict[int, signal.Handlers]) -> None:
+    for signal_number, handler in previous.items():
+        signal.signal(signal_number, handler)
+
+
+def _source_manifest_hash(root: Path, relevant_paths: list[str]) -> str:
+    manifest_hash = hashlib.sha256()
+    for relative_path in sorted(set(relevant_paths)):
+        relative = Path(relative_path)
+        if _manifest_path_excluded(relative):
+            continue
+        path = root / relative
+        if path.is_file():
+            manifest_hash.update(relative.as_posix().encode())
+            manifest_hash.update(path.read_bytes())
+    return manifest_hash.hexdigest()
+
+
+_MANIFEST_EXCLUDED_PARTS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "__pycache__",
+        ".next",
+        "node_modules",
+        "test-results",
+        "artifacts",
+        "data",
+        "checkpoints",
+        "models",
+    }
+)
+_MANIFEST_EXCLUDED_NAMES = frozenset({".env", ".env.local", ".env.test", ".env.production"})
+_MANIFEST_EXCLUDED_SUFFIXES = frozenset(
+    {".db", ".sqlite", ".sqlite3", ".ckpt", ".onnx", ".pt", ".pth", ".safetensors"}
+)
+
+
+def _manifest_path_excluded(relative_path: Path) -> bool:
+    return (
+        any(part in _MANIFEST_EXCLUDED_PARTS for part in relative_path.parts)
+        or relative_path.name in _MANIFEST_EXCLUDED_NAMES
+        or relative_path.name.startswith(".env.")
+        or relative_path.suffix.lower() in _MANIFEST_EXCLUDED_SUFFIXES
+    )
+
+
+def _discover_test_relevant_paths(root: Path = ROOT_DIR) -> list[str]:
+    """Discover source/config files that can affect the isolated acceptance run."""
+    roots = (
+        root / "src",
+        root / "frontend" / "src",
+        root / "frontend" / "public",
+        root / "tests" / "e2e",
+    )
+    explicit = {
+        "README.md",
+        "pyproject.toml",
+        "uv.lock",
+        "scripts/bootstrap_neo4j_schema.py",
+        "scripts/r5_04_e2e_runner.py",
+        "scripts/run_r5_04_e2e_isolated.sh",
+        "src/medtext2kg/graph/client.py",
+        "src/medtext2kg/storage/schema_bootstrap.py",
+        "tests/test_schema_bootstrap.py",
+        "tests/test_neo4j_client.py",
+        "tests/test_r5_04_e2e_isolation.py",
+        "tests/fixtures/r5_batch_upload.jsonl",
+        "tests/e2e/playwright.config.js",
+        "frontend/package.json",
+        "frontend/package-lock.json",
+        "frontend/next.config.ts",
+        "frontend/tsconfig.json",
+    }
+    paths = {path for path in explicit if (root / path).is_file()}
+    for source_root in roots:
+        if not source_root.exists():
+            continue
+        for path in source_root.rglob("*"):
+            relative = path.relative_to(root)
+            if not path.is_file():
+                continue
+            if _manifest_path_excluded(relative):
+                continue
+            paths.add(relative.as_posix())
+    return sorted(paths)
+
+
+def _dependency_versions(environment: dict[str, str]) -> dict[str, str]:
+    versions: dict[str, str] = {}
+    for executable, key in (("python", "python"), ("node", "node"), ("npm", "npm"), ("uv", "uv")):
+        if shutil.which(executable) is None:
+            continue
+        result = _run([executable, "--version"], env=environment, check=False, capture_output=True)
+        version = (result.stdout or result.stderr).strip()
+        if result.returncode == 0 and version:
+            versions[key] = version
+    return versions
+
+
+def _git_metadata(
+    relevant_paths: list[str] | None = None,
+    *,
+    environment: dict[str, str] | None = None,
+) -> dict[str, object]:
+    environment = environment or dict(os.environ)
     sha = _run(["git", "rev-parse", "HEAD"], capture_output=True).stdout.strip()
     status = _run(["git", "status", "--porcelain", "--untracked-files=all"], capture_output=True)
     dirty = bool(status.stdout.strip())
-    manifest_hash = hashlib.sha256()
-    manifest_hash.update(status.stdout.encode())
-    for relative_path in sorted(relevant_paths):
-        path = ROOT_DIR / relative_path
-        if path.is_file():
-            manifest_hash.update(relative_path.encode())
-            manifest_hash.update(path.read_bytes())
+    relevant_paths = relevant_paths or _discover_test_relevant_paths()
+    manifest_hash = hashlib.sha256(status.stdout.encode())
+    manifest_hash.update(_source_manifest_hash(ROOT_DIR, relevant_paths).encode())
     return {
         "commit_sha": sha,
         "working_tree_dirty": dirty,
         "source_manifest_sha256": manifest_hash.hexdigest(),
         "relevant_paths": relevant_paths,
+        "dependency_versions": _dependency_versions(environment),
     }
 
 
@@ -321,9 +577,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     environment = dict(os.environ)
+    signal_handlers: dict[int, signal.Handlers] = {}
     try:
         validate_external_endpoint_overrides(environment)
-        _assert_docker_available()
+        docker_daemon = _assert_docker_available(environment)
+        signal_handlers = _install_signal_handlers()
         run_id = uuid.uuid4().hex[:12]
         owner = run_id
         reserved: set[int] = set()
@@ -358,7 +616,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         password = secrets.token_urlsafe(24)
         name_prefix = f"medtext2kg-r5-04-{run_id}"
-        containers: dict[str, tuple[str, str]] = {}
+        containers: dict[str, tuple[str, str, int, int]] = {}
         neo4j_name = f"{name_prefix}-neo4j"
         redis_name = f"{name_prefix}-redis"
         neo4j_env_file: Path | None = None
@@ -378,8 +636,16 @@ def main(argv: list[str] | None = None) -> int:
                 container_port=7687,
                 extra_args=["--env-file", str(neo4j_env_file), "--tmpfs", "/logs:rw,size=256m"],
             )
-            containers[neo4j_id] = (neo4j_name, "neo4j")
-            _assert_owned_container(neo4j_id, owner=owner, role="neo4j", require_running=False)
+            containers[neo4j_id] = (neo4j_name, "neo4j", ports["neo4j"], 7687)
+            _assert_owned_container(
+                neo4j_id,
+                owner=owner,
+                role="neo4j",
+                expected_name=neo4j_name,
+                expected_host_port=ports["neo4j"],
+                expected_container_port=7687,
+                require_running=False,
+            )
             redis_id = _start_container(
                 name=redis_name,
                 role="redis",
@@ -390,8 +656,16 @@ def main(argv: list[str] | None = None) -> int:
                 extra_args=[],
                 command_args=["redis-server", "--save", "", "--appendonly", "no"],
             )
-            containers[redis_id] = (redis_name, "redis")
-            _assert_owned_container(redis_id, owner=owner, role="redis", require_running=False)
+            containers[redis_id] = (redis_name, "redis", ports["redis"], 6379)
+            _assert_owned_container(
+                redis_id,
+                owner=owner,
+                role="redis",
+                expected_name=redis_name,
+                expected_host_port=ports["redis"],
+                expected_container_port=6379,
+                require_running=False,
+            )
             runtime_env = {
                 **environment,
                 "NEO4J_URI": endpoints["neo4j"].url,
@@ -402,10 +676,39 @@ def main(argv: list[str] | None = None) -> int:
                 "PYTHONPATH": str(ROOT_DIR / "src"),
                 "UV_CACHE_DIR": environment.get("UV_CACHE_DIR", "/tmp/medtext2kg-uv-cache"),
             }
-            _wait_for_redis(redis_id, owner=owner, role="redis")
-            _wait_for_neo4j(runtime_env, owner=owner, role="neo4j", container_id=neo4j_id)
-            _assert_owned_container(neo4j_id, owner=owner, role="neo4j")
-            _assert_owned_container(redis_id, owner=owner, role="redis")
+            _wait_for_redis(
+                redis_id,
+                owner=owner,
+                role="redis",
+                expected_name=redis_name,
+                host_port=ports["redis"],
+                container_port=6379,
+            )
+            _wait_for_neo4j(
+                runtime_env,
+                owner=owner,
+                role="neo4j",
+                container_id=neo4j_id,
+                expected_name=neo4j_name,
+                host_port=ports["neo4j"],
+                container_port=7687,
+            )
+            _assert_owned_container(
+                neo4j_id,
+                owner=owner,
+                role="neo4j",
+                expected_name=neo4j_name,
+                expected_host_port=ports["neo4j"],
+                expected_container_port=7687,
+            )
+            _assert_owned_container(
+                redis_id,
+                owner=owner,
+                role="redis",
+                expected_name=redis_name,
+                expected_host_port=ports["redis"],
+                expected_container_port=6379,
+            )
             _run(
                 ["uv", "run", "python", "scripts/bootstrap_neo4j_schema.py", "--apply", "--json"],
                 env=runtime_env,
@@ -418,19 +721,7 @@ def main(argv: list[str] | None = None) -> int:
                 ["npm", "--prefix", "frontend", "run", "build"],
                 env={**runtime_env, "BACKEND_API_URL": endpoints["api"].url},
             )
-            metadata = _git_metadata(
-                [
-                    "README.md",
-                    "scripts/bootstrap_neo4j_schema.py",
-                    "scripts/r5_04_e2e_runner.py",
-                    "scripts/run_r5_04_e2e_isolated.sh",
-                    "src/medtext2kg/graph/client.py",
-                    "src/medtext2kg/storage/schema_bootstrap.py",
-                    "tests/test_schema_bootstrap.py",
-                    "tests/test_r5_04_e2e_isolation.py",
-                    "tests/e2e/playwright.config.js",
-                ]
-            )
+            metadata = _git_metadata(environment=runtime_env)
             metadata.update(
                 {
                     "runner_version": RUNNER_VERSION,
@@ -441,6 +732,11 @@ def main(argv: list[str] | None = None) -> int:
                     },
                     "endpoints": {key: endpoint.url for key, endpoint in endpoints.items()},
                     "dependencies": {"neo4j": args.neo4j_image, "redis": args.redis_image},
+                    "docker": {
+                        "context": docker_daemon.context,
+                        "endpoint": docker_daemon.endpoint,
+                        "endpoint_source": docker_daemon.source,
+                    },
                     "teacher": "MOCK (DEMO_MODE=true)",
                     "student": "MOCK (DEMO_MODE=true)",
                 }
@@ -472,9 +768,15 @@ def main(argv: list[str] | None = None) -> int:
             if neo4j_env_file is not None:
                 neo4j_env_file.unlink(missing_ok=True)
             _cleanup_owned(containers, owner)
+    except RunnerInterrupted as exc:
+        print(f"isolated E2E interrupted safely: {exc}", file=sys.stderr)
+        return 128 + exc.signal_number
     except (IsolationError, subprocess.CalledProcessError) as exc:
         print(f"isolated E2E failed safely: {exc}", file=sys.stderr)
         return 2
+    finally:
+        if signal_handlers:
+            _restore_signal_handlers(signal_handlers)
 
 
 if __name__ == "__main__":
