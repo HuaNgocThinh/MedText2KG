@@ -244,6 +244,20 @@ def _docker_json(args: list[str]) -> dict[str, object]:
         raise IsolationError("docker inspect returned invalid metadata") from exc
 
 
+def _docker_image_id(image: str) -> str:
+    """Resolve the immutable local image ID for an image reference."""
+    result = _run(
+        ["docker", "image", "inspect", image, "--format", "{{.Id}}"],
+        check=False,
+        capture_output=True,
+    )
+    image_id = (result.stdout or "").strip()
+    if result.returncode != 0 or not image_id:
+        detail = (result.stderr or "").strip()
+        raise IsolationError(f"could not resolve Docker image {image!r}: {detail}")
+    return image_id
+
+
 def _assert_name_free(name: str) -> None:
     result = _run(["docker", "container", "inspect", name], check=False, capture_output=True)
     if result.returncode == 0:
@@ -256,6 +270,8 @@ def _assert_owned_container(
     owner: str,
     role: str,
     expected_name: str | None = None,
+    expected_image: str | None = None,
+    expected_image_id: str | None = None,
     expected_host_port: int | None = None,
     expected_container_port: int | None = None,
     require_running: bool = True,
@@ -267,6 +283,14 @@ def _assert_owned_container(
         raise IsolationError(f"container {container_id} is not owned by this runner")
     if expected_name is not None and str(metadata.get("Name", "")).lstrip("/") != expected_name:
         raise IsolationError(f"container {container_id} has an unexpected identity")
+    if expected_image is not None:
+        actual_image = str(config.get("Image", ""))
+        if actual_image != expected_image:
+            raise IsolationError(
+                f"owned {role} container uses unexpected image reference {actual_image!r}"
+            )
+    if expected_image_id is not None and str(metadata.get("Image", "")) != expected_image_id:
+        raise IsolationError(f"owned {role} container uses an unexpected resolved image")
     state = metadata.get("State") or {}
     if require_running and not state.get("Running"):
         raise IsolationError(f"owned {role} container is not running")
@@ -335,14 +359,27 @@ def _start_container(
     return container_id
 
 
-def _cleanup_owned(containers: dict[str, tuple[str, str, int, int]], owner: str) -> None:
-    for container_id, (name, role, host_port, container_port) in containers.items():
+def _cleanup_owned(
+    containers: dict[str, tuple[str, str, int, int, str, str | None]], owner: str
+) -> None:
+    for container_id, (
+        name,
+        role,
+        host_port,
+        container_port,
+        image,
+        image_id,
+    ) in containers.items():
         try:
+            image_check = {"expected_image": image}
+            if image_id is not None:
+                image_check["expected_image_id"] = image_id
             _assert_owned_container(
                 container_id,
                 owner=owner,
                 role=role,
                 expected_name=name,
+                **image_check,
                 expected_host_port=host_port,
                 expected_container_port=container_port,
                 require_running=False,
@@ -494,7 +531,7 @@ def _discover_test_relevant_paths(root: Path = ROOT_DIR) -> list[str]:
         root / "src",
         root / "frontend" / "src",
         root / "frontend" / "public",
-        root / "tests" / "e2e",
+        root / "tests",
     )
     explicit = {
         "README.md",
@@ -512,7 +549,7 @@ def _discover_test_relevant_paths(root: Path = ROOT_DIR) -> list[str]:
         "tests/e2e/playwright.config.js",
         "frontend/package.json",
         "frontend/package-lock.json",
-        "frontend/next.config.ts",
+        "frontend/next.config.mjs",
         "frontend/tsconfig.json",
     }
     paths = {path for path in explicit if (root / path).is_file()}
@@ -616,7 +653,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         password = secrets.token_urlsafe(24)
         name_prefix = f"medtext2kg-r5-04-{run_id}"
-        containers: dict[str, tuple[str, str, int, int]] = {}
+        containers: dict[str, tuple[str, str, int, int, str, str | None]] = {}
         neo4j_name = f"{name_prefix}-neo4j"
         redis_name = f"{name_prefix}-redis"
         neo4j_env_file: Path | None = None
@@ -636,12 +673,23 @@ def main(argv: list[str] | None = None) -> int:
                 container_port=7687,
                 extra_args=["--env-file", str(neo4j_env_file), "--tmpfs", "/logs:rw,size=256m"],
             )
-            containers[neo4j_id] = (neo4j_name, "neo4j", ports["neo4j"], 7687)
+            containers[neo4j_id] = (
+                neo4j_name,
+                "neo4j",
+                ports["neo4j"],
+                7687,
+                args.neo4j_image,
+                None,
+            )
+            neo4j_image_id = _docker_image_id(args.neo4j_image)
+            containers[neo4j_id] = (*containers[neo4j_id][:-1], neo4j_image_id)
             _assert_owned_container(
                 neo4j_id,
                 owner=owner,
                 role="neo4j",
                 expected_name=neo4j_name,
+                expected_image=args.neo4j_image,
+                expected_image_id=neo4j_image_id,
                 expected_host_port=ports["neo4j"],
                 expected_container_port=7687,
                 require_running=False,
@@ -656,12 +704,23 @@ def main(argv: list[str] | None = None) -> int:
                 extra_args=[],
                 command_args=["redis-server", "--save", "", "--appendonly", "no"],
             )
-            containers[redis_id] = (redis_name, "redis", ports["redis"], 6379)
+            containers[redis_id] = (
+                redis_name,
+                "redis",
+                ports["redis"],
+                6379,
+                args.redis_image,
+                None,
+            )
+            redis_image_id = _docker_image_id(args.redis_image)
+            containers[redis_id] = (*containers[redis_id][:-1], redis_image_id)
             _assert_owned_container(
                 redis_id,
                 owner=owner,
                 role="redis",
                 expected_name=redis_name,
+                expected_image=args.redis_image,
+                expected_image_id=redis_image_id,
                 expected_host_port=ports["redis"],
                 expected_container_port=6379,
                 require_running=False,
@@ -698,6 +757,8 @@ def main(argv: list[str] | None = None) -> int:
                 owner=owner,
                 role="neo4j",
                 expected_name=neo4j_name,
+                expected_image=args.neo4j_image,
+                expected_image_id=neo4j_image_id,
                 expected_host_port=ports["neo4j"],
                 expected_container_port=7687,
             )
@@ -706,6 +767,8 @@ def main(argv: list[str] | None = None) -> int:
                 owner=owner,
                 role="redis",
                 expected_name=redis_name,
+                expected_image=args.redis_image,
+                expected_image_id=redis_image_id,
                 expected_host_port=ports["redis"],
                 expected_container_port=6379,
             )
@@ -731,7 +794,10 @@ def main(argv: list[str] | None = None) -> int:
                         "redis": {"id": redis_id, "name": redis_name, "owned": True},
                     },
                     "endpoints": {key: endpoint.url for key, endpoint in endpoints.items()},
-                    "dependencies": {"neo4j": args.neo4j_image, "redis": args.redis_image},
+                    "dependencies": {
+                        "neo4j": {"reference": args.neo4j_image, "image_id": neo4j_image_id},
+                        "redis": {"reference": args.redis_image, "image_id": redis_image_id},
+                    },
                     "docker": {
                         "context": docker_daemon.context,
                         "endpoint": docker_daemon.endpoint,

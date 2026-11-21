@@ -155,6 +155,76 @@ def test_owned_container_requires_expected_loopback_port_binding(monkeypatch):
         )
 
 
+@pytest.mark.parametrize(
+    ("image", "image_id", "message"),
+    [
+        ("redis:7-alpine", "sha256:expected", "image reference"),
+        ("neo4j:5.26-community", "sha256:unexpected", "resolved image"),
+    ],
+)
+def test_owned_container_rejects_unexpected_image_identity(monkeypatch, image, image_id, message):
+    monkeypatch.setattr(
+        runner,
+        "_docker_json",
+        lambda _args: {
+            "Name": "/runner-service",
+            "Image": "sha256:actual",
+            "Config": {
+                "Image": "neo4j:5.26-community",
+                "Labels": {runner.OWNER_LABEL: "owner", runner.ROLE_LABEL: "neo4j"},
+            },
+            "State": {"Running": True},
+            "HostConfig": {
+                "Tmpfs": {"/data": "rw"},
+                "Binds": [],
+                "PortBindings": {"7687/tcp": [{"HostIp": "127.0.0.1", "HostPort": "12345"}]},
+            },
+        },
+    )
+    with pytest.raises(IsolationError, match=message):
+        _assert_owned_container(
+            "container-id",
+            owner="owner",
+            role="neo4j",
+            expected_name="runner-service",
+            expected_image=image,
+            expected_image_id=image_id,
+            expected_host_port=12345,
+            expected_container_port=7687,
+        )
+
+
+def test_owned_container_accepts_expected_image_reference_and_id(monkeypatch):
+    monkeypatch.setattr(
+        runner,
+        "_docker_json",
+        lambda _args: {
+            "Name": "/runner-service",
+            "Image": "sha256:expected",
+            "Config": {
+                "Image": "neo4j:5.26-community",
+                "Labels": {runner.OWNER_LABEL: "owner", runner.ROLE_LABEL: "neo4j"},
+            },
+            "State": {"Running": True},
+            "HostConfig": {
+                "Tmpfs": {"/data": "rw"},
+                "Binds": [],
+                "PortBindings": {"7687/tcp": [{"HostIp": "127.0.0.1", "HostPort": "12345"}]},
+            },
+        },
+    )
+    _assert_owned_container(
+        "container-id",
+        owner="owner",
+        role="neo4j",
+        expected_name="runner-service",
+        expected_image="neo4j:5.26-community",
+        expected_image_id="sha256:expected",
+        expected_host_port=12345,
+        expected_container_port=7687,
+    )
+
+
 def test_runner_signal_handler_is_controlled_for_cleanup():
     with pytest.raises(RunnerInterrupted) as interruption:
         runner._signal_handler(15, None)
@@ -162,7 +232,13 @@ def test_runner_signal_handler_is_controlled_for_cleanup():
 
 
 def test_source_manifest_hash_changes_for_backend_frontend_and_e2e_files(tmp_path):
-    paths = ["src/service.py", "frontend/src/app.ts", "tests/e2e/spec.js"]
+    paths = [
+        "src/service.py",
+        "frontend/src/app.ts",
+        "tests/unit/test_service.py",
+        "tests/integration/test_service.py",
+        "tests/e2e/spec.js",
+    ]
     for path in paths:
         target = tmp_path / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -190,3 +266,22 @@ def test_source_manifest_does_not_include_environment_secrets(tmp_path):
     assert "src/service.py" in discovered
     assert ".env" not in discovered
     assert _source_manifest_hash(tmp_path, ["src/service.py", ".env"]) == safe_hash
+
+
+def test_source_manifest_discovers_backend_unit_and_integration_tests(tmp_path):
+    for path in ("tests/unit/test_service.py", "tests/integration/test_service.py"):
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("initial\n", encoding="utf-8")
+
+    discovered = runner._discover_test_relevant_paths(tmp_path)
+    assert "tests/unit/test_service.py" in discovered
+    assert "tests/integration/test_service.py" in discovered
+
+
+def test_source_manifest_includes_actual_frontend_runtime_config(tmp_path):
+    config = tmp_path / "frontend" / "next.config.mjs"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("export default {};\n", encoding="utf-8")
+
+    assert "frontend/next.config.mjs" in runner._discover_test_relevant_paths(tmp_path)

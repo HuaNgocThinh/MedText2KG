@@ -17,8 +17,25 @@ test.describe('01 - Startup, Shell Navigation & App Router', () => {
     });
 
     const failedRequests = [];
+    let roleReloadInProgress = false;
+    const switchRoleDuringNavigation = async (role) => {
+      roleReloadInProgress = true;
+      try {
+        await switchRole(page, role);
+      } finally {
+        roleReloadInProgress = false;
+      }
+    };
     page.on('requestfailed', (req) => {
-      failedRequests.push(`${req.url()} (${req.failure()?.errorText})`);
+      const failure = req.failure()?.errorText;
+      // React Query aborts in-flight fetches when the old document is
+      // unmounted by the intentional role-switch reload.  Treat only these
+      // navigation-scoped GET cancellations as expected; all other request
+      // failures (including readiness failures outside reload) remain fatal.
+      if (roleReloadInProgress && req.method() === 'GET' && failure === 'net::ERR_ABORTED') {
+        return;
+      }
+      failedRequests.push(`${req.method()} ${req.url()} (${failure})`);
     });
 
     const response = await page.goto('/');
@@ -47,15 +64,15 @@ test.describe('01 - Startup, Shell Navigation & App Router', () => {
     await expect(page.locator('#nav-audit-locked')).toBeVisible();
 
     // Test RBAC elevation to System Admin unlocks all subsystems
-    await switchRole(page, 'test_token_admin');
+    await switchRoleDuringNavigation('test_token_admin');
     await expect(page.locator('#nav-audit')).toBeVisible();
 
     // Test RBAC demotion to Clinical Researcher locks quarantine
-    await switchRole(page, 'test_token_researcher');
+    await switchRoleDuringNavigation('test_token_researcher');
     await expect(page.locator('#nav-quarantine-locked')).toBeVisible();
 
     // Reset back to Physician
-    await switchRole(page, 'test_token_physician');
+    await switchRoleDuringNavigation('test_token_physician');
 
     // Ensure no static asset failed
     expect(failedRequests).toEqual([]);
