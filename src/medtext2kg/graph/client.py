@@ -43,6 +43,11 @@ REQUIRED_CONSTRAINTS = {
 }
 REQUIRED_CONSTRAINT_NAMES = frozenset(REQUIRED_CONSTRAINTS)
 
+SCHEMA_METADATA_QUERY = (
+    "SHOW CONSTRAINTS YIELD name, type, entityType, labelsOrTypes, properties "
+    "RETURN name, type, entityType, labelsOrTypes, properties"
+)
+
 
 class Neo4jConfigurationError(ValueError):
     """Neo4j credentials required for persistence are missing or invalid."""
@@ -103,32 +108,15 @@ class Neo4jClient:
 
     def verify_required_schema(self) -> None:
         """Verify required uniqueness constraints without changing the database."""
-        rows = self.execute_read(
-            "SHOW CONSTRAINTS YIELD name, type, entityType, labelsOrTypes, properties "
-            "RETURN name, type, entityType, labelsOrTypes, properties"
-        )
-        by_name = {str(row.get("name")): row for row in rows if row.get("name") is not None}
-        problems: list[str] = []
-        for name, expected in REQUIRED_CONSTRAINTS.items():
-            actual = by_name.get(name)
-            if actual is None:
-                problems.append(f"{name}: missing")
-                continue
-            mismatches: list[str] = []
-            if str(actual.get("type", "")).upper() != expected.constraint_type:
-                mismatches.append("type")
-            if str(actual.get("entityType", "")).upper() != expected.entity_type:
-                mismatches.append("entityType")
-            if self._metadata_sequence(actual.get("labelsOrTypes")) != expected.labels_or_types:
-                mismatches.append("labelsOrTypes")
-            if self._metadata_sequence(actual.get("properties")) != expected.properties:
-                mismatches.append("properties")
-            if mismatches:
-                problems.append(f"{name}: invalid {', '.join(mismatches)}")
-        if problems:
-            raise Neo4jConfigurationError(
-                "Required Neo4j schema constraints are invalid: " + "; ".join(problems)
-            )
+        rows = self.execute_read(SCHEMA_METADATA_QUERY)
+        validate_required_schema_rows(rows)
+
+    def verify_required_schema_on_driver(self) -> None:
+        """Verify the required schema using this client's already-open driver."""
+        self._ensure_open()
+        with self._driver.session(**self._session_options()) as session:
+            rows = [record.data() for record in session.run(SCHEMA_METADATA_QUERY)]
+        validate_required_schema_rows(rows)
 
     @staticmethod
     def _metadata_sequence(value: Any) -> tuple[str, ...]:
@@ -195,3 +183,36 @@ class Neo4jClient:
     ) -> list[dict[str, Any]]:
         result = transaction.run(query, parameters)
         return [record.data() for record in result]
+
+
+def validate_required_schema_rows(rows: list[Mapping[str, Any]]) -> None:
+    """Validate constraint metadata returned by Neo4j without performing writes."""
+    by_name = {str(row.get("name")): row for row in rows if row.get("name") is not None}
+    problems: list[str] = []
+    for name, expected in REQUIRED_CONSTRAINTS.items():
+        actual = by_name.get(name)
+        if actual is None:
+            problems.append(f"{name}: missing")
+            continue
+        mismatches = required_constraint_mismatches(name, actual)
+        if mismatches:
+            problems.append(f"{name}: invalid {', '.join(mismatches)}")
+    if problems:
+        raise Neo4jConfigurationError(
+            "Required Neo4j schema constraints are invalid: " + "; ".join(problems)
+        )
+
+
+def required_constraint_mismatches(name: str, actual: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return semantic mismatches for one named required constraint."""
+    expected = REQUIRED_CONSTRAINTS[name]
+    mismatches: list[str] = []
+    if str(actual.get("type", "")).upper() != expected.constraint_type:
+        mismatches.append("type")
+    if str(actual.get("entityType", "")).upper() != expected.entity_type:
+        mismatches.append("entityType")
+    if Neo4jClient._metadata_sequence(actual.get("labelsOrTypes")) != expected.labels_or_types:
+        mismatches.append("labelsOrTypes")
+    if Neo4jClient._metadata_sequence(actual.get("properties")) != expected.properties:
+        mismatches.append("properties")
+    return tuple(mismatches)

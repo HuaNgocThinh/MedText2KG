@@ -69,7 +69,7 @@ def test_schema_initialization_failure_closes_sink_and_fails_closed(monkeypatch,
     class FailingSchemaSink:
         closed = False
 
-        def init_schema(self):
+        def verify_required_schema_on_driver(self):
             raise RuntimeError(secret)
 
         def close(self):
@@ -88,6 +88,31 @@ def test_schema_initialization_failure_closes_sink_and_fails_closed(monkeypatch,
     assert routes_v4._pipeline is None
     assert secret not in caplog.text
     assert secret not in str(failure.value.detail)
+
+
+def test_business_sink_verifies_schema_without_mutating_it(monkeypatch):
+    from medtext2kg.api import routes_v4
+
+    class VerifyOnlySink:
+        closed = False
+        verified = False
+
+        def verify_required_schema_on_driver(self):
+            self.verified = True
+
+        def init_schema(self):
+            raise AssertionError("business requests must not initialize schema")
+
+        def close(self):
+            self.closed = True
+
+    sink = VerifyOnlySink()
+    monkeypatch.setattr(routes_v4, "_neo4j_sink", None)
+    monkeypatch.setattr(routes_v4, "Neo4jSink", lambda: sink)
+
+    assert routes_v4.get_neo4j_sink() is sink
+    assert sink.verified
+    assert not sink.closed
 
 
 def test_readiness_rejects_connected_but_unvalidated_schema(client):

@@ -42,6 +42,7 @@ from medtext2kg.api.security import (
     require_role,
 )
 from medtext2kg.auth.jwt_validator import get_jwt_validator
+from medtext2kg.graph.client import Neo4jConfigurationError
 from medtext2kg.pipeline.e2e import EndToEndPipeline
 from medtext2kg.queue.task_queue import TaskQueue
 from medtext2kg.resolution.entity_resolver import EntityResolver
@@ -61,6 +62,7 @@ _resolver: EntityResolver | None = None
 _deidentifier: ClinicalDeidentifier | None = None
 _audit_logger: AuditLogger | None = None
 _task_queue: TaskQueue | None = None
+
 
 def get_pipeline() -> EndToEndPipeline:
     global _pipeline, _neo4j_sink
@@ -99,11 +101,20 @@ def get_neo4j_sink() -> Neo4jSink:
     if _neo4j_sink is None:
         _neo4j_sink = Neo4jSink()
         try:
-            _neo4j_sink.init_schema()
-            logger.info("Neo4j schema initialized (composite constraints + legacy migration)")
+            # Schema mutation is reserved for scripts/bootstrap_neo4j_schema.py --apply.
+            # Business requests only perform a read-only contract verification.
+            _neo4j_sink.verify_required_schema_on_driver()
+            logger.info("Neo4j schema contract verified")
+        except Neo4jConfigurationError:
+            close_shared_resources()
+            logger.error("Neo4j schema contract is unavailable")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"code": "NEO4J_UNAVAILABLE", "message": "Graph storage is unavailable."},
+            )
         except Exception as exc:
             close_shared_resources()
-            logger.error("Neo4j schema initialization failed")
+            logger.error("Neo4j schema verification failed")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail={"code": "NEO4J_UNAVAILABLE", "message": "Graph storage is unavailable."},
@@ -686,12 +697,7 @@ def get_document_subgraph(
                     target_tenant = doc_check.get("tenant_id") or target_tenant
 
                 doc_owner = doc_check.get("owner_id")
-                if (
-                    doc_owner
-                    and user
-                    and user.user_id != doc_owner
-                    and not is_admin
-                ):
+                if doc_owner and user and user.user_id != doc_owner and not is_admin:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail={

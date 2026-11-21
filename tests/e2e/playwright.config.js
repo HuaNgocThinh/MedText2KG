@@ -1,8 +1,26 @@
 // @ts-check
 const path = require('path');
+const { execFileSync } = require('child_process');
 const ROOT_DIR = path.resolve(__dirname, '../..');
 module.paths.push(path.join(ROOT_DIR, 'frontend/node_modules'));
 const { defineConfig, devices } = require('@playwright/test');
+
+const apiURL = process.env.PLAYWRIGHT_API_URL || 'http://127.0.0.1:8000';
+const frontendURL = process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:3000';
+const reuseExistingServer = process.env.PLAYWRIGHT_REUSE_EXISTING_SERVER === 'true';
+let commitSHA = process.env.PLAYWRIGHT_COMMIT_SHA;
+if (!commitSHA) {
+  try {
+    commitSHA = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: ROOT_DIR,
+      encoding: 'utf8',
+    }).trim();
+  } catch {
+    commitSHA = 'unknown';
+  }
+}
+const apiPort = new URL(apiURL).port || '8000';
+const frontendPort = new URL(frontendURL).port || '3000';
 
 module.exports = defineConfig({
   testDir: './',
@@ -14,10 +32,10 @@ module.exports = defineConfig({
   workers: 1,
   reporter: [
     ['list'],
-    ['json', { outputFile: path.join(ROOT_DIR, 'artifacts/r4-07h/e2e-report.json') }]
+    ['json', { outputFile: path.join(ROOT_DIR, `artifacts/r5-04-e2e/${commitSHA}/e2e-report.json`) }],
   ],
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL: frontendURL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'off',
@@ -34,22 +52,22 @@ module.exports = defineConfig({
   ],
   webServer: [
     {
-      command: 'uv run python -m uvicorn medtext2kg.api.main:app --port 8000',
+      command: `uv run python -m uvicorn medtext2kg.api.main:app --port ${apiPort}`,
       cwd: ROOT_DIR,
       env: {
         ...process.env,
         PYTHONPATH: path.join(ROOT_DIR, 'src'),
         DEMO_MODE: 'true',
       },
-      url: 'http://127.0.0.1:8000/health/live',
-      reuseExistingServer: true,
+      url: `${apiURL}/health/live`,
+      reuseExistingServer,
       timeout: 30000,
     },
     {
-      command: 'npm run start -- -p 3000',
+      command: `npm run start -- -p ${frontendPort}`,
       cwd: path.join(ROOT_DIR, 'frontend'),
-      url: 'http://localhost:3000',
-      reuseExistingServer: true,
+      url: frontendURL,
+      reuseExistingServer,
       timeout: 60000,
     },
   ],

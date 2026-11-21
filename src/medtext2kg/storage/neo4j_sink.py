@@ -16,7 +16,11 @@ from pydantic import SecretStr
 
 from medtext2kg.common.status import ReviewStatus, normalize_review_status
 from medtext2kg.config import Settings, get_settings
-from medtext2kg.graph.client import Neo4jConfigurationError
+from medtext2kg.graph.client import (
+    SCHEMA_METADATA_QUERY,
+    Neo4jConfigurationError,
+    validate_required_schema_rows,
+)
 from medtext2kg.graphir.models import GraphIRDocument
 
 logger = logging.getLogger(__name__)
@@ -177,6 +181,13 @@ class Neo4jSink:
     @property
     def database(self) -> str | None:
         return self._database
+
+    def verify_required_schema_on_driver(self) -> None:
+        """Verify required constraints through this sink without performing writes."""
+        self._ensure_open()
+        with self._driver.session(**self._session_options()) as session:
+            rows = [record.data() for record in session.run(SCHEMA_METADATA_QUERY)]
+        validate_required_schema_rows(rows)
 
     def init_constraints(self) -> None:
         """Create uniqueness constraints for Entity and Document nodes.

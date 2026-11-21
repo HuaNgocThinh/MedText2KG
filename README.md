@@ -171,6 +171,52 @@ Stop the container without deleting its data:
 docker compose down
 ```
 
+## Explicit Neo4j schema bootstrap
+
+Application startup, readiness checks, and business requests are read-only with
+respect to the database schema. Schema creation is an explicit operator step;
+it never performs legacy tenant backfills or drops an existing constraint.
+
+Inspect the current database without changing it:
+
+```bash
+uv run python scripts/bootstrap_neo4j_schema.py --json
+```
+
+After reviewing the plan, explicitly apply the versioned `r5-04-v1` schema to
+an empty disposable database:
+
+```bash
+uv run python scripts/bootstrap_neo4j_schema.py --apply --json
+```
+
+The apply operation is idempotent when the required constraints and indexes
+already exist. A missing or semantically incorrect constraint, legacy
+`document_id_unique` constraint, or non-empty database with missing required
+constraints fails closed. Existing legacy data must be migrated by a separately
+approved operation; this repository does not migrate it automatically.
+
+The startup sequence is therefore:
+
+```text
+Disposable Neo4j -> bootstrap_neo4j_schema.py --apply -> API startup
+                   readiness (read-only verification) -> business requests
+```
+
+For a reproducible isolated browser acceptance run, start disposable Neo4j
+and Redis on non-default ports and provide the password without putting it in
+the command history:
+
+```bash
+export R5_E2E_NEO4J_PASSWORD='local-disposable-password'
+uv run bash scripts/run_r5_04_e2e_isolated.sh
+```
+
+The runner uses Neo4j `17687`, Redis `16379`, FastAPI `18000`, and Next.js
+`13000` by default, rebuilds the frontend with the matching backend URL, sets
+`DEMO_MODE=true` (mock inference), disables unrelated server reuse, and stores
+the Playwright JSON report under `artifacts/r5-04-e2e/<commit-sha>/`.
+
 ## Teacher configuration
 
 The Teacher uses a provider-neutral `LLMProvider` interface. The Release 1

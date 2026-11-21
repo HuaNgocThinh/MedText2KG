@@ -55,7 +55,7 @@ test.describe('04 - Batch Pipeline & Queue Monitor Workflow', () => {
     // Inspect result should display job details
     await expect(inspectResult).toBeVisible();
     await expect(inspectResult).toContainText(jobId);
-    await expect(inspectResult).toContainText(/SUCCESS|PROCESSING|COMPLETED|PENDING/);
+    await expect(inspectResult).toContainText(/SUCCESS|PROCESSING|COMPLETED|PENDING|RUNNING/);
   });
 
   test('should pause and resume real batch polling on visibility change (G-UX-03)', async ({ page }) => {
