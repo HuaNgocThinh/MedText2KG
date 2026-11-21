@@ -261,20 +261,45 @@ def test_job_status_poll_and_404(client: TestClient, auth_headers_researcher: di
 # 9. Graph Stats Endpoint
 def test_graph_stats_mocked(client: TestClient):
     with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
+
+        class Neo4jRecordLike:
+            """Model neo4j.Record: keys are available via get(), not ``key in record``."""
+
+            def __init__(self, count: int):
+                self.count = count
+
+            def __bool__(self):
+                return True
+
+            def __contains__(self, _key):
+                return False
+
+            def get(self, key: str, default: int = 0):
+                return self.count if key == "c" else default
+
+        class FakeSession:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def run(self, _query, **_parameters):
+                return MagicMock(single=lambda: Neo4jRecordLike(7))
+
         mock_sink = MagicMock()
-        mock_sink.client = MagicMock()
-        mock_run = mock_sink.client.driver.session.return_value.__enter__.return_value.run
-        mock_run.return_value.single.return_value = {
-            "node_count": 42,
-            "edge_count": 84,
-        }
+        mock_sink.driver.session.return_value = FakeSession()
         mock_sink_fn.return_value = mock_sink
 
         response = client.get("/api/v1/graph/stats")
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
-        assert data["node_count"] >= 0
-        assert data["edge_count"] >= 0
+        assert data["document_nodes"] == 7
+        assert data["canonical_entity_nodes"] == 7
+        assert data["total_relationships"] == 7
+        assert data["quarantined_records_pending"] == 7
+        assert data["node_count"] == 14
+        assert data["edge_count"] == 7
 
 
 # 10. Subgraph Endpoint

@@ -572,19 +572,19 @@ def get_graph_stats(
         with sink.driver.session() as s:
             q_doc, p_doc = queries["docs"]
             res_doc = s.run(q_doc, **p_doc).single()
-            r_docs = res_doc["c"] if res_doc and "c" in res_doc else 0
+            r_docs = res_doc.get("c", 0) if res_doc else 0
 
             q_ent, p_ent = queries["entities"]
             res_ent = s.run(q_ent, **p_ent).single()
-            r_ents = res_ent["c"] if res_ent and "c" in res_ent else 0
+            r_ents = res_ent.get("c", 0) if res_ent else 0
 
             q_rel, p_rel = queries["relationships"]
             res_rel = s.run(q_rel, **p_rel).single()
-            r_rels = res_rel["c"] if res_rel and "c" in res_rel else 0
+            r_rels = res_rel.get("c", 0) if res_rel else 0
 
             q_quar, p_quar = queries["quarantine"]
             res_quar = s.run(q_quar, **p_quar).single()
-            r_quar = res_quar["c"] if res_quar and "c" in res_quar else 0
+            r_quar = res_quar.get("c", 0) if res_quar else 0
 
         if user:
             try:
