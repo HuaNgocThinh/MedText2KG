@@ -10,6 +10,7 @@ import pytest
 
 from medtext2kg.artifact_contract import (
     ArtifactContract,
+    ArtifactContractError,
     ArtifactDefinition,
     load_artifact_contract,
     ordered_sample_digest,
@@ -121,6 +122,33 @@ def test_tracked_contract_loads_and_has_explicit_owner_unknown_fields():
     assert all(not Path(artifact.path).is_absolute() for artifact in contract.artifacts)
 
 
+def test_artifact_backed_tier_does_not_touch_sealed_artifact(tmp_path):
+    contract = load_artifact_contract(CONTRACT_PATH)
+    result = preflight_artifacts(contract, root=tmp_path, tier_id="artifact_backed")
+    assert result.tier_id == "artifact_backed"
+    assert "disease_diagnosis_held_out_test" not in result.selected_artifact_ids
+    assert not any(check.status == "sealed_not_authorized" for check in result.checks)
+    assert all("sealed artifact requires" not in error for error in result.errors)
+
+
+def test_unknown_preflight_tier_fails_closed(tmp_path):
+    contract = load_artifact_contract(CONTRACT_PATH)
+    with pytest.raises(ArtifactContractError, match="unknown artifact preflight tier"):
+        preflight_artifacts(contract, root=tmp_path, tier_id="not-a-tier")
+
+
+def test_selected_tier_is_incomplete_when_any_required_artifact_is_missing(tmp_path):
+    contract = _synthetic_contract(tmp_path)
+    payload = contract.model_dump(mode="python")
+    payload["test_tiers"][0]["artifact_ids"] = ["records", "index"]
+    scoped = ArtifactContract.model_validate(payload)
+    (tmp_path / "records.jsonl").unlink()
+    result = preflight_artifacts(scoped, root=tmp_path, tier_id="hermetic")
+    assert result.valid is False
+    assert result.selected_artifact_ids == ("records", "index")
+    assert any("records: missing file" in error for error in result.errors)
+
+
 def test_preflight_accepts_synthetic_files_and_checks_metadata(tmp_path):
     contract = _synthetic_contract(tmp_path)
     result = preflight_artifacts(contract, root=tmp_path)
@@ -164,7 +192,14 @@ def test_sealed_artifact_is_not_opened_without_explicit_authorization(tmp_path):
             "contract_id": "sealed",
             "contract_version": 1,
             "description": "sealed synthetic contract",
-            "test_tiers": [{"id": "sealed", "description": "sealed", "sealed": True}],
+            "test_tiers": [
+                {
+                    "id": "sealed",
+                    "description": "sealed",
+                    "sealed": True,
+                    "artifact_ids": ["sealed"],
+                }
+            ],
             "artifacts": [
                 {
                     "artifact_id": "sealed",
@@ -178,7 +213,7 @@ def test_sealed_artifact_is_not_opened_without_explicit_authorization(tmp_path):
             ],
         }
     )
-    result = preflight_artifacts(contract, root=tmp_path)
+    result = preflight_artifacts(contract, root=tmp_path, tier_id="sealed")
     assert result.valid is False
     assert result.checks[0].status == "sealed_not_authorized"
     assert result.checks[0].actual_sha256 is None

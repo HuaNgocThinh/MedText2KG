@@ -6,6 +6,7 @@ import json
 import socket
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -397,25 +398,86 @@ def test_source_manifest_discovers_tracked_configuration(tmp_path):
     assert "configs/acceptance.yaml" in discovered
 
 
-def test_archive_provenance_requires_matching_archive_and_commit_identity(tmp_path):
+def test_source_manifest_discovers_test_runner_scripts_and_container_config(tmp_path):
+    for relative in ("scripts/helper.py", "Dockerfile", "docker-compose.yml"):
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("safe\n", encoding="utf-8")
+    discovered = runner._discover_test_relevant_paths(tmp_path)
+    assert "scripts/helper.py" in discovered
+    assert "Dockerfile" in discovered
+    assert "docker-compose.yml" in discovered
+
+
+def _git_commit(repo: Path, content: str) -> str:
+    target = repo / "tracked.txt"
+    target.write_text(content, encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "tracked.txt"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "fixture",
+        ],
+        check=True,
+    )
+    return subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _git_archive_fixture(tmp_path: Path) -> tuple[Path, Path, str, str]:
+    repo = tmp_path / "source-repository"
+    repo.mkdir()
+    subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
+    first_commit = _git_commit(repo, "first\n")
     archive = tmp_path / "source.tar"
-    archive.write_bytes(b"synthetic archive")
+    subprocess.run(
+        ["git", "-C", str(repo), "archive", "--format=tar", first_commit, "-o", str(archive)],
+        check=True,
+    )
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    with tarfile.open(archive, "r") as handle:
+        handle.extractall(extracted, filter="data")
+    second_commit = _git_commit(repo, "second\n")
+    return archive, extracted, first_commit, second_commit
+
+
+def test_archive_provenance_requires_independent_commit_binding(tmp_path):
+    archive, extracted, first_commit, _ = _git_archive_fixture(tmp_path)
     expected = runner._file_sha256(archive)
     provenance = verify_archive_provenance(
         archive,
         expected_sha256=expected,
-        commit_sha="a" * 40,
+        commit_sha=first_commit,
+        repository=tmp_path / "source-repository",
+        extracted_root=extracted,
     )
-    assert provenance == {
-        "source": "verified_archive",
-        "archive_sha256": expected,
-        "commit_sha": "a" * 40,
-    }
+    assert provenance["source"] == "verified_archive_git_bound"
+    assert provenance["archive_sha256"] == expected
+    assert provenance["commit_sha"] == first_commit
+    assert len(provenance["source_tree_sha256"]) == 64
+
+    with pytest.raises(IsolationError, match="independent Git repository"):
+        verify_archive_provenance(archive, expected_sha256=expected, commit_sha=first_commit)
+
     with pytest.raises(IsolationError, match="SHA-256 mismatch"):
         verify_archive_provenance(
             archive,
             expected_sha256="0" * 64,
-            commit_sha="a" * 40,
+            commit_sha=first_commit,
         )
     with pytest.raises(IsolationError, match="commit SHA"):
         verify_archive_provenance(
@@ -425,18 +487,41 @@ def test_archive_provenance_requires_matching_archive_and_commit_identity(tmp_pa
         )
 
 
-def test_archive_metadata_preserves_explicit_provenance_without_git_history():
+def test_archive_provenance_rejects_valid_but_unrelated_commit(tmp_path):
+    archive, extracted, _first_commit, second_commit = _git_archive_fixture(tmp_path)
+    with pytest.raises(IsolationError, match="do not match"):
+        verify_archive_provenance(
+            archive,
+            expected_sha256=runner._file_sha256(archive),
+            commit_sha=second_commit,
+            repository=tmp_path / "source-repository",
+            extracted_root=extracted,
+        )
+
+
+def test_archive_metadata_requires_explicit_git_bound_provenance():
+    with pytest.raises(IsolationError, match="git_bound"):
+        runner._git_metadata(
+            relevant_paths=[],
+            archive_provenance={
+                "source": "verified_archive",
+                "archive_sha256": "a" * 64,
+                "commit_sha": "b" * 40,
+            },
+        )
     metadata = runner._git_metadata(
         relevant_paths=[],
         archive_provenance={
-            "source": "verified_archive",
+            "source": "verified_archive_git_bound",
             "archive_sha256": "a" * 64,
             "commit_sha": "b" * 40,
+            "source_tree_sha256": "c" * 64,
         },
     )
     assert metadata["working_tree_dirty"] is False
     assert metadata["provenance"] == {
-        "source": "verified_archive",
+        "source": "verified_archive_git_bound",
         "archive_sha256": "a" * 64,
         "commit_sha": "b" * 40,
+        "source_tree_sha256": "c" * 64,
     }

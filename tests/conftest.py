@@ -3,13 +3,26 @@
 import pytest
 
 
-def pytest_collection_modifyitems(items):
+def pytest_addoption(parser):
+    parser.addoption(
+        "--allow-sealed-test",
+        action="store_true",
+        help="Explicitly authorize tests marked sealed to open held-out artifacts.",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
     """Assign live-service ownership from fixture usage for acceptance tiers."""
     integration_marker = pytest.mark.integration
+    sealed_skip = pytest.mark.skip(
+        reason="sealed test requires explicit --allow-sealed-test authorization"
+    )
     for item in items:
         is_integration_path = "/tests/integration/" in str(item.path).replace("\\", "/")
         if is_integration_path or {"r5_live", "r5_other_live"}.intersection(item.fixturenames):
             item.add_marker(integration_marker)
+        if not config.getoption("--allow-sealed-test") and item.get_closest_marker("sealed"):
+            item.add_marker(sealed_skip)
 
 
 @pytest.fixture(autouse=True)

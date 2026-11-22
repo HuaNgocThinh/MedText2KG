@@ -1771,14 +1771,17 @@ Run the read-only preflight before artifact-backed tests:
 
 ```bash
 uv run python scripts/preflight_artifacts.py \
-  --contract configs/artifacts/r5_artifact_contract_v1.yaml
+  --contract configs/artifacts/r5_artifact_contract_v1.yaml \
+  --tier artifact_backed
 ```
 
-The command returns deterministic JSON and a non-zero exit status for missing,
-changed, incomplete, or unauthorized artifacts. Sealed held-out data is never
-opened unless the operator explicitly supplies `--allow-sealed-test`; the
+The command returns deterministic JSON for the selected tier and a non-zero
+exit status for missing, changed, incomplete, or unauthorized artifacts.
+Sealed held-out data is never opened unless the operator selects
+`sealed_final_evaluation` and explicitly supplies `--allow-sealed-test`; the
 current contract intentionally leaves its restore source and checksum as
-owner-required fields.
+owner-required fields. `hermetic` selects no artifact files, so it cannot be
+blocked by unavailable sealed data.
 
 The test ownership is explicit:
 
@@ -1787,11 +1790,25 @@ The test ownership is explicit:
 - `sealed`: explicit held-out evaluation authorization;
 - `integration`: disposable Neo4j/Redis only.
 
+The read-only collection inventory records every test's markers, service
+fixtures, selected acceptance commands, and sealed authorization requirement:
+
+```bash
+uv run python scripts/pytest_tier_inventory.py tests \
+  --output /tmp/medtext2kg-pytest-tier-inventory.json
+```
+
+Pytest skips tests marked `sealed` by default before fixtures can open a
+held-out file. Running that tier requires an explicit owner-authorized flag:
+`uv run pytest tests -m sealed --allow-sealed-test`.
+
 For a clean-source browser run, extract the archive into its own temporary
 directory, install the locked frontend dependencies there with
 `npm --prefix frontend ci`, and run the isolated runner. The runner rejects a
 symlinked `frontend/node_modules`. A source archive without `.git` must be
-invoked with `--source-archive`, `--source-archive-sha256`, and
-`--source-commit-sha`; it verifies the archive digest before recording
-`provenance.source=verified_archive`. An injected SHA is never described as
-recovered Git history.
+invoked with `--source-archive`, `--source-archive-sha256`,
+`--source-commit-sha`, and `--source-repository`. The runner compares the
+archive tree with the claimed commit in that independent repository and checks
+the extracted source before recording
+`provenance.source=verified_archive_git_bound`. An injected SHA is never
+described as recovered Git history.

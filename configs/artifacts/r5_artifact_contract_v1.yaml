@@ -10,14 +10,44 @@ test_tiers:
     description: Tracked source and synthetic fixtures only; no private/frozen artifacts.
     requires_preflight: false
     sealed: false
+    artifact_ids: []
   - id: artifact_backed
     description: Frozen/generated artifacts after this contract is verified.
     requires_preflight: true
     sealed: false
+    artifact_ids:
+      - disease_diagnosis_raw_source
+      - r3_hard_train
+      - r3_hard_validation
+      - r3_ood_train
+      - r3_ood_validation
+      - r3_robust_mixture_train
+      - ontology_index_bundle
+      - ontology_index_entities
+      - ontology_index_entities_metadata
+      - ontology_index_metadata
+      - ontology_index_relations
+      - ontology_index_relations_metadata
+      - student_kd_train
   - id: sealed_final_evaluation
     description: Explicitly authorized held-out evaluation only.
     requires_preflight: true
     sealed: true
+    artifact_ids:
+      - disease_diagnosis_raw_source
+      - disease_diagnosis_held_out_test
+      - r3_hard_train
+      - r3_hard_validation
+      - r3_ood_train
+      - r3_ood_validation
+      - r3_robust_mixture_train
+      - ontology_index_bundle
+      - ontology_index_entities
+      - ontology_index_entities_metadata
+      - ontology_index_metadata
+      - ontology_index_relations
+      - ontology_index_relations_metadata
+      - student_kd_train
 
 artifacts:
   - artifact_id: disease_diagnosis_raw_source

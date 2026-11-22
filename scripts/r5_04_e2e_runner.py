@@ -13,12 +13,13 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -546,17 +547,149 @@ def _source_manifest_hash(root: Path, relevant_paths: list[str]) -> str:
     return manifest_hash.hexdigest()
 
 
+def _git_command(repository: Path, arguments: list[str]) -> subprocess.CompletedProcess[bytes]:
+    """Run a read-only Git command against an independently supplied repository."""
+    result = subprocess.run(
+        ["git", "-C", str(repository), *arguments],
+        check=False,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise IsolationError(f"Git provenance check failed: {detail or 'unknown error'}")
+    return result
+
+
+def _archive_file_hashes(archive: Path) -> dict[str, str]:
+    """Read regular archive members without extracting or following links."""
+    files: dict[str, str] = {}
+    try:
+        with tarfile.open(archive, mode="r:*") as handle:
+            for member in handle.getmembers():
+                if member.issym() or member.islnk():
+                    raise IsolationError(f"source archive contains a link member: {member.name!r}")
+                if member.isdir():
+                    continue
+                if not member.isfile():
+                    raise IsolationError(
+                        f"source archive contains unsupported member: {member.name!r}"
+                    )
+                path = PurePosixPath(member.name)
+                if path.is_absolute() or ".." in path.parts:
+                    raise IsolationError(f"source archive contains an unsafe path: {member.name!r}")
+                name = "/".join(part for part in path.parts if part not in ("", "."))
+                if not name or name in files:
+                    raise IsolationError(f"source archive contains duplicate path: {name!r}")
+                extracted = handle.extractfile(member)
+                if extracted is None:
+                    raise IsolationError(f"source archive member is unreadable: {name!r}")
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: extracted.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                files[name] = digest.hexdigest()
+    except (OSError, tarfile.TarError) as exc:
+        raise IsolationError(f"source archive is not a readable tar archive: {exc}") from exc
+    return files
+
+
+def _git_file_hashes(repository: Path, commit_sha: str) -> dict[str, str]:
+    """Resolve every regular tracked file in a commit to a content digest."""
+    if not repository.is_dir():
+        raise IsolationError(f"source Git repository does not exist: {repository}")
+    _git_command(repository, ["cat-file", "-e", f"{commit_sha}^{{commit}}"])
+    listing = _git_command(repository, ["ls-tree", "-r", "-z", "--full-tree", commit_sha]).stdout
+    files: dict[str, str] = {}
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        try:
+            metadata, raw_path = record.split(b"\t", 1)
+            mode, object_type, _object_id = metadata.split(b" ", 2)
+            path = raw_path.decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise IsolationError("Git provenance tree is malformed") from exc
+        if object_type != b"blob":
+            continue
+        if mode == b"120000":
+            raise IsolationError(f"source commit contains unsupported symlink: {path!r}")
+        content = _git_command(repository, ["show", f"{commit_sha}:{path}"]).stdout
+        files[path] = hashlib.sha256(content).hexdigest()
+    return files
+
+
+def _align_archive_paths(
+    archive_files: dict[str, str], git_files: dict[str, str]
+) -> dict[str, str]:
+    """Map archive paths to commit paths, allowing one Git-archive prefix."""
+    if set(archive_files) == set(git_files):
+        return {name: name for name in archive_files}
+    prefixes = sorted({name.split("/", 1)[0] for name in archive_files})
+    for prefix in prefixes:
+        mapping: dict[str, str] = {}
+        for name in archive_files:
+            if not name.startswith(prefix + "/"):
+                break
+            mapping[name] = name[len(prefix) + 1 :]
+        else:
+            if set(mapping.values()) == set(git_files) and len(mapping) == len(git_files):
+                return mapping
+    raise IsolationError("source archive file tree does not match the claimed Git commit")
+
+
+def _verify_extracted_tree(
+    root: Path, archive_files: dict[str, str], archive_to_git: dict[str, str]
+) -> None:
+    """Check extracted source files against archive content without hashing dependencies."""
+    if not root.is_dir():
+        raise IsolationError(f"extracted source root does not exist: {root}")
+    root = root.resolve()
+    expected_paths = set(archive_to_git.values())
+    for archive_name, expected_hash in archive_files.items():
+        path = root / archive_to_git[archive_name]
+        try:
+            path.resolve().relative_to(root)
+        except ValueError as exc:
+            raise IsolationError(f"extracted source escapes archive root: {path}") from exc
+        if path.is_symlink() or not path.is_file():
+            raise IsolationError(f"extracted source does not match archive: {path}")
+        if _file_sha256(path) != expected_hash:
+            raise IsolationError(f"extracted source does not match archive: {path}")
+    actual_paths = set()
+    for path in root.rglob("*"):
+        if not path.is_file() or _manifest_path_excluded(path.relative_to(root)):
+            continue
+        actual_paths.add(path.relative_to(root).as_posix())
+    unexpected = sorted(actual_paths - expected_paths)
+    if unexpected:
+        raise IsolationError(
+            "extracted source contains files outside the verified archive: "
+            + ", ".join(unexpected[:5])
+        )
+
+
+def _tree_digest(files: dict[str, str]) -> str:
+    digest = hashlib.sha256()
+    for name in sorted(files):
+        digest.update(name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(files[name].encode("ascii"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
 def verify_archive_provenance(
     archive_path: str | Path,
     *,
     expected_sha256: str,
     commit_sha: str,
+    repository: str | Path | None = None,
+    extracted_root: str | Path | None = None,
 ) -> dict[str, str]:
-    """Verify an archive identity before allowing it to label an E2E run.
+    """Verify archive bytes, Git commit correspondence, and optional extraction.
 
-    A clean archive has no ``.git`` directory. The caller must provide the
-    reviewed commit identity and the expected archive digest; neither value is
-    inferred or accepted from the extracted source tree.
+    A claimed commit SHA is never sufficient by itself.  The independent Git
+    repository is required so the tree can be compared to the archive before
+    the archive is allowed to label an acceptance run.
     """
     import re
 
@@ -572,10 +705,26 @@ def verify_archive_provenance(
         raise IsolationError(
             f"source archive SHA-256 mismatch: expected {expected_sha256}, received {actual_sha256}"
         )
+    if repository is None:
+        raise IsolationError(
+            "an independent Git repository is required to bind the source archive to commit"
+        )
+    repository_path = Path(repository).expanduser().resolve()
+    archive_files = _archive_file_hashes(archive)
+    git_files = _git_file_hashes(repository_path, commit_sha)
+    archive_to_git = _align_archive_paths(archive_files, git_files)
+    if any(archive_files[name] != git_files[path] for name, path in archive_to_git.items()):
+        raise IsolationError("source archive contents do not match the claimed Git commit")
+    if extracted_root is not None:
+        _verify_extracted_tree(
+            Path(extracted_root).expanduser().resolve(), archive_files, archive_to_git
+        )
     return {
-        "source": "verified_archive",
+        "source": "verified_archive_git_bound",
         "archive_sha256": actual_sha256,
         "commit_sha": commit_sha,
+        "source_tree_sha256": _tree_digest(archive_files),
+        "git_tree_sha256": _tree_digest(git_files),
     }
 
 
@@ -645,15 +794,19 @@ def _discover_test_relevant_paths(root: Path = ROOT_DIR) -> list[str]:
     roots = (
         root / "src",
         root / "configs",
+        root / "scripts",
         root / "frontend" / "src",
         root / "frontend" / "public",
         root / "tests",
     )
     explicit = {
         "README.md",
+        "Dockerfile",
+        "docker-compose.yml",
         "pyproject.toml",
         "uv.lock",
         "scripts/bootstrap_neo4j_schema.py",
+        "scripts/pytest_tier_inventory.py",
         "scripts/r5_04_e2e_runner.py",
         "scripts/run_r5_04_e2e_isolated.sh",
         "src/medtext2kg/graph/client.py",
@@ -716,6 +869,10 @@ def _git_metadata(
         status_bytes = status.stdout.encode()
         provenance = {"source": "git", "commit_sha": sha}
     else:
+        if archive_provenance.get("source") != "verified_archive_git_bound":
+            raise IsolationError(
+                "archive provenance must be verified_archive_git_bound before it labels a run"
+            )
         sha = archive_provenance["commit_sha"]
         dirty = False
         status_bytes = b""
@@ -745,6 +902,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-archive", type=Path)
     parser.add_argument("--source-archive-sha256")
     parser.add_argument("--source-commit-sha")
+    parser.add_argument(
+        "--source-repository",
+        type=Path,
+        help="Independent Git repository used to bind a source archive to its commit.",
+    )
     return parser
 
 
@@ -759,17 +921,20 @@ def main(argv: list[str] | None = None) -> int:
             args.source_archive,
             args.source_archive_sha256,
             args.source_commit_sha,
+            args.source_repository,
         )
         if any(value is not None for value in provenance_args):
             if not all(value is not None for value in provenance_args):
                 raise IsolationError(
-                    "--source-archive, --source-archive-sha256, and --source-commit-sha "
-                    "must be provided together"
+                    "--source-archive, --source-archive-sha256, --source-commit-sha, and "
+                    "--source-repository must be provided together"
                 )
             archive_provenance = verify_archive_provenance(
                 args.source_archive,
                 expected_sha256=args.source_archive_sha256,
                 commit_sha=args.source_commit_sha,
+                repository=args.source_repository,
+                extracted_root=ROOT_DIR,
             )
         else:
             archive_provenance = None

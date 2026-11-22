@@ -26,6 +26,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
     parser.add_argument("--root", type=Path, default=Path("."))
     parser.add_argument(
+        "--tier",
+        required=True,
+        help="Acceptance tier to verify (for example hermetic or artifact_backed).",
+    )
+    parser.add_argument(
         "--allow-sealed-test",
         action="store_true",
         help="Authorize read-only inspection of sealed test artifacts.",
@@ -41,6 +46,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             contract,
             root=args.root,
             allow_sealed_test=args.allow_sealed_test,
+            tier_id=args.tier,
         )
     except ArtifactContractError as exc:
         payload = {

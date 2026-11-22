@@ -83,6 +83,13 @@ class TestTier(BaseModel):
     description: str = Field(min_length=1)
     requires_preflight: bool = False
     sealed: bool = False
+    artifact_ids: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_artifact_ids(self) -> TestTier:
+        if len(self.artifact_ids) != len(set(self.artifact_ids)):
+            raise ValueError(f"test tier {self.id!r} contains duplicate artifact IDs")
+        return self
 
 
 class ArtifactContract(BaseModel):
@@ -104,6 +111,18 @@ class ArtifactContract(BaseModel):
         tier_ids = [tier.id for tier in self.test_tiers]
         if len(tier_ids) != len(set(tier_ids)):
             raise ValueError("test tier IDs must be unique")
+        artifact_id_set = set(ids)
+        artifacts_by_id = {artifact.artifact_id: artifact for artifact in self.artifacts}
+        for tier in self.test_tiers:
+            unknown = sorted(set(tier.artifact_ids) - artifact_id_set)
+            if unknown:
+                raise ValueError(
+                    f"test tier {tier.id!r} references unknown artifact IDs: {unknown}"
+                )
+            if tier.sealed and not any(
+                artifacts_by_id[artifact_id].sealed for artifact_id in tier.artifact_ids
+            ):
+                raise ValueError(f"sealed test tier {tier.id!r} must select a sealed artifact")
         return self
 
 
@@ -132,6 +151,8 @@ class ArtifactPreflightResult(BaseModel):
     contract_id: str
     contract_version: int
     root: str
+    tier_id: str
+    selected_artifact_ids: tuple[str, ...]
     sealed_test_authorized: bool
     checks: tuple[ArtifactCheck, ...]
     errors: tuple[str, ...] = ()
@@ -229,14 +250,43 @@ def preflight_artifacts(
     *,
     root: str | Path = ".",
     allow_sealed_test: bool = False,
+    tier_id: str | None = None,
 ) -> ArtifactPreflightResult:
-    """Verify a contract without downloading, rebuilding, or mutating data."""
+    """Verify the selected contract scope without mutating or rebuilding data.
+
+    ``tier_id`` is intentionally explicit for acceptance runs.  ``None`` keeps
+    the historical Python API behaviour (inspect every declared artifact) for
+    callers constructing small synthetic contracts; the CLI always supplies a
+    concrete tier.
+    """
     root_path = Path(root).resolve()
     checks: list[ArtifactCheck] = []
     errors: list[str] = []
     warnings: list[str] = []
 
-    for artifact in contract.artifacts:
+    if tier_id is None:
+        selected_tier_id = "all"
+        selected_artifacts = contract.artifacts
+    else:
+        tier = next(
+            (candidate for candidate in contract.test_tiers if candidate.id == tier_id),
+            None,
+        )
+        if tier is None:
+            raise ArtifactContractError(
+                f"unknown artifact preflight tier {tier_id!r}; "
+                f"expected one of {[candidate.id for candidate in contract.test_tiers]}"
+            )
+        selected_tier_id = tier.id
+        selected_ids = set(tier.artifact_ids)
+        selected_artifacts = tuple(
+            artifact for artifact in contract.artifacts if artifact.artifact_id in selected_ids
+        )
+        if tier.sealed and not allow_sealed_test:
+            errors.append(f"tier {tier.id}: sealed evaluation requires --allow-sealed-test")
+
+    selected_artifact_ids = tuple(artifact.artifact_id for artifact in selected_artifacts)
+    for artifact in selected_artifacts:
         relative = Path(artifact.path)
         path = root_path / relative
         issues: list[str] = []
@@ -375,6 +425,8 @@ def preflight_artifacts(
         contract_id=contract.contract_id,
         contract_version=contract.contract_version,
         root=str(root_path),
+        tier_id=selected_tier_id,
+        selected_artifact_ids=selected_artifact_ids,
         sealed_test_authorized=allow_sealed_test,
         checks=tuple(checks),
         errors=tuple(errors),
