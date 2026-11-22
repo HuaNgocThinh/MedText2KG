@@ -25,6 +25,7 @@ def auth_headers_physician() -> dict[str, str]:
 
 
 # 1. Pipeline Process Endpoint
+@pytest.mark.integration
 def test_pipeline_process_valid_text(client: TestClient, auth_headers_researcher: dict[str, str]):
     payload = {
         "text": "The patient was diagnosed with bronchitis and fatigue.",
@@ -278,6 +279,7 @@ def test_job_submit_endpoint(client: TestClient, auth_headers_researcher: dict[s
 
 
 # 8. Job Status Polling Endpoint
+@pytest.mark.integration
 def test_job_status_poll_and_404(client: TestClient, auth_headers_researcher: dict[str, str]):
     # Non-existent job
     response = client.get("/api/v1/jobs/non_existent_job_12345", headers=auth_headers_researcher)

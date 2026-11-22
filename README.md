@@ -1758,3 +1758,40 @@ uv run --extra retrieval --extra student python -u \
 This writes `artifact_integrity.json`. Test metrics remain final reporting only:
 the protocol forbids model selection, prompt changes, hyperparameter tuning,
 retraining, and output repair based on test observations.
+
+## Artifact contract and acceptance tiers
+
+Research artifacts are not committed to Git. Their required paths, verified
+hashes, record counts, index metadata, provenance, and access restrictions are
+listed in [`configs/artifacts/r5_artifact_contract_v1.yaml`](configs/artifacts/r5_artifact_contract_v1.yaml).
+The contract is descriptive only: the preflight command never downloads,
+rebuilds, or mutates an artifact.
+
+Run the read-only preflight before artifact-backed tests:
+
+```bash
+uv run python scripts/preflight_artifacts.py \
+  --contract configs/artifacts/r5_artifact_contract_v1.yaml
+```
+
+The command returns deterministic JSON and a non-zero exit status for missing,
+changed, incomplete, or unauthorized artifacts. Sealed held-out data is never
+opened unless the operator explicitly supplies `--allow-sealed-test`; the
+current contract intentionally leaves its restore source and checksum as
+owner-required fields.
+
+The test ownership is explicit:
+
+- `hermetic`: tracked source and synthetic fixtures only;
+- `artifact`: generated or frozen research artifacts after preflight;
+- `sealed`: explicit held-out evaluation authorization;
+- `integration`: disposable Neo4j/Redis only.
+
+For a clean-source browser run, extract the archive into its own temporary
+directory, install the locked frontend dependencies there with
+`npm --prefix frontend ci`, and run the isolated runner. The runner rejects a
+symlinked `frontend/node_modules`. A source archive without `.git` must be
+invoked with `--source-archive`, `--source-archive-sha256`, and
+`--source-commit-sha`; it verifies the archive digest before recording
+`provenance.source=verified_archive`. An injected SHA is never described as
+recovered Git history.

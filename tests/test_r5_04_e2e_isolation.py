@@ -26,6 +26,8 @@ from r5_04_e2e_runner import (  # noqa: E402
     parse_loopback_endpoint,
     resolve_docker_daemon,
     validate_external_endpoint_overrides,
+    validate_frontend_dependencies,
+    verify_archive_provenance,
 )
 
 
@@ -67,6 +69,25 @@ def test_runner_allocates_distinct_available_ports():
 def test_runner_rejects_external_service_overrides():
     with pytest.raises(IsolationError, match="externally-owned"):
         validate_external_endpoint_overrides({"R5_E2E_NEO4J_URI": "bolt://127.0.0.1:17687"})
+
+
+def test_runner_rejects_symlinked_frontend_dependencies(tmp_path):
+    frontend = tmp_path / "frontend"
+    frontend.mkdir()
+    (frontend / "package-lock.json").write_text("{}", encoding="utf-8")
+    (frontend / "node_modules").symlink_to(
+        tmp_path / "external-node-modules", target_is_directory=True
+    )
+    with pytest.raises(IsolationError, match="must belong to this source environment"):
+        validate_frontend_dependencies(tmp_path)
+
+
+def test_runner_requires_lockfile_backed_frontend_dependencies(tmp_path):
+    frontend = tmp_path / "frontend"
+    frontend.mkdir()
+    (frontend / "package-lock.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(IsolationError, match="node_modules is missing"):
+        validate_frontend_dependencies(tmp_path)
 
 
 def test_runner_refuses_preexisting_container(monkeypatch):
@@ -333,6 +354,21 @@ def test_source_manifest_does_not_include_environment_secrets(tmp_path):
     assert _source_manifest_hash(tmp_path, ["src/service.py", ".env"]) == safe_hash
 
 
+def test_source_manifest_excludes_credential_files_and_key_material(tmp_path):
+    source = tmp_path / "src" / "service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("safe\n", encoding="utf-8")
+    secret_paths = ("src/credentials.json", "src/client.pem", "configs/server.key")
+    for name in secret_paths:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("secret material\n", encoding="utf-8")
+
+    discovered = runner._discover_test_relevant_paths(tmp_path)
+    assert "src/service.py" in discovered
+    assert all(name not in discovered for name in secret_paths)
+
+
 def test_source_manifest_discovers_backend_unit_and_integration_tests(tmp_path):
     for path in ("tests/unit/test_service.py", "tests/integration/test_service.py"):
         target = tmp_path / path
@@ -350,3 +386,57 @@ def test_source_manifest_includes_actual_frontend_runtime_config(tmp_path):
     config.write_text("export default {};\n", encoding="utf-8")
 
     assert "frontend/next.config.mjs" in runner._discover_test_relevant_paths(tmp_path)
+
+
+def test_source_manifest_discovers_tracked_configuration(tmp_path):
+    config = tmp_path / "configs" / "acceptance.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("tier: hermetic\n", encoding="utf-8")
+
+    discovered = runner._discover_test_relevant_paths(tmp_path)
+    assert "configs/acceptance.yaml" in discovered
+
+
+def test_archive_provenance_requires_matching_archive_and_commit_identity(tmp_path):
+    archive = tmp_path / "source.tar"
+    archive.write_bytes(b"synthetic archive")
+    expected = runner._file_sha256(archive)
+    provenance = verify_archive_provenance(
+        archive,
+        expected_sha256=expected,
+        commit_sha="a" * 40,
+    )
+    assert provenance == {
+        "source": "verified_archive",
+        "archive_sha256": expected,
+        "commit_sha": "a" * 40,
+    }
+    with pytest.raises(IsolationError, match="SHA-256 mismatch"):
+        verify_archive_provenance(
+            archive,
+            expected_sha256="0" * 64,
+            commit_sha="a" * 40,
+        )
+    with pytest.raises(IsolationError, match="commit SHA"):
+        verify_archive_provenance(
+            archive,
+            expected_sha256=expected,
+            commit_sha="not-a-commit",
+        )
+
+
+def test_archive_metadata_preserves_explicit_provenance_without_git_history():
+    metadata = runner._git_metadata(
+        relevant_paths=[],
+        archive_provenance={
+            "source": "verified_archive",
+            "archive_sha256": "a" * 64,
+            "commit_sha": "b" * 40,
+        },
+    )
+    assert metadata["working_tree_dirty"] is False
+    assert metadata["provenance"] == {
+        "source": "verified_archive",
+        "archive_sha256": "a" * 64,
+        "commit_sha": "b" * 40,
+    }

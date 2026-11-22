@@ -2074,7 +2074,8 @@ def test_batch1_quarantine_backend_contract_compatibility(client, auth_physician
             "CREATE (d:Document {id: 'DOC-SYNTH-RECORD-001', tenant_id: $tenant}) "
             "CREATE (q:QuarantineEntity {id: 'QR-SYNTH-RECORD-001', tenant_id: $tenant, "
             "created_at: '2026-11-05T01:00:00Z', review_status: 'PENDING', "
-            "confidence_score: 0.45, quarantine_reason: 'Confidence threshold violation (< 0.70)'}) "
+            "confidence_score: 0.45, quarantine_reason: "
+            "'Confidence threshold violation (< 0.70)'}) "
             "CREATE (d)-[:QUARANTINED_MENTIONS {tenant_id: $tenant}]->(q)",
             tenant=tenant,
         ).consume()

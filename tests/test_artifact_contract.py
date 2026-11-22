@@ -1,0 +1,196 @@
+"""Synthetic integrity tests for the read-only artifact contract."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from medtext2kg.artifact_contract import (
+    ArtifactContract,
+    ArtifactDefinition,
+    load_artifact_contract,
+    ordered_sample_digest,
+    preflight_artifacts,
+)
+
+CONTRACT_PATH = Path("configs/artifacts/r5_artifact_contract_v1.yaml")
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _bundle_sha(directory: Path, names: list[str]) -> str:
+    digest = hashlib.sha256()
+    for name in sorted(names):
+        digest.update(name.encode())
+        digest.update(b"\0")
+        digest.update(_sha(directory / name).encode())
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def _synthetic_contract(root: Path) -> ArtifactContract:
+    records = root / "records.jsonl"
+    records.write_text('{"sample_id":"a"}\n{"sample_id":"b"}\n', encoding="utf-8")
+    count, digest, error = ordered_sample_digest(records)
+    assert error is None
+    index = root / "index"
+    index.mkdir()
+    names = [
+        "entities.faiss",
+        "entities.json",
+        "metadata.json",
+        "relations.faiss",
+        "relations.json",
+    ]
+    for name in names:
+        (index / name).write_bytes(name.encode())
+    (index / "metadata.json").write_text(
+        json.dumps(
+            {
+                "embedding_dimension": 8,
+                "config": {"embedding_model": "synthetic-model"},
+                "entity_document_count": 1,
+                "relation_document_count": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return ArtifactContract.model_validate(
+        {
+            "contract_id": "synthetic",
+            "contract_version": 1,
+            "description": "synthetic contract",
+            "test_tiers": [{"id": "hermetic", "description": "synthetic"}],
+            "artifacts": [
+                {
+                    "artifact_id": "records",
+                    "version": "1",
+                    "path": "records.jsonl",
+                    "kind": "jsonl",
+                    "sha256": _sha(records),
+                    "size_bytes": records.stat().st_size,
+                    "record_count": count,
+                    "ordered_sample_digest": digest,
+                },
+                {
+                    "artifact_id": "index",
+                    "version": "1",
+                    "path": "index",
+                    "kind": "index_bundle",
+                    "bundle_sha256": _bundle_sha(index, names),
+                    "files": names,
+                    "metadata_expectations": {
+                        "embedding_dimension": 8,
+                        "config.embedding_model": "synthetic-model",
+                        "entity_document_count": 1,
+                        "relation_document_count": 1,
+                    },
+                },
+            ],
+        }
+    )
+
+
+def test_tracked_contract_loads_and_has_explicit_owner_unknown_fields():
+    contract = load_artifact_contract(CONTRACT_PATH)
+    assert contract.contract_id == "r5_artifact_contract_v1"
+    assert {tier.id for tier in contract.test_tiers} == {
+        "hermetic",
+        "artifact_backed",
+        "sealed_final_evaluation",
+    }
+    test_artifact = next(
+        artifact
+        for artifact in contract.artifacts
+        if artifact.artifact_id == "disease_diagnosis_held_out_test"
+    )
+    assert test_artifact.sealed is True
+    assert "sha256" in test_artifact.owner_required
+    mixture = next(
+        artifact
+        for artifact in contract.artifacts
+        if artifact.artifact_id == "r3_robust_mixture_train"
+    )
+    assert mixture.record_count == 6352
+    assert mixture.ordered_sample_digest_trailing_newline is True
+    assert all(not Path(artifact.path).is_absolute() for artifact in contract.artifacts)
+
+
+def test_preflight_accepts_synthetic_files_and_checks_metadata(tmp_path):
+    contract = _synthetic_contract(tmp_path)
+    result = preflight_artifacts(contract, root=tmp_path)
+    repeat = preflight_artifacts(contract, root=tmp_path)
+    assert result.valid is True
+    assert [check.status for check in result.checks] == ["verified", "verified"]
+    assert result.errors == ()
+    assert result.model_dump_json(indent=2) == repeat.model_dump_json(indent=2)
+
+
+@pytest.mark.parametrize("mutation", ["bytes", "record_count", "ordered_sample_digest"])
+def test_preflight_rejects_integrity_mismatch(tmp_path, mutation):
+    contract = _synthetic_contract(tmp_path)
+    payload = contract.model_dump(mode="python")
+    record = payload["artifacts"][0]
+    if mutation == "bytes":
+        (tmp_path / "records.jsonl").write_text('{"sample_id":"changed"}\n', encoding="utf-8")
+    elif mutation == "record_count":
+        record["record_count"] = 3
+    else:
+        record["ordered_sample_digest"] = "0" * 64
+    changed = ArtifactContract.model_validate(payload)
+    result = preflight_artifacts(changed, root=tmp_path)
+    assert result.valid is False
+    assert any("mismatch" in error for error in result.errors)
+
+
+def test_preflight_reports_missing_artifact_without_rebuilding(tmp_path):
+    contract = _synthetic_contract(tmp_path)
+    (tmp_path / "records.jsonl").unlink()
+    result = preflight_artifacts(contract, root=tmp_path)
+    assert result.valid is False
+    assert any("records: missing file" in error for error in result.errors)
+
+
+def test_sealed_artifact_is_not_opened_without_explicit_authorization(tmp_path):
+    path = tmp_path / "sealed.jsonl"
+    path.write_text('{"sample_id":"sealed"}\n', encoding="utf-8")
+    contract = ArtifactContract.model_validate(
+        {
+            "contract_id": "sealed",
+            "contract_version": 1,
+            "description": "sealed synthetic contract",
+            "test_tiers": [{"id": "sealed", "description": "sealed", "sealed": True}],
+            "artifacts": [
+                {
+                    "artifact_id": "sealed",
+                    "version": "1",
+                    "path": "sealed.jsonl",
+                    "kind": "sealed",
+                    "sha256": _sha(path),
+                    "sealed": True,
+                    "requires_explicit_authorization": True,
+                }
+            ],
+        }
+    )
+    result = preflight_artifacts(contract, root=tmp_path)
+    assert result.valid is False
+    assert result.checks[0].status == "sealed_not_authorized"
+    assert result.checks[0].actual_sha256 is None
+
+
+def test_contract_rejects_absolute_or_parent_paths():
+    for path in ("/tmp/data.jsonl", "../data.jsonl"):
+        with pytest.raises(ValueError, match="repository-relative"):
+            ArtifactDefinition(
+                artifact_id="bad",
+                version="1",
+                path=path,
+                kind="file",
+                sha256="0" * 64,
+            )

@@ -7,6 +7,8 @@ from neo4j.exceptions import GqlError
 
 from medtext2kg.graph.client import Neo4jClient
 
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture
 def neo4j_client() -> Iterator[Neo4jClient]:

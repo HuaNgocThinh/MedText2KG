@@ -19,6 +19,7 @@ from medtext2kg.pipeline.batch_processor import BatchPipelineProcessor
 from medtext2kg.pipeline.e2e import EndToEndPipeline
 
 
+@pytest.mark.artifact
 def test_clinical_dataset_loader_path_resolution() -> None:
     loader = ClinicalDatasetLoader()
     assert loader.file_path.exists()
@@ -57,6 +58,7 @@ def test_clinical_dataset_loader_narrative_generation() -> None:
     assert "Prescribed plan: Medication and rest." in narrative
 
 
+@pytest.mark.artifact
 def test_clinical_dataset_loader_load_and_stream() -> None:
     loader = ClinicalDatasetLoader()
     stream_gen = loader.iter_records()

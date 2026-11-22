@@ -3,6 +3,15 @@
 import pytest
 
 
+def pytest_collection_modifyitems(items):
+    """Assign live-service ownership from fixture usage for acceptance tiers."""
+    integration_marker = pytest.mark.integration
+    for item in items:
+        is_integration_path = "/tests/integration/" in str(item.path).replace("\\", "/")
+        if is_integration_path or {"r5_live", "r5_other_live"}.intersection(item.fixturenames):
+            item.add_marker(integration_marker)
+
+
 @pytest.fixture(autouse=True)
 def explicit_demo_runtime(monkeypatch):
     from medtext2kg.auth.jwt_validator import reset_jwt_validator

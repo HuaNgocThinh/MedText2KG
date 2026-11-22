@@ -85,12 +85,17 @@ def benchmark_corpus(r5_live, corpus_records):
     return ClinicalGraphRAGPipeline(driver=sink.driver), tenant, len(items)
 
 
+@pytest.mark.artifact
+@pytest.mark.sealed
 def test_gold_facts_scope_patients_to_their_document(corpus_records):
     facts = gold_facts(corpus_records[1])
     assert ("Patient [disease_diagnosis:6]", "HAS_DISEASE", "Flu") in facts
     assert ("Document disease_diagnosis:6", "MENTIONS", "Fever") in facts
 
 
+@pytest.mark.integration
+@pytest.mark.artifact
+@pytest.mark.sealed
 def test_20_case_clinical_benchmark_suite(
     benchmark_dataset,
     benchmark_corpus,

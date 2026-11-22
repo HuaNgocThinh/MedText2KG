@@ -25,6 +25,8 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 OWNER_LABEL = "com.medtext2kg.r5-04.runner"
 ROLE_LABEL = "com.medtext2kg.r5-04.role"
 RUNNER_VERSION = "r5-04-isolated-v2"
+_SHA256_RE = r"^[0-9a-f]{64}$"
+_COMMIT_SHA_RE = r"^[0-9a-f]{40}$"
 
 
 class IsolationError(RuntimeError):
@@ -162,6 +164,23 @@ def validate_external_endpoint_overrides(environment: dict[str, str]) -> None:
     if configured:
         raise IsolationError(
             "isolated runner does not accept externally-owned endpoints: " + ", ".join(configured)
+        )
+
+
+def validate_frontend_dependencies(root: Path = ROOT_DIR) -> None:
+    """Require a real lockfile-backed dependency tree, never a developer symlink."""
+    lockfile = root / "frontend" / "package-lock.json"
+    node_modules = root / "frontend" / "node_modules"
+    if not lockfile.is_file():
+        raise IsolationError("frontend/package-lock.json is required for isolated E2E")
+    if node_modules.is_symlink():
+        raise IsolationError(
+            "frontend/node_modules must belong to this source environment; "
+            "run npm ci instead of using a symlink"
+        )
+    if not node_modules.is_dir():
+        raise IsolationError(
+            "frontend/node_modules is missing; run npm ci in the clean source environment"
         )
 
 
@@ -527,6 +546,47 @@ def _source_manifest_hash(root: Path, relevant_paths: list[str]) -> str:
     return manifest_hash.hexdigest()
 
 
+def verify_archive_provenance(
+    archive_path: str | Path,
+    *,
+    expected_sha256: str,
+    commit_sha: str,
+) -> dict[str, str]:
+    """Verify an archive identity before allowing it to label an E2E run.
+
+    A clean archive has no ``.git`` directory. The caller must provide the
+    reviewed commit identity and the expected archive digest; neither value is
+    inferred or accepted from the extracted source tree.
+    """
+    import re
+
+    archive = Path(archive_path).expanduser().resolve()
+    if not re.fullmatch(_SHA256_RE, expected_sha256):
+        raise IsolationError("source archive SHA-256 must be 64 lowercase hexadecimal characters")
+    if not re.fullmatch(_COMMIT_SHA_RE, commit_sha):
+        raise IsolationError("source archive commit SHA must be a 40-character hexadecimal SHA")
+    if not archive.is_file():
+        raise IsolationError(f"source archive does not exist: {archive}")
+    actual_sha256 = _file_sha256(archive)
+    if actual_sha256 != expected_sha256:
+        raise IsolationError(
+            f"source archive SHA-256 mismatch: expected {expected_sha256}, received {actual_sha256}"
+        )
+    return {
+        "source": "verified_archive",
+        "archive_sha256": actual_sha256,
+        "commit_sha": commit_sha,
+    }
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 _MANIFEST_EXCLUDED_PARTS = frozenset(
     {
         ".git",
@@ -541,9 +601,33 @@ _MANIFEST_EXCLUDED_PARTS = frozenset(
         "models",
     }
 )
-_MANIFEST_EXCLUDED_NAMES = frozenset({".env", ".env.local", ".env.test", ".env.production"})
+_MANIFEST_EXCLUDED_NAMES = frozenset(
+    {
+        ".env",
+        ".env.local",
+        ".env.test",
+        ".env.production",
+        "credentials.json",
+        "credentials.yaml",
+        "secrets.yaml",
+    }
+)
 _MANIFEST_EXCLUDED_SUFFIXES = frozenset(
-    {".db", ".sqlite", ".sqlite3", ".ckpt", ".onnx", ".pt", ".pth", ".safetensors"}
+    {
+        ".db",
+        ".sqlite",
+        ".sqlite3",
+        ".ckpt",
+        ".onnx",
+        ".pt",
+        ".pth",
+        ".safetensors",
+        ".pem",
+        ".key",
+        ".crt",
+        ".p12",
+        ".jks",
+    }
 )
 
 
@@ -560,6 +644,7 @@ def _discover_test_relevant_paths(root: Path = ROOT_DIR) -> list[str]:
     """Discover source/config files that can affect the isolated acceptance run."""
     roots = (
         root / "src",
+        root / "configs",
         root / "frontend" / "src",
         root / "frontend" / "public",
         root / "tests",
@@ -613,18 +698,36 @@ def _git_metadata(
     relevant_paths: list[str] | None = None,
     *,
     environment: dict[str, str] | None = None,
+    archive_provenance: dict[str, str] | None = None,
 ) -> dict[str, object]:
     environment = environment or dict(os.environ)
-    sha = _run(["git", "rev-parse", "HEAD"], capture_output=True).stdout.strip()
-    status = _run(["git", "status", "--porcelain", "--untracked-files=all"], capture_output=True)
-    dirty = bool(status.stdout.strip())
+    if archive_provenance is None:
+        try:
+            sha = _run(["git", "rev-parse", "HEAD"], capture_output=True).stdout.strip()
+            status = _run(
+                ["git", "status", "--porcelain", "--untracked-files=all"],
+                capture_output=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise IsolationError(
+                "Git metadata unavailable; provide verified archive provenance explicitly"
+            ) from exc
+        dirty = bool(status.stdout.strip())
+        status_bytes = status.stdout.encode()
+        provenance = {"source": "git", "commit_sha": sha}
+    else:
+        sha = archive_provenance["commit_sha"]
+        dirty = False
+        status_bytes = b""
+        provenance = dict(archive_provenance)
     relevant_paths = relevant_paths or _discover_test_relevant_paths()
-    manifest_hash = hashlib.sha256(status.stdout.encode())
+    manifest_hash = hashlib.sha256(status_bytes)
     manifest_hash.update(_source_manifest_hash(ROOT_DIR, relevant_paths).encode())
     return {
         "commit_sha": sha,
         "working_tree_dirty": dirty,
         "source_manifest_sha256": manifest_hash.hexdigest(),
+        "provenance": provenance,
         "relevant_paths": relevant_paths,
         "dependency_versions": _dependency_versions(environment),
     }
@@ -639,6 +742,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neo4j-image", default="neo4j:5.26-community")
     parser.add_argument("--redis-image", default="redis:7-alpine")
+    parser.add_argument("--source-archive", type=Path)
+    parser.add_argument("--source-archive-sha256")
+    parser.add_argument("--source-commit-sha")
     return parser
 
 
@@ -648,6 +754,25 @@ def main(argv: list[str] | None = None) -> int:
     signal_handlers: dict[int, signal.Handlers] = {}
     try:
         validate_external_endpoint_overrides(environment)
+        validate_frontend_dependencies()
+        provenance_args = (
+            args.source_archive,
+            args.source_archive_sha256,
+            args.source_commit_sha,
+        )
+        if any(value is not None for value in provenance_args):
+            if not all(value is not None for value in provenance_args):
+                raise IsolationError(
+                    "--source-archive, --source-archive-sha256, and --source-commit-sha "
+                    "must be provided together"
+                )
+            archive_provenance = verify_archive_provenance(
+                args.source_archive,
+                expected_sha256=args.source_archive_sha256,
+                commit_sha=args.source_commit_sha,
+            )
+        else:
+            archive_provenance = None
         docker_daemon = _assert_docker_available(environment)
         signal_handlers = _install_signal_handlers()
         run_id = uuid.uuid4().hex[:12]
@@ -815,7 +940,10 @@ def main(argv: list[str] | None = None) -> int:
                 ["npm", "--prefix", "frontend", "run", "build"],
                 env={**runtime_env, "BACKEND_API_URL": endpoints["api"].url},
             )
-            metadata = _git_metadata(environment=runtime_env)
+            metadata = _git_metadata(
+                environment=runtime_env,
+                archive_provenance=archive_provenance,
+            )
             metadata.update(
                 {
                     "runner_version": RUNNER_VERSION,
