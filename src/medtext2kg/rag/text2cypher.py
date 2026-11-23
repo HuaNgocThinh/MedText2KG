@@ -183,6 +183,7 @@ class ClinicalText2CypherEngine:
             "OPTIONAL MATCH (center)-[r]-(neighbor) "
             "WHERE NOT neighbor:QuarantineEntity "
             "  AND coalesce(neighbor.review_status, 'AUTO_APPROVED') IN $approved_statuses "
+            "  AND coalesce(r.review_status, 'AUTO_APPROVED') IN $approved_statuses "
             "RETURN center, r, neighbor"
         )
         return self.validator.validate_and_sanitize(

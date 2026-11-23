@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,6 +22,31 @@ SHA256_PATTERN = r"^[0-9a-f]{64}$"
 
 class ArtifactContractError(ValueError):
     """The artifact contract is malformed or cannot be read."""
+
+
+@dataclass(frozen=True)
+class ArtifactPhysicalPath:
+    """One physical file/directory represented by one or more declarations.
+
+    A contract may intentionally describe an index bundle and also expose each
+    member as an individually verifiable artifact.  The registry gives those
+    declarations one physical identity so staging and validation cannot copy a
+    member twice or silently choose between conflicting integrity metadata.
+    """
+
+    path: str
+    kind: Literal["file", "directory"]
+    artifact_ids: tuple[str, ...]
+    declaration_kind: str | None = None
+    expected_sha256: str | None = None
+    expected_size_bytes: int | None = None
+    expected_record_count: int | None = None
+    expected_ordered_sample_digest: str | None = None
+    record_format: str | None = None
+    ordered_sample_digest_trailing_newline: bool | None = None
+    bundle_sha256: str | None = None
+    bundle_files: tuple[str, ...] = ()
+    metadata_expectations: dict[str, Any] | None = None
 
 
 class ArtifactDefinition(BaseModel):
@@ -58,13 +84,33 @@ class ArtifactDefinition(BaseModel):
     @model_validator(mode="after")
     def validate_identity(self) -> ArtifactDefinition:
         path = Path(self.path)
-        if path.is_absolute() or ".." in path.parts:
+        if (
+            path.is_absolute()
+            or ".." in path.parts
+            or "." in path.parts
+            or path.as_posix() != self.path
+        ):
             raise ValueError(f"artifact path must be repository-relative: {self.path!r}")
         if self.kind == "index_bundle":
             if not self.files:
                 raise ValueError(f"index bundle {self.artifact_id!r} must list files")
             if self.bundle_sha256 is None:
                 raise ValueError(f"index bundle {self.artifact_id!r} needs bundle_sha256")
+            normalized_members = []
+            for member in self.files:
+                member_path = Path(member)
+                if (
+                    not member
+                    or member_path.is_absolute()
+                    or ".." in member_path.parts
+                    or "." in member_path.parts
+                ):
+                    raise ValueError(
+                        f"index bundle member must be a normalized relative path: {member!r}"
+                    )
+                normalized_members.append(member_path.as_posix())
+            if len(normalized_members) != len(set(normalized_members)):
+                raise ValueError(f"index bundle {self.artifact_id!r} lists duplicate files")
         if self.sealed and not self.requires_explicit_authorization:
             raise ValueError(f"sealed artifact {self.artifact_id!r} needs explicit authorization")
         if (
@@ -126,6 +172,196 @@ class ArtifactContract(BaseModel):
         return self
 
 
+def _metadata_conflicts(
+    path: str,
+    existing: ArtifactPhysicalPath,
+    candidate: ArtifactPhysicalPath,
+) -> list[str]:
+    """Return conflicting integrity metadata for one physical path."""
+    conflicts: list[str] = []
+    for field in (
+        "expected_sha256",
+        "expected_size_bytes",
+        "expected_record_count",
+        "expected_ordered_sample_digest",
+    ):
+        old = getattr(existing, field)
+        new = getattr(candidate, field)
+        if old is not None and new is not None and old != new:
+            conflicts.append(f"{path}: conflicting {field}")
+    if existing.kind != candidate.kind:
+        conflicts.append(f"{path}: conflicting physical kinds")
+    if (
+        existing.declaration_kind is not None
+        and candidate.declaration_kind is not None
+        and existing.declaration_kind != candidate.declaration_kind
+    ):
+        conflicts.append(f"{path}: conflicting declaration kinds")
+    if (
+        existing.record_format is not None
+        and candidate.record_format is not None
+        and existing.record_format != candidate.record_format
+    ):
+        conflicts.append(f"{path}: conflicting record_format")
+    if (
+        existing.ordered_sample_digest_trailing_newline is not None
+        and candidate.ordered_sample_digest_trailing_newline is not None
+        and existing.ordered_sample_digest_trailing_newline
+        != candidate.ordered_sample_digest_trailing_newline
+    ):
+        conflicts.append(f"{path}: conflicting ordered sample digest newline policy")
+    if existing.kind == "directory":
+        if (
+            existing.bundle_sha256 is not None
+            and candidate.bundle_sha256 is not None
+            and existing.bundle_sha256 != candidate.bundle_sha256
+        ):
+            conflicts.append(f"{path}: conflicting bundle_sha256")
+        if (
+            existing.bundle_files
+            and candidate.bundle_files
+            and (existing.bundle_files != candidate.bundle_files)
+        ):
+            conflicts.append(f"{path}: conflicting bundle files")
+        if (
+            existing.metadata_expectations is not None
+            and candidate.metadata_expectations is not None
+            and existing.metadata_expectations != candidate.metadata_expectations
+        ):
+            conflicts.append(f"{path}: conflicting metadata expectations")
+    return conflicts
+
+
+def build_artifact_physical_registry(
+    contract: ArtifactContract,
+    *,
+    tier_id: str | None = None,
+) -> dict[str, ArtifactPhysicalPath]:
+    """Build a collision-aware registry of declared physical paths.
+
+    Matching duplicate declarations are allowed.  Bundle roots and their
+    declared members are the only permitted parent/child overlap; all other
+    overlaps fail before any artifact is opened or staged.
+    """
+    if tier_id is None:
+        artifacts = contract.artifacts
+    else:
+        tier = next((item for item in contract.test_tiers if item.id == tier_id), None)
+        if tier is None:
+            raise ArtifactContractError(f"unknown artifact preflight tier {tier_id!r}")
+        selected = set(tier.artifact_ids)
+        artifacts = tuple(item for item in contract.artifacts if item.artifact_id in selected)
+
+    registry: dict[str, ArtifactPhysicalPath] = {}
+    bundle_members: dict[str, set[str]] = {}
+
+    def add(candidate: ArtifactPhysicalPath) -> None:
+        existing = registry.get(candidate.path)
+        if existing is None:
+            registry[candidate.path] = candidate
+            return
+        conflicts = _metadata_conflicts(candidate.path, existing, candidate)
+        if conflicts:
+            raise ArtifactContractError("; ".join(conflicts))
+        ids = tuple(dict.fromkeys((*existing.artifact_ids, *candidate.artifact_ids)))
+        registry[candidate.path] = ArtifactPhysicalPath(
+            path=existing.path,
+            kind=existing.kind,
+            artifact_ids=ids,
+            declaration_kind=existing.declaration_kind or candidate.declaration_kind,
+            expected_sha256=existing.expected_sha256 or candidate.expected_sha256,
+            expected_size_bytes=existing.expected_size_bytes
+            if existing.expected_size_bytes is not None
+            else candidate.expected_size_bytes,
+            expected_record_count=existing.expected_record_count
+            if existing.expected_record_count is not None
+            else candidate.expected_record_count,
+            expected_ordered_sample_digest=existing.expected_ordered_sample_digest
+            if existing.expected_ordered_sample_digest is not None
+            else candidate.expected_ordered_sample_digest,
+            record_format=existing.record_format or candidate.record_format,
+            ordered_sample_digest_trailing_newline=(
+                existing.ordered_sample_digest_trailing_newline
+                if existing.ordered_sample_digest_trailing_newline is not None
+                else candidate.ordered_sample_digest_trailing_newline
+            ),
+            bundle_sha256=existing.bundle_sha256 or candidate.bundle_sha256,
+            bundle_files=existing.bundle_files or candidate.bundle_files,
+            metadata_expectations=existing.metadata_expectations or candidate.metadata_expectations,
+        )
+
+    for artifact in artifacts:
+        artifact_path = Path(artifact.path).as_posix()
+        if artifact.kind == "index_bundle":
+            bundle_members[artifact_path] = {Path(member).as_posix() for member in artifact.files}
+            add(
+                ArtifactPhysicalPath(
+                    path=artifact_path,
+                    kind="directory",
+                    artifact_ids=(artifact.artifact_id,),
+                    declaration_kind=artifact.kind,
+                    bundle_sha256=artifact.bundle_sha256,
+                    bundle_files=tuple(sorted(bundle_members[artifact_path])),
+                    metadata_expectations=dict(artifact.metadata_expectations),
+                )
+            )
+            for member in bundle_members[artifact_path]:
+                physical = (Path(artifact_path) / member).as_posix()
+                add(
+                    ArtifactPhysicalPath(
+                        path=physical,
+                        kind="file",
+                        artifact_ids=(artifact.artifact_id,),
+                    )
+                )
+        else:
+            add(
+                ArtifactPhysicalPath(
+                    path=artifact_path,
+                    kind="file",
+                    artifact_ids=(artifact.artifact_id,),
+                    declaration_kind=artifact.kind,
+                    expected_sha256=artifact.sha256,
+                    expected_size_bytes=artifact.size_bytes,
+                    expected_record_count=artifact.record_count,
+                    expected_ordered_sample_digest=artifact.ordered_sample_digest,
+                    record_format=artifact.record_format,
+                    ordered_sample_digest_trailing_newline=(
+                        artifact.ordered_sample_digest_trailing_newline
+                        if artifact.ordered_sample_digest is not None
+                        else None
+                    ),
+                )
+            )
+
+    paths = sorted(registry)
+    for index, first in enumerate(paths):
+        first_path = Path(first)
+        for second in paths[index + 1 :]:
+            second_path = Path(second)
+            if first_path == second_path:
+                continue
+            if not (
+                first_path.is_relative_to(second_path) or second_path.is_relative_to(first_path)
+            ):
+                continue
+            ancestor, descendant = (
+                (first_path, second_path)
+                if second_path.is_relative_to(first_path)
+                else (second_path, first_path)
+            )
+            allowed = registry[str(ancestor)].kind == "directory" and any(
+                descendant == ancestor / member
+                for member in bundle_members.get(ancestor.as_posix(), set())
+            )
+            if not allowed:
+                raise ArtifactContractError(
+                    f"artifact declarations overlap outside an index bundle: "
+                    f"{ancestor.as_posix()} and {descendant.as_posix()}"
+                )
+    return registry
+
+
 class ArtifactCheck(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -169,8 +405,17 @@ def load_artifact_contract(path: str | Path) -> ArtifactContract:
     contract_path = Path(path)
     try:
         payload = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
-        return ArtifactContract.model_validate(payload)
-    except (OSError, UnicodeError, yaml.YAMLError, ValidationError, TypeError) as exc:
+        contract = ArtifactContract.model_validate(payload)
+        build_artifact_physical_registry(contract)
+        return contract
+    except (
+        OSError,
+        UnicodeError,
+        yaml.YAMLError,
+        ValidationError,
+        ArtifactContractError,
+        TypeError,
+    ) as exc:
         raise ArtifactContractError(
             f"Unable to load artifact contract {contract_path}: {exc}"
         ) from exc
@@ -286,6 +531,10 @@ def preflight_artifacts(
             errors.append(f"tier {tier.id}: sealed evaluation requires --allow-sealed-test")
 
     selected_artifact_ids = tuple(artifact.artifact_id for artifact in selected_artifacts)
+    try:
+        build_artifact_physical_registry(contract, tier_id=tier_id)
+    except ArtifactContractError as exc:
+        errors.append(str(exc))
     for artifact in selected_artifacts:
         relative = Path(artifact.path)
         path = root_path / relative

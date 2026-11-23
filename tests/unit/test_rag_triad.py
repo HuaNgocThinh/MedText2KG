@@ -312,3 +312,122 @@ def test_missing_graph_driver_fails_closed():
 
     with pytest.raises(RuntimeError, match="Graph retrieval is unavailable"):
         ClinicalGraphRAGPipeline().query("Tell me about Asthma", tenant_id="isolated")
+
+
+def test_document_mentions_fallback_requires_approved_entity_and_relation_statuses():
+    from medtext2kg.rag.graphrag_pipeline import ClinicalGraphRAGPipeline
+
+    class EmptySession:
+        def __init__(self):
+            self.calls = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def run(self, query, **params):
+            self.calls.append((query, params))
+            return EmptyResult()
+
+    class EmptyResult:
+        def __iter__(self):
+            return iter(())
+
+        def data(self):
+            return []
+
+    class Driver:
+        def __init__(self):
+            self.session_instance = EmptySession()
+
+        def session(self):
+            return self.session_instance
+
+    driver = Driver()
+    result = ClinicalGraphRAGPipeline(driver=driver).query(
+        "Find documents mentioning Hypertension", tenant_id="tenant"
+    )
+    assert result["evidence_graph"]["edges"] == []
+    fallback = next(
+        (query, params)
+        for query, params in driver.session_instance.calls
+        if "MATCH (d:Document)-[r:MENTIONS]-(e)" in query
+    )
+    assert "e.review_status" in fallback[0]
+    assert "r.review_status" in fallback[0]
+    assert set(fallback[1]["approved_statuses"]) == {
+        "AUTO_APPROVED",
+        "VERIFIED_WITH_WARNING",
+        "MANUAL_APPROVED",
+    }
+
+
+def test_two_hop_expansion_requires_approved_relationship_evidence():
+    from medtext2kg.rag.graphrag_pipeline import ClinicalGraphRAGPipeline
+
+    class Result:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def __iter__(self):
+            return iter(self.rows)
+
+        def data(self):
+            return list(self.rows)
+
+    class Session:
+        def __init__(self):
+            self.calls = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def run(self, query, **params):
+            self.calls.append((query, params))
+            if len(self.calls) == 1:
+                return Result([{"e": {"id": "e1", "name": "Hypertension", "label": "Disease"}}])
+            return Result([])
+
+    class Driver:
+        def __init__(self):
+            self.session_instance = Session()
+
+        def session(self):
+            return self.session_instance
+
+    class Engine:
+        def translate_to_cypher(self, _query, *, tenant_id):
+            return "RETURN $entity_name", {
+                "tenant_id": tenant_id,
+                "entity_name": "Hypertension",
+            }
+
+        def generate_fallback_query(self, *, entity_name, tenant_id):
+            return "RETURN $entity_name", {
+                "tenant_id": tenant_id,
+                "entity_name": entity_name,
+            }
+
+    driver = Driver()
+    result = ClinicalGraphRAGPipeline(driver=driver, text2cypher_engine=Engine()).query(
+        "Find Hypertension", tenant_id="tenant", max_hops=2
+    )
+    assert result["evidence_graph"]["nodes"]
+    hop2_query, hop2_params = next(
+        (query, params)
+        for query, params in driver.session_instance.calls
+        if "MATCH (e)-[r]-(target)" in query
+    )
+    assert "coalesce(e.review_status, 'AUTO_APPROVED')" in hop2_query
+    assert "coalesce(target.review_status, 'AUTO_APPROVED')" in hop2_query
+    assert "coalesce(r.review_status, 'AUTO_APPROVED')" in hop2_query
+    assert set(hop2_params["approved_statuses"]) == {
+        "AUTO_APPROVED",
+        "VERIFIED_WITH_WARNING",
+        "MANUAL_APPROVED",
+    }

@@ -85,6 +85,10 @@ class ClinicalGraphRAGPipeline:
                                 "MATCH (d:Document)-[r:MENTIONS]-(e) "
                                 "WHERE d.tenant_id = $tenant_id AND e.tenant_id = $tenant_id "
                                 "  AND NOT e:QuarantineEntity "
+                                "  AND coalesce(e.review_status, 'AUTO_APPROVED') "
+                                "      IN $approved_statuses "
+                                "  AND coalesce(r.review_status, 'AUTO_APPROVED') "
+                                "      IN $approved_statuses "
                                 "  AND (toLower(coalesce(e.mention, e.canonical_name, e.name, "
                                 "e.concept_name, e.raw_mention, e.provenance_span, e.canonical_id, "
                                 "e.id, '')) CONTAINS toLower($concept)) "
@@ -95,6 +99,11 @@ class ClinicalGraphRAGPipeline:
                                 doc_mentions_query,
                                 tenant_id=tenant_id,
                                 concept=params["entity_name"],
+                                approved_statuses=[
+                                    ReviewStatus.AUTO_APPROVED.value,
+                                    ReviewStatus.VERIFIED_WITH_WARNING.value,
+                                    ReviewStatus.MANUAL_APPROVED.value,
+                                ],
                             )
                             self._parse_records(
                                 doc_m_res, graph_nodes, graph_edges, triplets, citations_set
@@ -110,11 +119,24 @@ class ClinicalGraphRAGPipeline:
                             "WHERE e.id IN $node_ids "
                             "  AND e.tenant_id = $tenant_id AND target.tenant_id = $tenant_id "
                             "  AND NOT e:QuarantineEntity AND NOT target:QuarantineEntity "
+                            "  AND coalesce(e.review_status, 'AUTO_APPROVED') "
+                            "      IN $approved_statuses "
+                            "  AND coalesce(target.review_status, 'AUTO_APPROVED') "
+                            "      IN $approved_statuses "
+                            "  AND coalesce(r.review_status, 'AUTO_APPROVED') "
+                            "      IN $approved_statuses "
                             "RETURN e, r, target "
                             "LIMIT 50"
                         )
                         hop2_result = session.run(
-                            hop2_query, node_ids=node_ids, tenant_id=tenant_id
+                            hop2_query,
+                            node_ids=node_ids,
+                            tenant_id=tenant_id,
+                            approved_statuses=[
+                                ReviewStatus.AUTO_APPROVED.value,
+                                ReviewStatus.VERIFIED_WITH_WARNING.value,
+                                ReviewStatus.MANUAL_APPROVED.value,
+                            ],
                         )
                         self._parse_records(
                             hop2_result, graph_nodes, graph_edges, triplets, citations_set

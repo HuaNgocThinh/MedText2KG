@@ -543,7 +543,9 @@ def _source_manifest_hash(root: Path, relevant_paths: list[str]) -> str:
         path = root / relative
         if path.is_file():
             manifest_hash.update(relative.as_posix().encode())
+            manifest_hash.update(b"\0")
             manifest_hash.update(path.read_bytes())
+            manifest_hash.update(b"\n")
     return manifest_hash.hexdigest()
 
 
@@ -798,6 +800,7 @@ def _discover_test_relevant_paths(root: Path = ROOT_DIR) -> list[str]:
         root / "frontend" / "src",
         root / "frontend" / "public",
         root / "tests",
+        root / "frontend" / "tests",
     )
     explicit = {
         "README.md",
@@ -820,6 +823,10 @@ def _discover_test_relevant_paths(root: Path = ROOT_DIR) -> list[str]:
         "frontend/package-lock.json",
         "frontend/next.config.mjs",
         "frontend/tsconfig.json",
+        "frontend/vitest.config.ts",
+        "frontend/vitest.setup.ts",
+        "frontend/postcss.config.mjs",
+        "frontend/tailwind.config.ts",
     }
     paths = {path for path in explicit if (root / path).is_file()}
     for source_root in roots:

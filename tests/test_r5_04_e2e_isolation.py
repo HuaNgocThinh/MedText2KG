@@ -396,6 +396,31 @@ def test_source_manifest_includes_actual_frontend_runtime_config(tmp_path):
     assert "frontend/next.config.mjs" in runner._discover_test_relevant_paths(tmp_path)
 
 
+@pytest.mark.parametrize(
+    "relative",
+    (
+        "src/service.py",
+        "tests/unit/test_service.py",
+        "tests/e2e/startup.spec.js",
+        "frontend/tests/api-client.test.ts",
+        "frontend/vitest.config.ts",
+        "frontend/vitest.setup.ts",
+        "frontend/postcss.config.mjs",
+        "frontend/tailwind.config.ts",
+    ),
+)
+def test_source_manifest_covers_frontend_test_and_tooling_inputs(tmp_path, relative):
+    target = tmp_path / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("initial\n", encoding="utf-8")
+
+    discovered = runner._discover_test_relevant_paths(tmp_path)
+    assert relative in discovered
+    original = runner._source_manifest_hash(tmp_path, discovered)
+    target.write_text("changed\n", encoding="utf-8")
+    assert runner._source_manifest_hash(tmp_path, discovered) != original
+
+
 def test_source_manifest_discovers_tracked_configuration(tmp_path):
     config = tmp_path / "configs" / "acceptance.yaml"
     config.parent.mkdir(parents=True, exist_ok=True)

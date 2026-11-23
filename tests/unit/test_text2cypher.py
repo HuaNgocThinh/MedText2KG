@@ -62,6 +62,19 @@ def test_text2cypher_document_query():
     assert "doc.tenant_id = $tenant_id" in cypher
 
 
+def test_text2cypher_fallback_excludes_unapproved_relationships():
+    cypher, params = ClinicalText2CypherEngine().generate_fallback_query(
+        "Hypertension", tenant_id="tenant_hospital_a"
+    )
+
+    assert "coalesce(r.review_status, 'AUTO_APPROVED') IN $approved_statuses" in cypher
+    assert set(params["approved_statuses"]) == {
+        "AUTO_APPROVED",
+        "VERIFIED_WITH_WARNING",
+        "MANUAL_APPROVED",
+    }
+
+
 def test_text2cypher_prompt_builder():
     engine = ClinicalText2CypherEngine()
     prompt = engine.build_prompt("What drugs treat Asthma?")

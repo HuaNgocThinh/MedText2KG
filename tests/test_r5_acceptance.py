@@ -116,7 +116,7 @@ def test_stage_verified_artifacts_copies_only_declared_files(tmp_path):
                 "    description: fixture artifacts",
                 "    requires_preflight: true",
                 "    sealed: false",
-                "    artifact_ids: [source, index]",
+                "    artifact_ids: [source, index, index_entities, index_metadata]",
                 "artifacts:",
                 "  - artifact_id: source",
                 "    version: v1",
@@ -125,6 +125,20 @@ def test_stage_verified_artifacts_copies_only_declared_files(tmp_path):
                 "    required: true",
                 "    verification_status: verified",
                 f"    sha256: {sha256}",
+                "    record_format: none",
+                "  - artifact_id: index_entities",
+                "    version: v1",
+                "    path: data/processed/index/entities.faiss",
+                "    kind: generated_index_file",
+                "    verification_status: verified",
+                f"    sha256: {hashlib.sha256(b'index').hexdigest()}",
+                "    record_format: none",
+                "  - artifact_id: index_metadata",
+                "    version: v1",
+                "    path: data/processed/index/metadata.json",
+                "    kind: generated_index_metadata",
+                "    verification_status: verified",
+                f"    sha256: {hashlib.sha256(b'{}').hexdigest()}",
                 "    record_format: none",
                 "  - artifact_id: index",
                 "    version: v1",
@@ -154,6 +168,102 @@ def test_stage_verified_artifacts_copies_only_declared_files(tmp_path):
     assert (source_root / "data/processed/index/entities.faiss").is_file()
     assert not (source_root / "data/processed/index/entities.faiss").is_symlink()
     assert source_path.read_bytes() == source_bytes
+
+
+def test_staged_bundle_detects_external_addition_after_snapshot(tmp_path):
+    source_root = tmp_path / "source"
+    external_root = tmp_path / "external"
+    source_root.mkdir()
+    bundle = external_root / "data/processed/index"
+    bundle.mkdir(parents=True)
+    (bundle / "entities.faiss").write_bytes(b"index")
+    (bundle / "metadata.json").write_text("{}", encoding="utf-8")
+    digest = hashlib.sha256()
+    for name in ("entities.faiss", "metadata.json"):
+        member = bundle / name
+        digest.update(name.encode())
+        digest.update(b"\0")
+        digest.update(hashlib.sha256(member.read_bytes()).hexdigest().encode())
+        digest.update(b"\n")
+    contract_path = source_root / "contract.yaml"
+    contract_path.write_text(
+        "\n".join(
+            [
+                "contract_id: fixture",
+                "contract_version: 1",
+                "description: fixture",
+                "test_tiers:",
+                "  - id: artifact_backed",
+                "    description: selected",
+                "    artifact_ids: [index]",
+                "artifacts:",
+                "  - artifact_id: index",
+                "    version: v1",
+                "    path: data/processed/index",
+                "    kind: index_bundle",
+                "    verification_status: verified",
+                f"    bundle_sha256: {digest.hexdigest()}",
+                "    files: [entities.faiss, metadata.json]",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    delivery = acceptance.stage_verified_artifacts(
+        source_root,
+        external_root,
+        contract_path=contract_path,
+    )
+    (bundle / "unexpected.bin").write_bytes(b"unexpected")
+
+    with pytest.raises(acceptance.AcceptanceError, match="external artifact bundle contents"):
+        acceptance.verify_staged_artifacts(delivery, phase="post_test")
+
+
+def test_staged_scope_detects_added_file_when_source_directory_preexists(tmp_path):
+    source_root = tmp_path / "source"
+    external_root = tmp_path / "external"
+    source_root.mkdir()
+    external_root.mkdir()
+    (source_root / "data/raw").mkdir(parents=True)
+    (source_root / "data/raw/.gitkeep").write_text("", encoding="utf-8")
+    artifact = external_root / "data/raw/source.txt"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("artifact", encoding="utf-8")
+    contract_path = source_root / "contract.yaml"
+    contract_path.write_text(
+        "\n".join(
+            [
+                "contract_id: fixture",
+                "contract_version: 1",
+                "description: fixture",
+                "test_tiers:",
+                "  - id: artifact_backed",
+                "    description: selected",
+                "    artifact_ids: [artifact]",
+                "artifacts:",
+                "  - artifact_id: artifact",
+                "    version: v1",
+                "    path: data/raw/source.txt",
+                "    kind: generated_frozen_dataset",
+                "    verification_status: verified",
+                f"    sha256: {hashlib.sha256(b'artifact').hexdigest()}",
+                "    record_format: none",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    delivery = acceptance.stage_verified_artifacts(
+        source_root,
+        external_root,
+        contract_path=contract_path,
+    )
+    (source_root / "data/raw/added-after-stage.txt").write_text("unexpected", encoding="utf-8")
+
+    with pytest.raises(acceptance.AcceptanceError, match="scope changed"):
+        acceptance.verify_staged_artifacts(delivery, phase="post_test")
 
 
 def test_stage_verified_artifacts_rejects_unexpected_bundle_path(tmp_path):

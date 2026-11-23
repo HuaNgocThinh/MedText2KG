@@ -47,6 +47,7 @@ from r5_04_e2e_runner import (  # noqa: E402
 from medtext2kg.artifact_contract import (  # noqa: E402
     ArtifactContractError,
     ArtifactDefinition,
+    build_artifact_physical_registry,
     load_artifact_contract,
     preflight_artifacts,
 )
@@ -405,6 +406,14 @@ def verify_staged_artifacts(delivery: dict[str, Any], *, phase: str) -> dict[str
         ):
             raise AcceptanceError(f"{phase} artifact bundle shares storage with its source")
         expected = set(bundle["files"])
+        source_actual = _bundle_files(source_root)
+        if source_actual != expected:
+            unexpected = sorted(source_actual - expected)
+            missing = sorted(expected - source_actual)
+            raise AcceptanceError(
+                f"{phase} external artifact bundle contents changed; "
+                f"unexpected={unexpected[:3]} missing={missing[:3]}"
+            )
         actual = _bundle_files(staged_root)
         if actual != expected:
             unexpected = sorted(actual - expected)
@@ -414,12 +423,10 @@ def verify_staged_artifacts(delivery: dict[str, Any], *, phase: str) -> dict[str
                 f"unexpected={unexpected[:3]} missing={missing[:3]}"
             )
     for scope in delivery.get("scopes", []):
-        if not scope.get("enforce_exact"):
-            continue
         staged_root = Path(scope["staged_root"])
         if staged_root.is_symlink() or not staged_root.is_dir():
             raise AcceptanceError(f"{phase} artifact snapshot scope is unavailable: {staged_root}")
-        expected = set(scope["files"])
+        expected = set(scope.get("baseline_files", [])) | set(scope["files"])
         actual = _bundle_files(staged_root)
         if actual != expected:
             unexpected = sorted(actual - expected)
@@ -487,11 +494,23 @@ def stage_verified_artifacts(
             "external artifact root failed hash/metadata preflight: "
             + "; ".join(preflight.errors[:4])
         )
-    artifacts = _selected_artifacts(contract_path, tier_id)
+    try:
+        physical_registry = build_artifact_physical_registry(contract, tier_id=tier_id)
+    except ArtifactContractError as exc:
+        raise AcceptanceError(f"artifact contract physical-path conflict: {exc}") from exc
+    selected_artifacts = _selected_artifacts(contract_path, tier_id)
+    # Stage bundle roots before their individually declared members.  The
+    # physical registry makes duplicate declarations safe; this ordering also
+    # makes staging independent of declaration order in the contract.
+    artifacts = tuple(
+        sorted(selected_artifacts, key=lambda artifact: artifact.kind != "index_bundle")
+    )
     staged_paths: list[str] = []
     records: list[dict[str, Any]] = []
     bundles: list[dict[str, Any]] = []
     scopes: dict[str, dict[str, Any]] = {}
+    copied_files: set[str] = set()
+    staged_bundle_roots: set[str] = set()
     for artifact in artifacts:
         if artifact.kind == "index_bundle":
             external_directory = _safe_external_artifact_path(
@@ -509,18 +528,23 @@ def stage_verified_artifacts(
                     f"unexpected={unexpected[:3]} missing={missing[:3]}"
                 )
             source_directory = _safe_source_artifact_path(source_root, artifact.path)
-            bundle_mode = _stage_artifact_directory(source_directory, external_directory)
-            directory_modes = _bundle_directory_modes(external_directory, expected_bundle_files)
-            bundles.append(
-                {
-                    "artifact_id": artifact.artifact_id,
-                    "source_root": str(external_directory),
-                    "staged_root": str(source_directory),
-                    "mode": bundle_mode,
-                    "directories": directory_modes,
-                    "files": sorted(expected_bundle_files),
-                }
-            )
+            bundle_key = Path(artifact.path).as_posix()
+            is_new_bundle = bundle_key not in staged_bundle_roots
+            if is_new_bundle:
+                bundle_mode = _stage_artifact_directory(source_directory, external_directory)
+                directory_modes = _bundle_directory_modes(external_directory, expected_bundle_files)
+                bundles.append(
+                    {
+                        "artifact_id": artifact.artifact_id,
+                        "artifact_ids": list(physical_registry[bundle_key].artifact_ids),
+                        "source_root": str(external_directory),
+                        "staged_root": str(source_directory),
+                        "mode": bundle_mode,
+                        "directories": directory_modes,
+                        "files": sorted(expected_bundle_files),
+                    }
+                )
+                staged_bundle_roots.add(bundle_key)
             for member in artifact.files:
                 external_file = _safe_external_artifact_path(
                     external_directory, member, kind="artifact bundle member"
@@ -530,24 +554,32 @@ def stage_verified_artifacts(
                 destination = _safe_source_artifact_path(
                     source_root, str(Path(artifact.path) / member)
                 )
-                _stage_artifact_path(destination, external_file)
-                staged_paths.append(str(destination.relative_to(source_root)))
-                records.append(
-                    {
-                        "artifact_id": artifact.artifact_id,
-                        "relative_path": str(Path(artifact.path) / member),
-                        "source_path": str(external_file),
-                        "staged_path": str(destination),
-                        "sha256": _artifact_sha256(external_file),
-                        "mode": _artifact_mode(external_file),
-                    }
-                )
-            for relative in sorted(directory_modes, key=lambda value: len(Path(value).parts)):
-                shutil.copystat(
-                    external_directory / relative,
-                    source_directory / relative,
-                    follow_symlinks=False,
-                )
+                physical_key = Path(artifact.path, member).as_posix()
+                if physical_key not in copied_files:
+                    _stage_artifact_path(destination, external_file)
+                    staged_paths.append(str(destination.relative_to(source_root)))
+                    records.append(
+                        {
+                            "artifact_id": artifact.artifact_id,
+                            "artifact_ids": list(physical_registry[physical_key].artifact_ids),
+                            "relative_path": physical_key,
+                            "source_path": str(external_file),
+                            "staged_path": str(destination),
+                            "sha256": _artifact_sha256(external_file),
+                            "mode": _artifact_mode(external_file),
+                        }
+                    )
+                    copied_files.add(physical_key)
+            if is_new_bundle:
+                for relative in sorted(
+                    directory_modes,
+                    key=lambda value: len(Path(value).parts),
+                ):
+                    shutil.copystat(
+                        external_directory / relative,
+                        source_directory / relative,
+                        follow_symlinks=False,
+                    )
             continue
 
         external_file = _safe_external_artifact_path(external_root, artifact.path, kind="artifact")
@@ -560,22 +592,28 @@ def stage_verified_artifacts(
             {
                 "staged_root": scope_key,
                 "files": [],
-                "enforce_exact": not destination.parent.exists(),
+                "baseline_files": sorted(_bundle_files(destination.parent))
+                if destination.parent.is_dir()
+                else [],
             },
         )
-        scope["files"].append(destination.name)
-        _stage_artifact_path(destination, external_file)
-        staged_paths.append(str(destination.relative_to(source_root)))
-        records.append(
-            {
-                "artifact_id": artifact.artifact_id,
-                "relative_path": artifact.path,
-                "source_path": str(external_file),
-                "staged_path": str(destination),
-                "sha256": _artifact_sha256(external_file),
-                "mode": _artifact_mode(external_file),
-            }
-        )
+        physical_key = Path(artifact.path).as_posix()
+        if physical_key not in copied_files:
+            scope["files"].append(destination.name)
+            _stage_artifact_path(destination, external_file)
+            staged_paths.append(str(destination.relative_to(source_root)))
+            records.append(
+                {
+                    "artifact_id": artifact.artifact_id,
+                    "artifact_ids": list(physical_registry[physical_key].artifact_ids),
+                    "relative_path": physical_key,
+                    "source_path": str(external_file),
+                    "staged_path": str(destination),
+                    "sha256": _artifact_sha256(external_file),
+                    "mode": _artifact_mode(external_file),
+                }
+            )
+            copied_files.add(physical_key)
     post_stage_preflight = preflight_artifacts(contract, root=external_root, tier_id=tier_id)
     if not post_stage_preflight.valid:
         raise AcceptanceError(
@@ -587,7 +625,7 @@ def stage_verified_artifacts(
         "artifact_root": str(external_root),
         "source_root": str(source_root),
         "tier_id": tier_id,
-        "artifact_ids": [artifact.artifact_id for artifact in artifacts],
+        "artifact_ids": [artifact.artifact_id for artifact in selected_artifacts],
         "staged_paths": staged_paths,
         "files": records,
         "bundles": bundles,

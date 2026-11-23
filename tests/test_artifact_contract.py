@@ -12,6 +12,7 @@ from medtext2kg.artifact_contract import (
     ArtifactContract,
     ArtifactContractError,
     ArtifactDefinition,
+    build_artifact_physical_registry,
     load_artifact_contract,
     ordered_sample_digest,
     preflight_artifacts,
@@ -122,6 +123,31 @@ def test_tracked_contract_loads_and_has_explicit_owner_unknown_fields():
     assert all(not Path(artifact.path).is_absolute() for artifact in contract.artifacts)
 
 
+def test_real_artifact_backed_registry_represents_all_index_member_declarations():
+    contract = load_artifact_contract(CONTRACT_PATH)
+    registry = build_artifact_physical_registry(contract, tier_id="artifact_backed")
+
+    selected = next(tier for tier in contract.test_tiers if tier.id == "artifact_backed")
+    assert len(selected.artifact_ids) == 13
+    for member in (
+        "entities.faiss",
+        "entities.json",
+        "metadata.json",
+        "relations.faiss",
+        "relations.json",
+    ):
+        entry = registry[f"data/processed/ontology_index/{member}"]
+        assert "ontology_index_bundle" in entry.artifact_ids
+    assert (
+        "ontology_index_entities"
+        in registry["data/processed/ontology_index/entities.faiss"].artifact_ids
+    )
+    assert (
+        "ontology_index_relations_metadata"
+        in registry["data/processed/ontology_index/relations.json"].artifact_ids
+    )
+
+
 def test_artifact_backed_tier_does_not_touch_sealed_artifact(tmp_path):
     contract = load_artifact_contract(CONTRACT_PATH)
     result = preflight_artifacts(contract, root=tmp_path, tier_id="artifact_backed")
@@ -229,3 +255,162 @@ def test_contract_rejects_absolute_or_parent_paths():
                 kind="file",
                 sha256="0" * 64,
             )
+
+
+def test_contract_rejects_non_normalized_relative_paths():
+    with pytest.raises(ValueError, match="repository-relative"):
+        ArtifactDefinition(
+            artifact_id="artifact",
+            version="v1",
+            path="data/./artifact.jsonl",
+            kind="jsonl",
+            sha256="0" * 64,
+        )
+
+
+def test_physical_registry_rejects_conflicting_declaration_kinds():
+    contract = ArtifactContract.model_validate(
+        {
+            "contract_id": "kind-conflict",
+            "contract_version": 1,
+            "description": "conflicting declaration kinds",
+            "test_tiers": [
+                {
+                    "id": "hermetic",
+                    "description": "selected",
+                    "artifact_ids": ["first", "second"],
+                }
+            ],
+            "artifacts": [
+                {
+                    "artifact_id": "first",
+                    "version": "1",
+                    "path": "records.jsonl",
+                    "kind": "source_records",
+                    "sha256": "0" * 64,
+                },
+                {
+                    "artifact_id": "second",
+                    "version": "1",
+                    "path": "records.jsonl",
+                    "kind": "generated_records",
+                    "sha256": "0" * 64,
+                },
+            ],
+        }
+    )
+
+    with pytest.raises(ArtifactContractError, match="conflicting declaration kinds"):
+        build_artifact_physical_registry(contract, tier_id="hermetic")
+
+
+def test_physical_registry_allows_matching_bundle_member_declarations():
+    contract = ArtifactContract.model_validate(
+        {
+            "contract_id": "overlap",
+            "contract_version": 1,
+            "description": "bundle and member declarations",
+            "test_tiers": [
+                {
+                    "id": "artifact_backed",
+                    "description": "selected",
+                    "artifact_ids": ["bundle", "member"],
+                }
+            ],
+            "artifacts": [
+                {
+                    "artifact_id": "bundle",
+                    "version": "1",
+                    "path": "index",
+                    "kind": "index_bundle",
+                    "bundle_sha256": "0" * 64,
+                    "files": ["entities.json"],
+                },
+                {
+                    "artifact_id": "member",
+                    "version": "1",
+                    "path": "index/entities.json",
+                    "kind": "generated_index_metadata",
+                    "sha256": "1" * 64,
+                    "size_bytes": 3,
+                    "record_format": "none",
+                },
+            ],
+        }
+    )
+
+    registry = build_artifact_physical_registry(contract, tier_id="artifact_backed")
+    assert registry["index/entities.json"].artifact_ids == ("bundle", "member")
+    assert registry["index/entities.json"].expected_sha256 == "1" * 64
+
+
+def test_physical_registry_rejects_conflicting_duplicate_integrity_metadata():
+    contract = ArtifactContract.model_validate(
+        {
+            "contract_id": "conflict",
+            "contract_version": 1,
+            "description": "conflicting declarations",
+            "test_tiers": [
+                {
+                    "id": "hermetic",
+                    "description": "selected",
+                    "artifact_ids": ["first", "second"],
+                }
+            ],
+            "artifacts": [
+                {
+                    "artifact_id": "first",
+                    "version": "1",
+                    "path": "records.jsonl",
+                    "kind": "jsonl",
+                    "sha256": "0" * 64,
+                },
+                {
+                    "artifact_id": "second",
+                    "version": "1",
+                    "path": "records.jsonl",
+                    "kind": "jsonl",
+                    "sha256": "1" * 64,
+                },
+            ],
+        }
+    )
+
+    with pytest.raises(ArtifactContractError, match="conflicting expected_sha256"):
+        build_artifact_physical_registry(contract, tier_id="hermetic")
+
+
+def test_physical_registry_rejects_non_bundle_parent_child_overlap():
+    contract = ArtifactContract.model_validate(
+        {
+            "contract_id": "parent-child",
+            "contract_version": 1,
+            "description": "invalid overlap",
+            "test_tiers": [
+                {
+                    "id": "hermetic",
+                    "description": "selected",
+                    "artifact_ids": ["parent", "child"],
+                }
+            ],
+            "artifacts": [
+                {
+                    "artifact_id": "parent",
+                    "version": "1",
+                    "path": "data/item",
+                    "kind": "file",
+                    "sha256": "0" * 64,
+                },
+                {
+                    "artifact_id": "child",
+                    "version": "1",
+                    "path": "data/item/child",
+                    "kind": "file",
+                    "sha256": "1" * 64,
+                },
+            ],
+        }
+    )
+
+    with pytest.raises(ArtifactContractError, match="overlap"):
+        build_artifact_physical_registry(contract, tier_id="hermetic")
