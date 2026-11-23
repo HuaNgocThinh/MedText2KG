@@ -49,9 +49,11 @@ a clean commit: real acceptance requires the archive/Git tuple.
 When ignored research artifacts are required, the operator must also pass
 `--artifact-root` with an authorized directory outside the worktree and the
 temporary source tree. The harness verifies the selected `artifact_backed`
-tier against that root first, then exposes only contract-declared files as
-read-only symlinks. It does not copy or regenerate artifacts, use arbitrary
-`data/` files from the worktree, or open the sealed split. Artifact file
+tier against that root first, then copies only contract-declared files into a
+private temporary snapshot. The snapshot is hash- and permission-verified
+before and after tests; it never shares storage with the source artifact root.
+It does not copy from or regenerate artifacts in the user's worktree, use
+arbitrary `data/` files, or open the sealed split. Artifact file
 availability/hash failures are reported separately from unresolved owner
 metadata. Acceptance also runs the real FAISS and PyTorch regression nodes,
 not only import checks, and records the Node/npm runtime used.

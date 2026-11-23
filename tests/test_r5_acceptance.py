@@ -80,7 +80,7 @@ def test_acceptance_rejects_artifact_root_overlapping_worktree(tmp_path):
         acceptance._resolve_external_artifact_root(acceptance.ROOT_DIR, source_root=tmp_path)
 
 
-def test_stage_verified_artifacts_links_only_declared_files(tmp_path):
+def test_stage_verified_artifacts_copies_only_declared_files(tmp_path):
     source_root = tmp_path / "source"
     external_root = tmp_path / "external"
     source_root.mkdir()
@@ -89,11 +89,11 @@ def test_stage_verified_artifacts_links_only_declared_files(tmp_path):
     source_path = external_root / "data/raw/source.txt"
     source_path.parent.mkdir(parents=True)
     source_path.write_bytes(source_bytes)
+    source_path.chmod(0o640)
     bundle = external_root / "data/processed/index"
     bundle.mkdir(parents=True)
     (bundle / "entities.faiss").write_bytes(b"index")
     (bundle / "metadata.json").write_text("{}", encoding="utf-8")
-    (bundle / "not-declared.bin").write_bytes(b"ignore")
     bundle_digest = hashlib.sha256()
     for name in ("entities.faiss", "metadata.json"):
         member = bundle / name
@@ -146,12 +146,64 @@ def test_stage_verified_artifacts_links_only_declared_files(tmp_path):
         contract_path=contract_path,
     )
 
-    assert delivery["mode"] == "verified_external_root_symlinks"
-    assert (source_root / "data/raw/source.txt").is_symlink()
+    assert delivery["mode"] == "verified_external_snapshot"
+    assert (source_root / "data/raw/source.txt").is_file()
+    assert not (source_root / "data/raw/source.txt").is_symlink()
     assert (source_root / "data/raw/source.txt").read_bytes() == source_bytes
-    assert (source_root / "data/processed/index/entities.faiss").is_symlink()
-    assert not (source_root / "data/processed/index/not-declared.bin").exists()
+    assert (source_root / "data/raw/source.txt").stat().st_mode & 0o777 == 0o640
+    assert (source_root / "data/processed/index/entities.faiss").is_file()
+    assert not (source_root / "data/processed/index/entities.faiss").is_symlink()
     assert source_path.read_bytes() == source_bytes
+
+
+def test_stage_verified_artifacts_rejects_unexpected_bundle_path(tmp_path):
+    source_root = tmp_path / "source"
+    external_root = tmp_path / "external"
+    source_root.mkdir()
+    bundle = external_root / "data/processed/index"
+    bundle.mkdir(parents=True)
+    (bundle / "declared.bin").write_bytes(b"declared")
+    (bundle / "metadata.json").write_text("{}", encoding="utf-8")
+    (bundle / "unexpected.bin").write_bytes(b"unexpected")
+    contract_path = source_root / "configs/artifacts/r5_artifact_contract_v1.yaml"
+    contract_path.parent.mkdir(parents=True)
+    digest = hashlib.sha256()
+    for name, value in (("declared.bin", b"declared"), ("metadata.json", b"{}")):
+        member_hash = hashlib.sha256(value).hexdigest()
+        digest.update(name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(member_hash.encode("ascii"))
+        digest.update(b"\n")
+    contract_path.write_text(
+        "\n".join(
+            [
+                "contract_id: fixture",
+                "contract_version: 1",
+                "description: fixture contract",
+                "test_tiers:",
+                "  - id: artifact_backed",
+                "    description: fixture artifacts",
+                "    artifact_ids: [index]",
+                "artifacts:",
+                "  - artifact_id: index",
+                "    version: v1",
+                "    path: data/processed/index",
+                "    kind: index_bundle",
+                "    verification_status: verified",
+                f"    bundle_sha256: {digest.hexdigest()}",
+                "    files: [declared.bin, metadata.json]",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(acceptance.AcceptanceError, match="unexpected"):
+        acceptance.stage_verified_artifacts(
+            source_root,
+            external_root,
+            contract_path=contract_path,
+        )
 
 
 def test_stage_verified_artifacts_refuses_existing_destination(tmp_path):
@@ -233,6 +285,85 @@ def test_stage_verified_artifacts_rechecks_hash_before_staging(tmp_path):
             contract_path=contract_path,
         )
     assert not (source_root / "artifact.txt").exists()
+
+
+def test_stage_verified_artifacts_rejects_missing_owner_metadata(tmp_path):
+    source_root = tmp_path / "source"
+    external_root = tmp_path / "external"
+    source_root.mkdir()
+    external_root.mkdir()
+    (external_root / "artifact.txt").write_text("artifact", encoding="utf-8")
+    contract_path = source_root / "contract.yaml"
+    contract_path.write_text(
+        "\n".join(
+            [
+                "contract_id: fixture",
+                "contract_version: 1",
+                "description: fixture contract",
+                "test_tiers:",
+                "  - id: artifact_backed",
+                "    description: fixture artifacts",
+                "    artifact_ids: [artifact]",
+                "artifacts:",
+                "  - artifact_id: artifact",
+                "    version: v1",
+                "    path: artifact.txt",
+                "    kind: generated_frozen_dataset",
+                "    required: true",
+                "    verification_status: owner_required",
+                "    owner_required: [resolved_model_revision]",
+                "    record_format: none",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(acceptance.AcceptanceError, match="preflight"):
+        acceptance.stage_verified_artifacts(
+            source_root,
+            external_root,
+            contract_path=contract_path,
+        )
+
+
+def test_stage_verified_artifacts_rejects_missing_file(tmp_path):
+    source_root = tmp_path / "source"
+    external_root = tmp_path / "external"
+    source_root.mkdir()
+    external_root.mkdir()
+    contract_path = source_root / "contract.yaml"
+    contract_path.write_text(
+        "\n".join(
+            [
+                "contract_id: fixture",
+                "contract_version: 1",
+                "description: fixture contract",
+                "test_tiers:",
+                "  - id: artifact_backed",
+                "    description: fixture artifacts",
+                "    artifact_ids: [artifact]",
+                "artifacts:",
+                "  - artifact_id: artifact",
+                "    version: v1",
+                "    path: missing.txt",
+                "    kind: generated_frozen_dataset",
+                "    required: true",
+                "    verification_status: verified",
+                f"    sha256: '{'0' * 64}'",
+                "    record_format: none",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(acceptance.AcceptanceError, match="preflight"):
+        acceptance.stage_verified_artifacts(
+            source_root,
+            external_root,
+            contract_path=contract_path,
+        )
 
 
 def _write_acceptance_fixture_archive(tmp_path: Path) -> tuple[Path, Path, str]:
@@ -346,7 +477,8 @@ def test_acceptance_orchestrator_delivers_verified_artifacts(monkeypatch, tmp_pa
     assert acceptance.run_acceptance(args) == 0
     result = json.loads((output_dir / "r5-acceptance.json").read_text(encoding="utf-8"))
     assert result["verdict"] == "R5_READY_FOR_MERGE"
-    assert result["artifact_delivery"]["mode"] == "verified_external_root_symlinks"
+    assert result["artifact_delivery"]["mode"] == "verified_external_snapshot"
+    assert result["cleanup"]["artifact_snapshot_removed"] is True
     assert (
         next(item for item in result["checks"] if item["name"] == "artifact_delivery")["status"]
         == "passed"
@@ -397,6 +529,102 @@ def test_acceptance_orchestrator_blocks_artifact_tests_on_preflight_failure(monk
         "artifact_files_missing",
         "required_check_not_run",
     }
+
+
+def test_acceptance_detects_staged_mutation_without_touching_original(monkeypatch, tmp_path):
+    archive, artifact_root, archive_sha256 = _write_acceptance_fixture_archive(tmp_path)
+    repository = tmp_path / "independent-repository"
+    repository.mkdir()
+    output_dir = tmp_path / "results"
+    original = (artifact_root / "data/raw/source.txt").read_bytes()
+    original_mode = (artifact_root / "data/raw/source.txt").stat().st_mode & 0o777
+    monkeypatch.setattr(
+        acceptance, "verify_archive_provenance", _stub_archive_provenance(archive_sha256)
+    )
+    monkeypatch.setattr(
+        acceptance,
+        "check_node_compatibility",
+        lambda root: acceptance.CheckResult("node_engine", "passed", 0, ("node",), 0.0),
+    )
+
+    def fake_run_check(spec, *, cwd):
+        if spec.name == "artifact_pytest":
+            (cwd / "data/raw/source.txt").write_bytes(b"test mutation")
+        return acceptance.CheckResult(spec.name, "passed", 0, spec.argv, 0.0)
+
+    monkeypatch.setattr(acceptance, "_run_check", fake_run_check)
+    args = _acceptance_fixture_args(
+        archive,
+        archive_sha256,
+        repository,
+        artifact_root,
+        output_dir,
+        tmp_path / "cache",
+    )
+
+    assert acceptance.run_acceptance(args) == 2
+    result = json.loads((output_dir / "r5-acceptance.json").read_text(encoding="utf-8"))
+    assert result["verdict"] == "R5_BLOCKED_BY_ARTIFACT_PROVENANCE"
+    integrity = next(item for item in result["checks"] if item["name"] == "artifact_integrity")
+    assert integrity["status"] == "artifact_mutated"
+    assert result["cleanup"]["temporary_source_removed"] is True
+    assert result["cleanup"]["artifact_snapshot_removed"] is True
+    assert (artifact_root / "data/raw/source.txt").read_bytes() == original
+    assert (artifact_root / "data/raw/source.txt").stat().st_mode & 0o777 == original_mode
+
+
+def test_stage_verified_artifacts_rejects_symlinked_external_path(tmp_path):
+    source_root = tmp_path / "source"
+    external_root = tmp_path / "external"
+    outside = tmp_path / "outside"
+    source_root.mkdir()
+    external_root.mkdir()
+    outside.mkdir()
+    (outside / "source.txt").write_text("outside", encoding="utf-8")
+    (external_root / "data").symlink_to(outside, target_is_directory=True)
+    contract_path = source_root / "contract.yaml"
+    contract_path.write_text(
+        "\n".join(
+            [
+                "contract_id: fixture",
+                "contract_version: 1",
+                "description: fixture contract",
+                "test_tiers:",
+                "  - id: artifact_backed",
+                "    description: fixture artifacts",
+                "    artifact_ids: [artifact]",
+                "artifacts:",
+                "  - artifact_id: artifact",
+                "    version: v1",
+                "    path: data/source.txt",
+                "    kind: generated_frozen_dataset",
+                "    verification_status: verified",
+                f"    sha256: {hashlib.sha256(b'outside').hexdigest()}",
+                "    record_format: none",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(acceptance.AcceptanceError, match="symlink"):
+        acceptance.stage_verified_artifacts(
+            source_root,
+            external_root,
+            contract_path=contract_path,
+        )
+
+
+def test_artifact_cleanup_rejects_remaining_snapshot(tmp_path):
+    staged = tmp_path / "snapshot.bin"
+    staged.write_bytes(b"still present")
+    delivery = {
+        "files": [{"staged_path": str(staged)}],
+        "bundles": [],
+    }
+
+    with pytest.raises(acceptance.AcceptanceError, match="not removed"):
+        acceptance.verify_artifact_cleanup(delivery)
 
 
 def test_acceptance_plan_requires_verified_archive_for_e2e(tmp_path):

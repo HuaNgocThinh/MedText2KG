@@ -5,8 +5,10 @@ The workflow is intentionally archive-first.  A source archive, its SHA-256,
 the expected commit and an independent Git repository are required for a real
 run.  The archive is extracted into a temporary directory, all test caches are
 kept outside that directory, and the extracted tree is verified again after
-the tests complete.  This script never passes ``--allow-sealed-test`` and
-never opens the sealed evaluation split.
+the tests complete. Authorized external artifacts are copied into a private
+snapshot, verified before and after tests, and removed with the temporary
+source. This script never passes ``--allow-sealed-test`` and never opens the
+sealed evaluation split.
 
 Use ``--dry-run`` to inspect the exact commands without extracting an archive
 or starting services.
@@ -15,10 +17,12 @@ or starting services.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -282,16 +286,163 @@ def _safe_source_artifact_path(source_root: Path, relative: str) -> Path:
     return destination
 
 
+def _artifact_mode(path: Path) -> int:
+    """Return permission bits without following links."""
+    return stat.S_IMODE(path.stat(follow_symlinks=False).st_mode)
+
+
+def _artifact_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _stage_artifact_path(destination: Path, external: Path) -> None:
-    """Expose an already-verified artifact through a read-only symlink."""
+    """Copy one verified artifact into the isolated temporary source tree."""
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.is_symlink():
-        if destination.resolve() != external.resolve():
-            raise AcceptanceError(f"artifact destination already points elsewhere: {destination}")
-        return
-    if destination.exists():
+    if destination.is_symlink() or destination.exists():
         raise AcceptanceError(f"refusing to overwrite existing source path: {destination}")
-    destination.symlink_to(external, target_is_directory=external.is_dir())
+    if external.is_symlink() or not external.is_file():
+        raise AcceptanceError(f"artifact source is not a regular file: {external}")
+    shutil.copy2(external, destination, follow_symlinks=False)
+    if _artifact_mode(destination) != _artifact_mode(external):
+        raise AcceptanceError(f"artifact permissions were not preserved: {destination}")
+    if os.path.samestat(
+        external.stat(follow_symlinks=False), destination.stat(follow_symlinks=False)
+    ):
+        raise AcceptanceError(f"artifact snapshot shares storage with its source: {destination}")
+
+
+def _stage_artifact_directory(destination: Path, external: Path) -> int:
+    """Create a private artifact directory and return its original mode."""
+    if destination.is_symlink():
+        raise AcceptanceError(f"artifact destination must not be a symlink: {destination}")
+    if destination.exists() and not destination.is_dir():
+        raise AcceptanceError(f"artifact destination is not a directory: {destination}")
+    destination.mkdir(parents=True, exist_ok=True)
+    return _artifact_mode(external)
+
+
+def _bundle_files(directory: Path) -> set[str]:
+    """List regular files in a bundle and reject links or unsupported entries."""
+    files: set[str] = set()
+    for path in directory.rglob("*"):
+        relative = path.relative_to(directory).as_posix()
+        if path.is_symlink():
+            raise AcceptanceError(f"artifact bundle contains a symlink: {relative}")
+        if path.is_file():
+            files.add(relative)
+        elif not path.is_dir():
+            raise AcceptanceError(f"artifact bundle contains unsupported path: {relative}")
+    return files
+
+
+def _bundle_directory_modes(directory: Path, members: set[str]) -> dict[str, int]:
+    """Capture modes for the bundle root and every declared member directory."""
+    directories = {Path(".")}
+    for member in members:
+        parent = Path(member).parent
+        while parent != Path("."):
+            directories.add(parent)
+            parent = parent.parent
+    return {relative.as_posix(): _artifact_mode(directory / relative) for relative in directories}
+
+
+def verify_staged_artifacts(delivery: dict[str, Any], *, phase: str) -> dict[str, Any]:
+    """Verify source and isolated snapshot hashes, modes and storage separation."""
+    records = delivery.get("files", [])
+    for record in records:
+        source = Path(record["source_path"])
+        staged = Path(record["staged_path"])
+        if source.is_symlink() or staged.is_symlink():
+            raise AcceptanceError(f"{phase} artifact path must not be a symlink: {staged}")
+        if not source.is_file() or not staged.is_file():
+            raise AcceptanceError(f"{phase} artifact file is missing: {staged}")
+        expected_hash = record["sha256"]
+        if _artifact_sha256(source) != expected_hash:
+            raise AcceptanceError(f"{phase} external artifact hash mismatch: {source}")
+        if _artifact_sha256(staged) != expected_hash:
+            raise AcceptanceError(f"{phase} staged artifact hash mismatch: {staged}")
+        expected_mode = int(record["mode"])
+        if _artifact_mode(source) != expected_mode or _artifact_mode(staged) != expected_mode:
+            raise AcceptanceError(f"{phase} artifact permissions changed: {staged}")
+        if os.path.samestat(source.stat(follow_symlinks=False), staged.stat(follow_symlinks=False)):
+            raise AcceptanceError(
+                f"{phase} artifact snapshot shares storage with its source: {staged}"
+            )
+    for bundle in delivery.get("bundles", []):
+        source_root = Path(bundle["source_root"])
+        staged_root = Path(bundle["staged_root"])
+        if (
+            source_root.is_symlink()
+            or staged_root.is_symlink()
+            or not source_root.is_dir()
+            or not staged_root.is_dir()
+        ):
+            raise AcceptanceError(f"{phase} artifact bundle is unavailable: {staged_root}")
+        for relative, expected_mode in bundle["directories"].items():
+            source_directory = source_root / relative
+            staged_directory = staged_root / relative
+            if (
+                source_directory.is_symlink()
+                or staged_directory.is_symlink()
+                or not source_directory.is_dir()
+                or not staged_directory.is_dir()
+            ):
+                raise AcceptanceError(
+                    f"{phase} artifact bundle directory is unavailable: {staged_directory}"
+                )
+            if _artifact_mode(source_directory) != int(expected_mode) or _artifact_mode(
+                staged_directory
+            ) != int(expected_mode):
+                raise AcceptanceError(
+                    f"{phase} artifact bundle permissions changed: {staged_directory}"
+                )
+        if os.path.samestat(
+            source_root.stat(follow_symlinks=False), staged_root.stat(follow_symlinks=False)
+        ):
+            raise AcceptanceError(f"{phase} artifact bundle shares storage with its source")
+        expected = set(bundle["files"])
+        actual = _bundle_files(staged_root)
+        if actual != expected:
+            unexpected = sorted(actual - expected)
+            missing = sorted(expected - actual)
+            raise AcceptanceError(
+                f"{phase} artifact bundle contents changed; "
+                f"unexpected={unexpected[:3]} missing={missing[:3]}"
+            )
+    for scope in delivery.get("scopes", []):
+        if not scope.get("enforce_exact"):
+            continue
+        staged_root = Path(scope["staged_root"])
+        if staged_root.is_symlink() or not staged_root.is_dir():
+            raise AcceptanceError(f"{phase} artifact snapshot scope is unavailable: {staged_root}")
+        expected = set(scope["files"])
+        actual = _bundle_files(staged_root)
+        if actual != expected:
+            unexpected = sorted(actual - expected)
+            missing = sorted(expected - actual)
+            raise AcceptanceError(
+                f"{phase} artifact snapshot scope changed; "
+                f"unexpected={unexpected[:3]} missing={missing[:3]}"
+            )
+    return {"phase": phase, "files_verified": len(records)}
+
+
+def verify_artifact_cleanup(delivery: dict[str, Any] | None) -> dict[str, Any]:
+    """Confirm that the temporary snapshot no longer exists after workspace cleanup."""
+    if delivery is None:
+        return {"verified": True, "files_removed": 0}
+    paths = [Path(record["staged_path"]) for record in delivery.get("files", [])]
+    paths.extend(Path(bundle["staged_root"]) for bundle in delivery.get("bundles", []))
+    remaining = [str(path) for path in paths if os.path.lexists(path)]
+    if remaining:
+        raise AcceptanceError(
+            "temporary artifact snapshot was not removed: " + ", ".join(remaining[:3])
+        )
+    return {"verified": True, "files_removed": len(paths)}
 
 
 def _selected_artifacts(contract_path: Path, tier_id: str) -> tuple[ArtifactDefinition, ...]:
@@ -322,12 +473,7 @@ def stage_verified_artifacts(
     contract_path: Path | None = None,
     tier_id: str = "artifact_backed",
 ) -> dict[str, Any]:
-    """Stage only contract-declared, preflight-verified artifacts into a clean tree.
-
-    The destination contains symlinks to the explicitly supplied external root.  The
-    acceptance workflow never writes through those links; the external bundle remains
-    the owner of the research files and is never copied from the user's worktree.
-    """
+    """Stage a private, contract-declared snapshot into a clean source tree."""
     source_root = source_root.resolve()
     external_root = _resolve_external_artifact_root(artifact_root, source_root=source_root)
     contract_path = contract_path or source_root / "configs/artifacts/r5_artifact_contract_v1.yaml"
@@ -343,6 +489,9 @@ def stage_verified_artifacts(
         )
     artifacts = _selected_artifacts(contract_path, tier_id)
     staged_paths: list[str] = []
+    records: list[dict[str, Any]] = []
+    bundles: list[dict[str, Any]] = []
+    scopes: dict[str, dict[str, Any]] = {}
     for artifact in artifacts:
         if artifact.kind == "index_bundle":
             external_directory = _safe_external_artifact_path(
@@ -350,12 +499,28 @@ def stage_verified_artifacts(
             )
             if not external_directory.is_dir():
                 raise AcceptanceError(f"artifact bundle is not a directory: {artifact.path}")
-            source_directory = _safe_source_artifact_path(source_root, artifact.path)
-            if source_directory.is_symlink():
+            expected_bundle_files = {Path(member).as_posix() for member in artifact.files}
+            actual_bundle_files = _bundle_files(external_directory)
+            if actual_bundle_files != expected_bundle_files:
+                unexpected = sorted(actual_bundle_files - expected_bundle_files)
+                missing = sorted(expected_bundle_files - actual_bundle_files)
                 raise AcceptanceError(
-                    f"artifact destination must not be a symlink: {artifact.path}"
+                    f"artifact bundle contents are not exactly declared; "
+                    f"unexpected={unexpected[:3]} missing={missing[:3]}"
                 )
-            source_directory.mkdir(parents=True, exist_ok=True)
+            source_directory = _safe_source_artifact_path(source_root, artifact.path)
+            bundle_mode = _stage_artifact_directory(source_directory, external_directory)
+            directory_modes = _bundle_directory_modes(external_directory, expected_bundle_files)
+            bundles.append(
+                {
+                    "artifact_id": artifact.artifact_id,
+                    "source_root": str(external_directory),
+                    "staged_root": str(source_directory),
+                    "mode": bundle_mode,
+                    "directories": directory_modes,
+                    "files": sorted(expected_bundle_files),
+                }
+            )
             for member in artifact.files:
                 external_file = _safe_external_artifact_path(
                     external_directory, member, kind="artifact bundle member"
@@ -367,21 +532,69 @@ def stage_verified_artifacts(
                 )
                 _stage_artifact_path(destination, external_file)
                 staged_paths.append(str(destination.relative_to(source_root)))
+                records.append(
+                    {
+                        "artifact_id": artifact.artifact_id,
+                        "relative_path": str(Path(artifact.path) / member),
+                        "source_path": str(external_file),
+                        "staged_path": str(destination),
+                        "sha256": _artifact_sha256(external_file),
+                        "mode": _artifact_mode(external_file),
+                    }
+                )
+            for relative in sorted(directory_modes, key=lambda value: len(Path(value).parts)):
+                shutil.copystat(
+                    external_directory / relative,
+                    source_directory / relative,
+                    follow_symlinks=False,
+                )
             continue
 
         external_file = _safe_external_artifact_path(external_root, artifact.path, kind="artifact")
         if not external_file.is_file():
             raise AcceptanceError(f"artifact is not a file: {artifact.path}")
         destination = _safe_source_artifact_path(source_root, artifact.path)
+        scope_key = str(destination.parent)
+        scope = scopes.setdefault(
+            scope_key,
+            {
+                "staged_root": scope_key,
+                "files": [],
+                "enforce_exact": not destination.parent.exists(),
+            },
+        )
+        scope["files"].append(destination.name)
         _stage_artifact_path(destination, external_file)
         staged_paths.append(str(destination.relative_to(source_root)))
-    return {
-        "mode": "verified_external_root_symlinks",
+        records.append(
+            {
+                "artifact_id": artifact.artifact_id,
+                "relative_path": artifact.path,
+                "source_path": str(external_file),
+                "staged_path": str(destination),
+                "sha256": _artifact_sha256(external_file),
+                "mode": _artifact_mode(external_file),
+            }
+        )
+    post_stage_preflight = preflight_artifacts(contract, root=external_root, tier_id=tier_id)
+    if not post_stage_preflight.valid:
+        raise AcceptanceError(
+            "external artifact changed during snapshot staging: "
+            + "; ".join(post_stage_preflight.errors[:4])
+        )
+    delivery = {
+        "mode": "verified_external_snapshot",
         "artifact_root": str(external_root),
+        "source_root": str(source_root),
         "tier_id": tier_id,
         "artifact_ids": [artifact.artifact_id for artifact in artifacts],
         "staged_paths": staged_paths,
+        "files": records,
+        "bundles": bundles,
+        "scopes": list(scopes.values()),
     }
+    verify_staged_artifacts(delivery, phase="pre_test")
+    return delivery
 
 
 def build_acceptance_commands(
@@ -756,7 +969,14 @@ def _verdict(results: Iterable[CheckResult]) -> str:
     if any(result.status in {"failed", "error"} for result in values):
         return "R5_BLOCKED_BY_CONFIRMED_DEFECT"
     if any(
-        result.status in {"artifact_missing", "artifact_invalid", "artifact_delivery_failed"}
+        result.status
+        in {
+            "artifact_missing",
+            "artifact_invalid",
+            "artifact_delivery_failed",
+            "artifact_mutated",
+            "artifact_cleanup_failed",
+        }
         for result in values
     ):
         return "R5_BLOCKED_BY_ARTIFACT_PROVENANCE"
@@ -810,6 +1030,10 @@ def _blockers(results: Iterable[CheckResult]) -> list[dict[str, str]]:
             add("source_provenance_failure", result)
         if result.name == "artifact_delivery" and result.status != "passed":
             add("artifact_delivery_failure", result)
+        if result.name == "artifact_integrity" and result.status != "passed":
+            add("artifact_mutation_detected", result)
+        if result.name == "artifact_cleanup" and result.status != "passed":
+            add("artifact_cleanup_failure", result)
         if result.name in test_checks and result.status in {"failed", "error"}:
             add("test_failure", result)
         if result.status in {"failed", "error"} and result.name not in test_checks:
@@ -857,8 +1081,19 @@ def run_acceptance(args: argparse.Namespace) -> int:
     cache_parent = Path(args.cache_dir).expanduser().resolve() if args.cache_dir else None
     checks: list[CheckResult] = []
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="medtext2kg-r5-source-") as workspace:
+    workspace_path_for_cleanup: Path | None = None
+    source_manifest_sha256 = ""
+    provenance: dict[str, Any] = {}
+    final_provenance: dict[str, Any] = {}
+    cache_root: Path | None = None
+    commands: list[CheckSpec] = []
+    artifact_root: Path | None = None
+    artifact_delivery: dict[str, Any] | None = None
+    with tempfile.TemporaryDirectory(
+        prefix="medtext2kg-r5-source-", ignore_cleanup_errors=True
+    ) as workspace:
         workspace_path = Path(workspace)
+        workspace_path_for_cleanup = workspace_path
         source_root = _safe_extract(archive, workspace_path / "source")
         provenance = verify_archive_provenance(
             archive,
@@ -871,7 +1106,6 @@ def run_acceptance(args: argparse.Namespace) -> int:
         source_manifest_sha256 = _source_manifest_hash(source_root, relevant_paths)
         cache_root = cache_parent or workspace_path / "caches"
         cache_root.mkdir(parents=True, exist_ok=True)
-        artifact_root = None
         if args.artifact_root is not None:
             artifact_root = _resolve_external_artifact_root(
                 args.artifact_root, source_root=source_root
@@ -890,7 +1124,6 @@ def run_acceptance(args: argparse.Namespace) -> int:
         )
         artifact_ready = False
         artifact_block_reason = "artifact preflight did not verify all required artifacts"
-        artifact_delivery: dict[str, Any] | None = None
         for spec in commands:
             if spec.name in {"artifact_test_inventory", "artifact_pytest"} and not artifact_ready:
                 checks.append(
@@ -938,12 +1171,58 @@ def run_acceptance(args: argparse.Namespace) -> int:
                                 0.0,
                                 detail=(
                                     f"staged {len(artifact_delivery['staged_paths'])} declared "
-                                    "artifact paths through read-only symlinks"
+                                    "artifact paths into an isolated snapshot"
                                 ),
                             )
                         )
                 elif not artifact_ready:
                     artifact_block_reason = result.detail or artifact_block_reason
+        if artifact_ready:
+            integrity_started = time.monotonic()
+            try:
+                if artifact_delivery is not None:
+                    integrity_detail = verify_staged_artifacts(artifact_delivery, phase="post_test")
+                else:
+                    contract = load_artifact_contract(
+                        source_root / "configs/artifacts/r5_artifact_contract_v1.yaml"
+                    )
+                    post_test_preflight = preflight_artifacts(
+                        contract, root=source_root, tier_id="artifact_backed"
+                    )
+                    if not post_test_preflight.valid:
+                        raise AcceptanceError(
+                            "source artifact changed during tests: "
+                            + "; ".join(post_test_preflight.errors[:4])
+                        )
+                    integrity_detail = {
+                        "phase": "post_test",
+                        "files_verified": len(post_test_preflight.selected_artifact_ids),
+                    }
+            except (AcceptanceError, ArtifactContractError, OSError) as exc:
+                checks.append(
+                    CheckResult(
+                        "artifact_integrity",
+                        "artifact_mutated",
+                        None,
+                        ("verified_artifact_postcheck",),
+                        time.monotonic() - integrity_started,
+                        detail=str(exc),
+                    )
+                )
+            else:
+                checks.append(
+                    CheckResult(
+                        "artifact_integrity",
+                        "passed",
+                        0,
+                        ("verified_artifact_postcheck",),
+                        time.monotonic() - integrity_started,
+                        detail=(
+                            f"verified {integrity_detail['files_verified']} artifact files "
+                            "after tests"
+                        ),
+                    )
+                )
         post_started = time.monotonic()
         try:
             final_provenance = verify_archive_provenance(
@@ -975,37 +1254,60 @@ def run_acceptance(args: argparse.Namespace) -> int:
                     time.monotonic() - post_started,
                 )
             )
-        payload = {
-            "acceptance_version": ACCEPTANCE_VERSION,
-            "started_at_epoch": started,
-            "duration_seconds": round(time.monotonic() - started, 3),
-            "verdict": _verdict(checks),
-            "test_split_accessed": False,
-            "source": {
-                "commit_sha": args.source_commit_sha,
-                "working_tree_dirty": False,
-                "source_manifest_sha256": source_manifest_sha256,
-                "relevant_paths": relevant_paths,
-                "provenance": provenance,
-                "post_run_provenance": final_provenance,
-            },
-            "cache_root": str(cache_root),
-            "tool_versions": _tool_versions(
-                commands[0].environment if commands and commands[0].environment else None
-            ),
-            "checks": [result.as_dict() for result in checks],
-            "blockers": _blockers(checks),
-            "artifact_delivery": artifact_delivery,
-            "artifact_root": str(artifact_root) if artifact_root is not None else None,
-            "sealed_evaluation": {"authorized": False, "accessed": False},
-            "cleanup": {
-                "temporary_source_removed": True,
-                "disposable_services": "delegated_to_runner",
-            },
-        }
-        _write_results(output_dir, payload)
-        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
-        return 0 if payload["verdict"] == "R5_READY_FOR_MERGE" else 2
+    cleanup_started = time.monotonic()
+    cleanup_error: str | None = None
+    cleanup_result: dict[str, Any] = {"verified": False, "files_removed": 0}
+    try:
+        cleanup_result = verify_artifact_cleanup(artifact_delivery)
+        if workspace_path_for_cleanup is None or os.path.lexists(workspace_path_for_cleanup):
+            raise AcceptanceError("temporary acceptance workspace was not removed")
+    except AcceptanceError as exc:
+        cleanup_error = str(exc)
+    checks.append(
+        CheckResult(
+            "artifact_cleanup",
+            "artifact_cleanup_failed" if cleanup_error else "passed",
+            None if cleanup_error else 0,
+            ("verified_temporary_artifact_cleanup",),
+            time.monotonic() - cleanup_started,
+            detail=cleanup_error
+            or f"removed {cleanup_result['files_removed']} staged artifact paths",
+        )
+    )
+    payload = {
+        "acceptance_version": ACCEPTANCE_VERSION,
+        "started_at_epoch": started,
+        "duration_seconds": round(time.monotonic() - started, 3),
+        "verdict": _verdict(checks),
+        "test_split_accessed": False,
+        "source": {
+            "commit_sha": args.source_commit_sha,
+            "working_tree_dirty": False,
+            "source_manifest_sha256": source_manifest_sha256,
+            "relevant_paths": relevant_paths,
+            "provenance": provenance,
+            "post_run_provenance": final_provenance,
+        },
+        "cache_root": str(cache_root),
+        "tool_versions": _tool_versions(
+            commands[0].environment if commands and commands[0].environment else None
+        ),
+        "checks": [result.as_dict() for result in checks],
+        "blockers": _blockers(checks),
+        "artifact_delivery": artifact_delivery,
+        "artifact_root": str(artifact_root) if artifact_root is not None else None,
+        "sealed_evaluation": {"authorized": False, "accessed": False},
+        "cleanup": {
+            "temporary_source_removed": workspace_path_for_cleanup is not None
+            and not os.path.lexists(workspace_path_for_cleanup),
+            "artifact_snapshot_removed": cleanup_result["verified"],
+            "artifact_snapshot_paths_removed": cleanup_result["files_removed"],
+            "disposable_services": "delegated_to_runner",
+        },
+    }
+    _write_results(output_dir, payload)
+    print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+    return 0 if payload["verdict"] == "R5_READY_FOR_MERGE" else 2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1021,7 +1323,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help=(
             "Explicit external root containing contract-declared artifact files. It must be "
-            "outside the repository and verified read-only before staging."
+            "outside the repository and verified before private snapshot staging."
         ),
     )
     parser.add_argument("--dry-run", action="store_true")

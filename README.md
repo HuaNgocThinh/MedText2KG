@@ -1853,11 +1853,13 @@ uv run python scripts/run_r5_acceptance.py \
   --artifact-root /path/to/verified/artifact-root
 ```
 
-The harness runs contract preflight against that root before exposing only the
-selected, declared files through read-only symlinks in the temporary source
-tree. It never copies from the current worktree, stages sealed test data, or
-trusts unlisted files. Missing or invalid files and unresolved owner metadata
-are reported as separate artifact-provenance blockers. The lockfile requires
+The harness runs contract preflight against that root before copying only the
+selected, declared files into an isolated temporary snapshot. It verifies
+SHA-256 values and permissions before tests, verifies them again afterward,
+and rejects shared storage or symlinks. It never copies from the current
+worktree, stages sealed test data, or trusts unlisted files. Missing or
+invalid files and unresolved owner metadata are reported as separate
+artifact-provenance blockers. The lockfile requires
 Node `>=22.12.0`; acceptance records the actual Node/npm versions. In addition
 to import checks, it executes the real FAISS and PyTorch nodes
 `tests/test_ontology_index.py::test_real_faiss_backend_build_search_save_and_reload_when_installed`
