@@ -29,13 +29,22 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    project_root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(project_root / "scripts"))
+    sys.path.insert(0, str(project_root / "src"))
 
 from r5_04_e2e_runner import (  # noqa: E402
     IsolationError,
     _discover_test_relevant_paths,
     _source_manifest_hash,
     verify_archive_provenance,
+)
+
+from medtext2kg.artifact_contract import (  # noqa: E402
+    ArtifactContractError,
+    ArtifactDefinition,
+    load_artifact_contract,
+    preflight_artifacts,
 )
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -192,6 +201,8 @@ def _external_environment(cache_root: Path) -> dict[str, str]:
     cache_root = cache_root.resolve()
     cache_root.mkdir(parents=True, exist_ok=True)
     environment = dict(os.environ)
+    for key in ("PYTHONPATH", "UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"):
+        environment.pop(key, None)
     environment.update(
         {
             "UV_CACHE_DIR": str(cache_root / "uv"),
@@ -204,10 +215,180 @@ def _external_environment(cache_root: Path) -> dict[str, str]:
     return environment
 
 
+def _paths_overlap(first: Path, second: Path) -> bool:
+    """Return whether two resolved paths overlap in either direction."""
+    return first == second or first.is_relative_to(second) or second.is_relative_to(first)
+
+
+def _resolve_external_artifact_root(path: Path, *, source_root: Path) -> Path:
+    """Resolve an explicitly authorized artifact root without trusting worktree data."""
+    requested = Path(path).expanduser()
+    if requested.is_symlink():
+        raise AcceptanceError("artifact root must not be a symlink")
+    try:
+        resolved = requested.resolve(strict=True)
+    except OSError as exc:
+        raise AcceptanceError(f"artifact root is not readable: {requested}") from exc
+    if not resolved.is_dir():
+        raise AcceptanceError(f"artifact root is not a directory: {resolved}")
+    source_root = source_root.resolve()
+    repository_root = ROOT_DIR.resolve()
+    if _paths_overlap(resolved, source_root) or _paths_overlap(resolved, repository_root):
+        raise AcceptanceError(
+            "artifact root must be outside both the verified source tree and the user's worktree"
+        )
+    return resolved
+
+
+def _safe_external_artifact_path(root: Path, relative: str, *, kind: str) -> Path:
+    """Resolve one declared artifact path and reject symlink/path escapes."""
+    relative_path = Path(relative)
+    if relative_path.is_absolute() or ".." in relative_path.parts:
+        raise AcceptanceError(f"{kind} path must be relative: {relative!r}")
+    candidate = root / relative_path
+    current = root
+    for part in relative_path.parts:
+        current /= part
+        if current.is_symlink():
+            raise AcceptanceError(f"{kind} path must not traverse a symlink: {relative!r}")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as exc:
+        raise AcceptanceError(f"{kind} path is missing: {relative!r}") from exc
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise AcceptanceError(f"{kind} path escapes the artifact root: {relative!r}") from exc
+    return candidate
+
+
+def _safe_source_artifact_path(source_root: Path, relative: str) -> Path:
+    """Resolve a declared destination without traversing source-tree symlinks."""
+    relative_path = Path(relative)
+    if relative_path.is_absolute() or ".." in relative_path.parts:
+        raise AcceptanceError(f"artifact destination must be relative: {relative!r}")
+    destination = source_root / relative_path
+    try:
+        destination.relative_to(source_root)
+    except ValueError as exc:
+        raise AcceptanceError(
+            f"artifact destination escapes the source tree: {relative!r}"
+        ) from exc
+    parent = destination.parent
+    while parent != source_root:
+        if parent.is_symlink():
+            raise AcceptanceError(f"artifact destination traverses a symlink: {relative!r}")
+        parent = parent.parent
+    return destination
+
+
+def _stage_artifact_path(destination: Path, external: Path) -> None:
+    """Expose an already-verified artifact through a read-only symlink."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_symlink():
+        if destination.resolve() != external.resolve():
+            raise AcceptanceError(f"artifact destination already points elsewhere: {destination}")
+        return
+    if destination.exists():
+        raise AcceptanceError(f"refusing to overwrite existing source path: {destination}")
+    destination.symlink_to(external, target_is_directory=external.is_dir())
+
+
+def _selected_artifacts(contract_path: Path, tier_id: str) -> tuple[ArtifactDefinition, ...]:
+    """Load the contract and return only the explicitly selected non-sealed artifacts."""
+    try:
+        contract = load_artifact_contract(contract_path)
+    except ArtifactContractError as exc:
+        raise AcceptanceError(str(exc)) from exc
+    tier = next((candidate for candidate in contract.test_tiers if candidate.id == tier_id), None)
+    if tier is None:
+        raise AcceptanceError(f"artifact contract has no tier {tier_id!r}")
+    if tier.sealed:
+        raise AcceptanceError("sealed artifact tiers are forbidden in R5 acceptance")
+    selected = tuple(
+        artifact
+        for artifact in contract.artifacts
+        if artifact.artifact_id in set(tier.artifact_ids)
+    )
+    if any(artifact.sealed for artifact in selected):
+        raise AcceptanceError("sealed artifacts are forbidden in R5 acceptance")
+    return selected
+
+
+def stage_verified_artifacts(
+    source_root: Path,
+    artifact_root: Path,
+    *,
+    contract_path: Path | None = None,
+    tier_id: str = "artifact_backed",
+) -> dict[str, Any]:
+    """Stage only contract-declared, preflight-verified artifacts into a clean tree.
+
+    The destination contains symlinks to the explicitly supplied external root.  The
+    acceptance workflow never writes through those links; the external bundle remains
+    the owner of the research files and is never copied from the user's worktree.
+    """
+    source_root = source_root.resolve()
+    external_root = _resolve_external_artifact_root(artifact_root, source_root=source_root)
+    contract_path = contract_path or source_root / "configs/artifacts/r5_artifact_contract_v1.yaml"
+    try:
+        contract = load_artifact_contract(contract_path)
+    except ArtifactContractError as exc:
+        raise AcceptanceError(str(exc)) from exc
+    preflight = preflight_artifacts(contract, root=external_root, tier_id=tier_id)
+    if not preflight.valid:
+        raise AcceptanceError(
+            "external artifact root failed hash/metadata preflight: "
+            + "; ".join(preflight.errors[:4])
+        )
+    artifacts = _selected_artifacts(contract_path, tier_id)
+    staged_paths: list[str] = []
+    for artifact in artifacts:
+        if artifact.kind == "index_bundle":
+            external_directory = _safe_external_artifact_path(
+                external_root, artifact.path, kind="artifact bundle"
+            )
+            if not external_directory.is_dir():
+                raise AcceptanceError(f"artifact bundle is not a directory: {artifact.path}")
+            source_directory = _safe_source_artifact_path(source_root, artifact.path)
+            if source_directory.is_symlink():
+                raise AcceptanceError(
+                    f"artifact destination must not be a symlink: {artifact.path}"
+                )
+            source_directory.mkdir(parents=True, exist_ok=True)
+            for member in artifact.files:
+                external_file = _safe_external_artifact_path(
+                    external_directory, member, kind="artifact bundle member"
+                )
+                if not external_file.is_file():
+                    raise AcceptanceError(f"artifact bundle member is not a file: {member}")
+                destination = _safe_source_artifact_path(
+                    source_root, str(Path(artifact.path) / member)
+                )
+                _stage_artifact_path(destination, external_file)
+                staged_paths.append(str(destination.relative_to(source_root)))
+            continue
+
+        external_file = _safe_external_artifact_path(external_root, artifact.path, kind="artifact")
+        if not external_file.is_file():
+            raise AcceptanceError(f"artifact is not a file: {artifact.path}")
+        destination = _safe_source_artifact_path(source_root, artifact.path)
+        _stage_artifact_path(destination, external_file)
+        staged_paths.append(str(destination.relative_to(source_root)))
+    return {
+        "mode": "verified_external_root_symlinks",
+        "artifact_root": str(external_root),
+        "tier_id": tier_id,
+        "artifact_ids": [artifact.artifact_id for artifact in artifacts],
+        "staged_paths": staged_paths,
+    }
+
+
 def build_acceptance_commands(
     root: Path,
     *,
     cache_root: Path,
+    artifact_root: Path | None = None,
     archive: Path | None = None,
     archive_sha256: str | None = None,
     commit_sha: str | None = None,
@@ -218,6 +399,8 @@ def build_acceptance_commands(
     """Return the deterministic command plan used by a real acceptance run."""
     root = root.resolve()
     cache_root = cache_root.resolve()
+    if artifact_root is not None:
+        artifact_root = _resolve_external_artifact_root(artifact_root, source_root=root)
     try:
         cache_root.relative_to(root)
     except ValueError:
@@ -251,6 +434,26 @@ def build_acceptance_commands(
                 "python",
                 "-c",
                 "import faiss, sentence_transformers, torch, transformers",
+            ),
+            environment,
+        ),
+        CheckSpec(
+            "optional_dependency_tests",
+            (
+                "uv",
+                "run",
+                "--frozen",
+                "--extra",
+                "retrieval",
+                "--extra",
+                "student",
+                "pytest",
+                "tests/test_ontology_index.py::"
+                "test_real_faiss_backend_build_search_save_and_reload_when_installed",
+                "tests/test_student_kd_training.py::test_padding_labels_are_always_ignored",
+                "-q",
+                "-o",
+                f"cache_dir={pytest_cache}",
             ),
             environment,
         ),
@@ -319,6 +522,8 @@ def build_acceptance_commands(
                 "scripts/preflight_artifacts.py",
                 "--contract",
                 "configs/artifacts/r5_artifact_contract_v1.yaml",
+                "--root",
+                str(artifact_root or root),
                 "--tier",
                 "artifact_backed",
             ),
@@ -468,22 +673,53 @@ def _run_check(spec: CheckSpec, *, cwd: Path) -> CheckResult:
 
 
 def _result_status_for_artifact(result: CheckResult) -> CheckResult:
-    """Classify the known owner-metadata gap without treating it as a test pass."""
+    """Classify artifact availability and owner metadata without treating either as a pass."""
     if result.name != "artifact_preflight" or result.status == "passed":
         return result
-    combined = f"{result.stdout_tail}\n{result.stderr_tail}"
-    if "owner-required fields unresolved" in combined:
-        return CheckResult(
-            result.name,
-            "owner_required",
-            result.returncode,
-            result.command,
-            result.duration_seconds,
-            result.stdout_tail,
-            result.stderr_tail,
-            "artifact contract metadata requires owner resolution",
+    combined = f"{result.stdout_tail}\n{result.stderr_tail}\n{result.detail or ''}"
+    normalized = combined.lower()
+    missing = any(
+        marker in normalized
+        for marker in ("missing file", "missing directory", "missing bundle file")
+    )
+    invalid = any(
+        marker in normalized
+        for marker in (
+            "sha-256 mismatch",
+            "bundle sha-256 mismatch",
+            "size mismatch",
+            "record count mismatch",
+            "ordered sample digest mismatch",
+            "contract_invalid",
+            "unable to read metadata",
         )
-    return result
+    )
+    owner_required = "owner-required fields unresolved" in normalized
+    if missing:
+        status = "artifact_missing"
+        detail = "required artifact files are missing"
+        if owner_required:
+            detail += "; owner-required metadata is also unresolved"
+    elif invalid or owner_required:
+        status = "artifact_invalid" if invalid else "owner_required"
+        detail = (
+            "artifact files or contract metadata failed verification"
+            if invalid
+            else "artifact contract metadata requires owner resolution"
+        )
+    else:
+        status = "artifact_invalid"
+        detail = "artifact preflight failed without a recognized safe category"
+    return CheckResult(
+        result.name,
+        status,
+        result.returncode,
+        result.command,
+        result.duration_seconds,
+        result.stdout_tail,
+        result.stderr_tail,
+        detail,
+    )
 
 
 def _write_results(output_dir: Path, payload: dict[str, Any]) -> None:
@@ -519,11 +755,68 @@ def _verdict(results: Iterable[CheckResult]) -> str:
         return "R5_BLOCKED_BY_QUALITY_GATE"
     if any(result.status in {"failed", "error"} for result in values):
         return "R5_BLOCKED_BY_CONFIRMED_DEFECT"
+    if any(
+        result.status in {"artifact_missing", "artifact_invalid", "artifact_delivery_failed"}
+        for result in values
+    ):
+        return "R5_BLOCKED_BY_ARTIFACT_PROVENANCE"
     if any(result.status == "owner_required" for result in values):
         return "R5_BLOCKED_BY_ARTIFACT_PROVENANCE"
     if any(result.status in {"blocked", "not_run"} for result in values):
         return "R5_BLOCKED_BY_OWNER_DECISION"
     return "R5_READY_FOR_MERGE"
+
+
+def _blockers(results: Iterable[CheckResult]) -> list[dict[str, str]]:
+    """Report independent blocker categories even when the verdict has one headline."""
+    findings: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    test_checks = {
+        "optional_dependency_tests",
+        "hermetic_pytest",
+        "artifact_pytest",
+        "frontend_vitest",
+        "frontend_typecheck",
+        "frontend_build",
+        "isolated_backend_and_playwright",
+    }
+
+    def add(category: str, result: CheckResult) -> None:
+        key = (category, result.name)
+        if key in seen:
+            return
+        seen.add(key)
+        findings.append(
+            {
+                "category": category,
+                "check": result.name,
+                "status": result.status,
+                "detail": result.detail or "",
+            }
+        )
+
+    for result in results:
+        combined = f"{result.stdout_tail}\n{result.stderr_tail}\n{result.detail or ''}".lower()
+        if result.name == "node_engine" and result.status != "passed":
+            add("node_runtime_incompatible", result)
+        if result.name == "artifact_preflight":
+            if result.status == "artifact_missing" or "missing file" in combined:
+                add("artifact_files_missing", result)
+            if result.status == "artifact_invalid" or "mismatch" in combined:
+                add("artifact_files_invalid", result)
+            if "owner-required fields unresolved" in combined:
+                add("owner_required_metadata", result)
+        if result.name == "post_run_provenance" and result.status != "passed":
+            add("source_provenance_failure", result)
+        if result.name == "artifact_delivery" and result.status != "passed":
+            add("artifact_delivery_failure", result)
+        if result.name in test_checks and result.status in {"failed", "error"}:
+            add("test_failure", result)
+        if result.status in {"failed", "error"} and result.name not in test_checks:
+            add("check_failure", result)
+        if result.status == "not_run":
+            add("required_check_not_run", result)
+    return findings
 
 
 def run_acceptance(args: argparse.Namespace) -> int:
@@ -533,6 +826,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
         commands = build_acceptance_commands(
             ROOT_DIR,
             cache_root=cache_root,
+            artifact_root=args.artifact_root,
             include_e2e=False,
         )
         print(
@@ -577,10 +871,16 @@ def run_acceptance(args: argparse.Namespace) -> int:
         source_manifest_sha256 = _source_manifest_hash(source_root, relevant_paths)
         cache_root = cache_parent or workspace_path / "caches"
         cache_root.mkdir(parents=True, exist_ok=True)
+        artifact_root = None
+        if args.artifact_root is not None:
+            artifact_root = _resolve_external_artifact_root(
+                args.artifact_root, source_root=source_root
+            )
         checks.append(check_node_compatibility(source_root))
         commands = build_acceptance_commands(
             source_root,
             cache_root=cache_root,
+            artifact_root=artifact_root,
             archive=archive,
             archive_sha256=args.source_archive_sha256,
             commit_sha=args.source_commit_sha,
@@ -589,6 +889,8 @@ def run_acceptance(args: argparse.Namespace) -> int:
             include_e2e=True,
         )
         artifact_ready = False
+        artifact_block_reason = "artifact preflight did not verify all required artifacts"
+        artifact_delivery: dict[str, Any] | None = None
         for spec in commands:
             if spec.name in {"artifact_test_inventory", "artifact_pytest"} and not artifact_ready:
                 checks.append(
@@ -598,7 +900,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
                         None,
                         spec.argv,
                         0.0,
-                        detail="artifact preflight did not resolve required metadata",
+                        detail=artifact_block_reason,
                     )
                 )
                 continue
@@ -606,6 +908,42 @@ def run_acceptance(args: argparse.Namespace) -> int:
             checks.append(result)
             if spec.name == "artifact_preflight":
                 artifact_ready = result.status == "passed"
+                if artifact_ready and artifact_root is not None:
+                    try:
+                        artifact_delivery = stage_verified_artifacts(
+                            source_root,
+                            artifact_root,
+                            tier_id="artifact_backed",
+                        )
+                    except (AcceptanceError, ArtifactContractError, OSError) as exc:
+                        artifact_ready = False
+                        artifact_block_reason = f"artifact delivery failed safely: {exc}"
+                        checks.append(
+                            CheckResult(
+                                "artifact_delivery",
+                                "artifact_delivery_failed",
+                                None,
+                                ("verified_external_artifact_delivery",),
+                                0.0,
+                                detail=str(exc),
+                            )
+                        )
+                    else:
+                        checks.append(
+                            CheckResult(
+                                "artifact_delivery",
+                                "passed",
+                                0,
+                                ("verified_external_artifact_delivery",),
+                                0.0,
+                                detail=(
+                                    f"staged {len(artifact_delivery['staged_paths'])} declared "
+                                    "artifact paths through read-only symlinks"
+                                ),
+                            )
+                        )
+                elif not artifact_ready:
+                    artifact_block_reason = result.detail or artifact_block_reason
         post_started = time.monotonic()
         try:
             final_provenance = verify_archive_provenance(
@@ -652,8 +990,13 @@ def run_acceptance(args: argparse.Namespace) -> int:
                 "post_run_provenance": final_provenance,
             },
             "cache_root": str(cache_root),
-            "tool_versions": _tool_versions(),
+            "tool_versions": _tool_versions(
+                commands[0].environment if commands and commands[0].environment else None
+            ),
             "checks": [result.as_dict() for result in checks],
+            "blockers": _blockers(checks),
+            "artifact_delivery": artifact_delivery,
+            "artifact_root": str(artifact_root) if artifact_root is not None else None,
             "sealed_evaluation": {"authorized": False, "accessed": False},
             "cleanup": {
                 "temporary_source_removed": True,
@@ -673,6 +1016,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-repository", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/r5-acceptance"))
     parser.add_argument("--cache-dir", type=Path)
+    parser.add_argument(
+        "--artifact-root",
+        type=Path,
+        help=(
+            "Explicit external root containing contract-declared artifact files. It must be "
+            "outside the repository and verified read-only before staging."
+        ),
+    )
     parser.add_argument("--dry-run", action="store_true")
     return parser
 

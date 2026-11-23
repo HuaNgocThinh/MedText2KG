@@ -46,6 +46,16 @@ It emits `r5-acceptance.json` and `r5-acceptance.md` with an explicit
 `test_split_accessed: false` field. A dirty working tree is never described as
 a clean commit: real acceptance requires the archive/Git tuple.
 
+When ignored research artifacts are required, the operator must also pass
+`--artifact-root` with an authorized directory outside the worktree and the
+temporary source tree. The harness verifies the selected `artifact_backed`
+tier against that root first, then exposes only contract-declared files as
+read-only symlinks. It does not copy or regenerate artifacts, use arbitrary
+`data/` files from the worktree, or open the sealed split. Artifact file
+availability/hash failures are reported separately from unresolved owner
+metadata. Acceptance also runs the real FAISS and PyTorch regression nodes,
+not only import checks, and records the Node/npm runtime used.
+
 ## Current release gates
 
 - Repository Ruff and format checks are clean after behavior-preserving fixes.
