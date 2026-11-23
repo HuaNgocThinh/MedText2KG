@@ -429,6 +429,42 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _first_symlink(path: Path, *, stop_at: Path | None = None) -> Path | None:
+    """Return the first symlink component without resolving or opening it."""
+    current = path
+    while True:
+        try:
+            if current.is_symlink():
+                return current
+        except OSError:
+            # Let the caller report the path as invalid; never fall through to
+            # a filesystem read after an uninspectable component.
+            return current
+        if stop_at is not None and current == stop_at:
+            return None
+        parent = current.parent
+        if parent == current:
+            return None
+        current = parent
+
+
+def _validate_declared_path(root: Path, relative: str, *, kind: str) -> tuple[Path, str | None]:
+    """Validate a contract path before any filesystem operation can follow it."""
+    relative_path = Path(relative)
+    if (
+        relative_path.is_absolute()
+        or ".." in relative_path.parts
+        or "." in relative_path.parts
+        or relative_path.as_posix() != relative
+    ):
+        return root / relative_path, f"{kind} path is not a normalized relative path"
+    candidate = root / relative_path
+    link = _first_symlink(candidate, stop_at=root)
+    if link is not None:
+        return candidate, f"{kind} path traverses a symlink: {relative}"
+    return candidate, None
+
+
 def _stable_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -467,10 +503,18 @@ def csv_record_count(path: Path) -> tuple[int, str | None]:
         return 0, f"unable to parse CSV: {exc}"
 
 
-def _bundle_sha256(directory: Path, artifact: ArtifactDefinition) -> tuple[str | None, str | None]:
+def _bundle_sha256(
+    directory: Path, artifact: ArtifactDefinition, *, root: Path | None = None
+) -> tuple[str | None, str | None]:
+    directory_link = _first_symlink(directory, stop_at=root)
+    if directory_link is not None:
+        return None, f"bundle directory traverses a symlink: {directory_link}"
     digest = hashlib.sha256()
     for name in sorted(artifact.files):
         path = directory / name
+        link = _first_symlink(path, stop_at=root)
+        if link is not None:
+            return None, f"bundle file path traverses a symlink: {name}"
         if not path.is_file():
             return None, f"missing bundle file {name}"
         actual = _sha256(path)
@@ -504,7 +548,9 @@ def preflight_artifacts(
     callers constructing small synthetic contracts; the CLI always supplies a
     concrete tier.
     """
-    root_path = Path(root).resolve()
+    # Keep symlink components unresolved so validation can reject them before
+    # any is_file/is_dir/stat/open operation follows an external target.
+    root_path = Path(root).expanduser().absolute()
     checks: list[ArtifactCheck] = []
     errors: list[str] = []
     warnings: list[str] = []
@@ -536,8 +582,7 @@ def preflight_artifacts(
     except ArtifactContractError as exc:
         errors.append(str(exc))
     for artifact in selected_artifacts:
-        relative = Path(artifact.path)
-        path = root_path / relative
+        path, path_error = _validate_declared_path(root_path, artifact.path, kind="artifact")
         issues: list[str] = []
         status = "verified"
         actual_sha: str | None = None
@@ -576,11 +621,13 @@ def preflight_artifacts(
                 warnings.append(owner_message)
                 status = "owner_required"
 
-        if artifact.kind == "index_bundle":
+        if path_error is not None:
+            issues.append(path_error)
+        elif artifact.kind == "index_bundle":
             if not path.is_dir():
                 issues.append("missing directory")
             else:
-                actual_bundle, bundle_error = _bundle_sha256(path, artifact)
+                actual_bundle, bundle_error = _bundle_sha256(path, artifact, root=root_path)
                 actual_sha = actual_bundle
                 if bundle_error:
                     issues.append(bundle_error)
@@ -589,19 +636,26 @@ def preflight_artifacts(
                         "bundle SHA-256 mismatch: "
                         f"expected {artifact.bundle_sha256}, received {actual_bundle}"
                     )
-                metadata_path = path / "metadata.json"
-                try:
-                    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-                except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-                    issues.append(f"unable to read metadata.json: {exc}")
+                metadata_path, metadata_error = _validate_declared_path(
+                    root_path,
+                    str(Path(artifact.path) / "metadata.json"),
+                    kind="bundle metadata",
+                )
+                if metadata_error is not None:
+                    issues.append(metadata_error)
                 else:
-                    for key, expected in artifact.metadata_expectations.items():
-                        actual = _metadata_value(metadata, key)
-                        if actual != expected:
-                            issues.append(
-                                f"metadata {key} mismatch: expected {expected!r}, "
-                                f"received {actual!r}"
-                            )
+                    try:
+                        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                        issues.append(f"unable to read metadata.json: {exc}")
+                    else:
+                        for key, expected in artifact.metadata_expectations.items():
+                            actual = _metadata_value(metadata, key)
+                            if actual != expected:
+                                issues.append(
+                                    f"metadata {key} mismatch: expected {expected!r}, "
+                                    f"received {actual!r}"
+                                )
         else:
             if not path.is_file():
                 issues.append("missing file")

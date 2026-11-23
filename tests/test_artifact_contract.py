@@ -245,6 +245,133 @@ def test_sealed_artifact_is_not_opened_without_explicit_authorization(tmp_path):
     assert result.checks[0].actual_sha256 is None
 
 
+def test_preflight_rejects_symlink_file_before_hashing_target(tmp_path):
+    root = tmp_path / "root"
+    outside = tmp_path / "outside.jsonl"
+    root.mkdir()
+    outside.write_text('{"sample_id":"outside"}\n', encoding="utf-8")
+    (root / "records.jsonl").symlink_to(outside)
+    contract = ArtifactContract.model_validate(
+        {
+            "contract_id": "symlink-file",
+            "contract_version": 1,
+            "description": "symlink file",
+            "test_tiers": [
+                {"id": "artifact_backed", "description": "selected", "artifact_ids": ["a"]}
+            ],
+            "artifacts": [
+                {
+                    "artifact_id": "a",
+                    "version": "1",
+                    "path": "records.jsonl",
+                    "kind": "jsonl",
+                    "sha256": _sha(outside),
+                    "record_count": 1,
+                }
+            ],
+        }
+    )
+
+    result = preflight_artifacts(contract, root=root, tier_id="artifact_backed")
+
+    assert result.valid is False
+    assert result.checks[0].status == "invalid"
+    assert result.checks[0].actual_sha256 is None
+    assert any("symlink" in error for error in result.errors)
+
+
+def test_preflight_rejects_symlink_bundle_member_and_directory(tmp_path):
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    bundle = root / "index"
+    bundle.mkdir()
+    (bundle / "metadata.json").write_text("{}", encoding="utf-8")
+    external_member = outside / "entities.faiss"
+    external_member.write_bytes(b"outside")
+    (bundle / "entities.faiss").symlink_to(external_member)
+    contract = ArtifactContract.model_validate(
+        {
+            "contract_id": "symlink-bundle-member",
+            "contract_version": 1,
+            "description": "symlink bundle member",
+            "test_tiers": [
+                {"id": "artifact_backed", "description": "selected", "artifact_ids": ["a"]}
+            ],
+            "artifacts": [
+                {
+                    "artifact_id": "a",
+                    "version": "1",
+                    "path": "index",
+                    "kind": "index_bundle",
+                    "bundle_sha256": "0" * 64,
+                    "files": ["entities.faiss", "metadata.json"],
+                }
+            ],
+        }
+    )
+
+    result = preflight_artifacts(contract, root=root, tier_id="artifact_backed")
+
+    assert result.valid is False
+    assert result.checks[0].status == "invalid"
+    assert result.checks[0].actual_sha256 is None
+    assert any("symlink" in error for error in result.errors)
+
+    root_link = tmp_path / "root-link"
+    root_link.symlink_to(outside, target_is_directory=True)
+    regular_contract = contract.model_copy(
+        update={"artifacts": (contract.artifacts[0].model_copy(update={"path": "index"}),)}
+    )
+    # A symlink at the declared bundle directory is rejected before is_dir().
+    regular_result = preflight_artifacts(
+        regular_contract, root=root_link, tier_id="artifact_backed"
+    )
+    assert regular_result.valid is False
+    assert any("symlink" in error for error in regular_result.errors)
+
+
+def test_sealed_symlink_is_not_opened_without_authorization(tmp_path):
+    root = tmp_path / "root"
+    target = tmp_path / "sealed.jsonl"
+    root.mkdir()
+    target.write_text('{"sample_id":"sealed"}\n', encoding="utf-8")
+    (root / "sealed.jsonl").symlink_to(target)
+    contract = ArtifactContract.model_validate(
+        {
+            "contract_id": "sealed-symlink",
+            "contract_version": 1,
+            "description": "sealed symlink",
+            "test_tiers": [
+                {
+                    "id": "sealed",
+                    "description": "sealed",
+                    "sealed": True,
+                    "artifact_ids": ["sealed"],
+                }
+            ],
+            "artifacts": [
+                {
+                    "artifact_id": "sealed",
+                    "version": "1",
+                    "path": "sealed.jsonl",
+                    "kind": "sealed",
+                    "sha256": _sha(target),
+                    "sealed": True,
+                    "requires_explicit_authorization": True,
+                }
+            ],
+        }
+    )
+
+    result = preflight_artifacts(contract, root=root, tier_id="sealed")
+
+    assert result.valid is False
+    assert result.checks[0].status == "sealed_not_authorized"
+    assert result.checks[0].actual_sha256 is None
+
+
 def test_contract_rejects_absolute_or_parent_paths():
     for path in ("/tmp/data.jsonl", "../data.jsonl"):
         with pytest.raises(ValueError, match="repository-relative"):
