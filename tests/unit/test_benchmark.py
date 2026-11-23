@@ -51,8 +51,7 @@ def test_clinical_dataset_loader_narrative_generation() -> None:
         in narrative
     )
     assert (
-        "Vital signs: Heart Rate 88 bpm, Temperature 38.5 C, BP 120/80 mmHg, SpO2 97%."
-        in narrative
+        "Vital signs: Heart Rate 88 bpm, Temperature 38.5 C, BP 120/80 mmHg, SpO2 97%." in narrative
     )
     assert "Diagnosed with Bronchitis (Moderate)." in narrative
     assert "Prescribed plan: Medication and rest." in narrative
@@ -194,10 +193,7 @@ def test_batch_processor_latency_tracking_integration(tmp_path: Path) -> None:
         default_batch_size=2,
     )
 
-    texts = [
-        f"Patient {i} presents with cough and fever. Prescribed rest."
-        for i in range(4)
-    ]
+    texts = [f"Patient {i} presents with cough and fever. Prescribed rest." for i in range(4)]
     doc_ids = [f"test-doc-{i}" for i in range(4)]
 
     docs, report = processor.process_texts(

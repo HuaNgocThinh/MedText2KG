@@ -31,11 +31,11 @@ FORBIDDEN_SYSTEM_PATTERNS: tuple[str, ...] = (
 
 # Injection and chaining vectors
 INJECTION_PATTERNS: tuple[str, ...] = (
-    r"//",           # Single-line comment
-    r"/\*",          # Block comment open
-    r"\*/",          # Block comment close
-    r"--",           # SQL/Alternative comment
-    r";",            # Statement termination / chaining
+    r"//",  # Single-line comment
+    r"/\*",  # Block comment open
+    r"\*/",  # Block comment close
+    r"--",  # SQL/Alternative comment
+    r";",  # Statement termination / chaining
 )
 
 
@@ -55,7 +55,7 @@ class UnsafeCypherException(ValueError):
 
 
 class SafeCypherValidator:
-    """Enterprise Cypher sandbox validating read-only AST safety, enforcing limits and tenant isolation."""
+    """Validate read-only Cypher, limits, and tenant isolation."""
 
     MAX_LIMIT = 100
     DEFAULT_LIMIT = 50
@@ -67,10 +67,10 @@ class SafeCypherValidator:
         tenant_id: str,
         parameters: dict[str, Any] | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        """Validate query safety, inject tenant boundaries, enforce LIMIT guardrails, and bind parameters.
+        """Validate safety, inject tenant boundaries, enforce LIMIT, and bind parameters.
 
         Raises:
-            UnsafeCypherException: If query contains mutating keywords, forbidden procedures, or injection.
+            UnsafeCypherException: If the query contains unsafe operations or injection.
         """
         if not isinstance(query, str) or not query.strip():
             raise UnsafeCypherException("Query string must not be empty", code="EMPTY_QUERY")
@@ -133,7 +133,8 @@ class SafeCypherValidator:
         for kw in FORBIDDEN_MUTATION_KEYWORDS:
             if re.search(rf"\b{kw}\b", query, re.IGNORECASE):
                 raise UnsafeCypherException(
-                    f"Forbidden mutating keyword detected: '{kw}' is not allowed in read-only sandbox",
+                    f"Forbidden mutating keyword detected: '{kw}' is not allowed in "
+                    "read-only sandbox",
                     code="MUTATING_KEYWORD_FORBIDDEN",
                 )
 
@@ -166,14 +167,13 @@ class SafeCypherValidator:
                 continue
 
             # Extract variables in this pattern before WHERE or RETURN or WITH
-            pattern_header_match = re.search(r"\b(WHERE|RETURN|WITH|ORDER\s+BY|SKIP|LIMIT)\b", part, re.IGNORECASE)
-            pattern_text = part[:pattern_header_match.start()] if pattern_header_match else part
+            pattern_header_match = re.search(
+                r"\b(WHERE|RETURN|WITH|ORDER\s+BY|SKIP|LIMIT)\b", part, re.IGNORECASE
+            )
+            pattern_text = part[: pattern_header_match.start()] if pattern_header_match else part
             vars_in_pattern = set(node_var_pattern.findall(pattern_text))
 
-            vars_to_scope = [
-                v for v in sorted(vars_in_pattern)
-                if v not in scoped_variables
-            ]
+            vars_to_scope = [v for v in sorted(vars_in_pattern) if v not in scoped_variables]
 
             if not vars_to_scope:
                 new_parts.append(part)
@@ -186,17 +186,26 @@ class SafeCypherValidator:
             where_match = re.search(r"\bWHERE\b", part, re.IGNORECASE)
             if where_match:
                 where_pos = where_match.end()
-                follow = re.search(r"\b(RETURN|WITH|ORDER\s+BY|SKIP|LIMIT)\b", part[where_pos:], re.IGNORECASE)
+                follow = re.search(
+                    r"\b(RETURN|WITH|ORDER\s+BY|SKIP|LIMIT)\b", part[where_pos:], re.IGNORECASE
+                )
                 if follow:
-                    where_clause = part[where_pos:where_pos + follow.start()]
-                    follow_clause = part[where_pos + follow.start():]
-                    modified_part = f"{part[:where_pos]} ({predicate}) AND ({where_clause.strip()})\n{follow_clause}"
+                    where_clause = part[where_pos : where_pos + follow.start()]
+                    follow_clause = part[where_pos + follow.start() :]
+                    modified_part = (
+                        f"{part[:where_pos]} ({predicate}) AND ({where_clause.strip()})\n"
+                        f"{follow_clause}"
+                    )
                 else:
                     where_clause = part[where_pos:]
-                    modified_part = f"{part[:where_pos]} ({predicate}) AND ({where_clause.strip()})\n"
+                    modified_part = (
+                        f"{part[:where_pos]} ({predicate}) AND ({where_clause.strip()})\n"
+                    )
             else:
-                # Insert WHERE before RETURN / WITH / ORDER BY / SKIP / LIMIT if present in this part
-                follow_match = re.search(r"\b(RETURN|WITH|ORDER\s+BY|SKIP|LIMIT)\b", part, re.IGNORECASE)
+                # Insert WHERE before RETURN/WITH/ORDER BY/SKIP/LIMIT when present.
+                follow_match = re.search(
+                    r"\b(RETURN|WITH|ORDER\s+BY|SKIP|LIMIT)\b", part, re.IGNORECASE
+                )
                 if follow_match:
                     ins_pos = follow_match.start()
                     modified_part = f"{part[:ins_pos].rstrip()} WHERE {predicate}\n{part[ins_pos:]}"
@@ -214,9 +223,17 @@ class SafeCypherValidator:
         if limit_match:
             val = int(limit_match.group(1))
             if val > cls.MAX_LIMIT:
-                return query[:limit_match.start()] + f"LIMIT {cls.MAX_LIMIT}" + query[limit_match.end():]
+                return (
+                    query[: limit_match.start()]
+                    + f"LIMIT {cls.MAX_LIMIT}"
+                    + query[limit_match.end() :]
+                )
             elif val <= 0:
-                return query[:limit_match.start()] + f"LIMIT {cls.DEFAULT_LIMIT}" + query[limit_match.end():]
+                return (
+                    query[: limit_match.start()]
+                    + f"LIMIT {cls.DEFAULT_LIMIT}"
+                    + query[limit_match.end() :]
+                )
             return query
         else:
             return f"{query.rstrip()}\nLIMIT {cls.DEFAULT_LIMIT}"

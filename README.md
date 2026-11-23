@@ -232,6 +232,34 @@ sets `DEMO_MODE=true` (mock inference), disables Playwright server reuse, and
 stores a commit/dirty-worktree manifest plus the JSON report under
 `artifacts/r5-04-e2e/<commit-sha>/`.
 
+### Reproducible R5 acceptance
+
+The complete non-sealed R5 workflow is archive-first and runs from a separate
+temporary source tree. It verifies the archive against an independent Git
+repository before installing the frozen Python and frontend lockfiles. Pytest,
+Ruff, npm, and TypeScript caches are redirected outside the verified tree;
+TypeScript is always run with incremental output disabled. The existing
+isolated runner owns disposable Neo4j/Redis services, runs the eligible backend
+integration tier, and executes the Playwright suite. Provenance is checked a
+second time after the workflow and the temporary source is removed.
+
+```bash
+uv run python scripts/run_r5_acceptance.py \
+  --source-archive /path/to/medtext2kg.tar.gz \
+  --source-archive-sha256 <64-lowercase-hex> \
+  --source-commit-sha <40-lowercase-hex> \
+  --source-repository /path/to/independent/git/clone
+```
+
+The command never authorizes or opens the sealed evaluation split and records
+`test_split_accessed: false` in both JSON and Markdown reports under
+`artifacts/r5-acceptance/`. An artifact-backed preflight that still has
+owner-required metadata (currently the ontology index's immutable model
+revision and approved restore source) is reported as
+`R5_BLOCKED_BY_ARTIFACT_PROVENANCE`; it is not silently waived. The frontend
+lockfile currently requires Node `>=22.12.0` through its Playwright dependency.
+Use `--dry-run` to inspect the command plan without starting services.
+
 ## Teacher configuration
 
 The Teacher uses a provider-neutral `LLMProvider` interface. The Release 1

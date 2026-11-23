@@ -282,7 +282,5 @@ class BatchPipelineProcessor:
 
         report.duration_seconds = time.perf_counter() - start_time
         if report.duration_seconds > 0:
-            report.throughput_docs_per_sec = (
-                report.successful_documents / report.duration_seconds
-            )
+            report.throughput_docs_per_sec = report.successful_documents / report.duration_seconds
         return report

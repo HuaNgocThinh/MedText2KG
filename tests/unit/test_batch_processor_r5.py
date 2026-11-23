@@ -46,7 +46,7 @@ def test_valid_formats(processor, filename, content):
         ("batch.jsonl", '{"text":"Bronchitis"}\ninvalid', "MALFORMED_PAYLOAD"),
         ("batch.json", '[{"text":""}]', "VALIDATION_FAILED"),
         ("batch.txt", "text", "UNSUPPORTED_FILE_FORMAT"),
-        ("batch.json", b"[\"invalid\xff\"]", "MALFORMED_PAYLOAD"),
+        ("batch.json", b'["invalid\xff"]', "MALFORMED_PAYLOAD"),
         ("batch.csv", "doc_id,text,text\n1,a,b", "MALFORMED_PAYLOAD"),
         ("batch.csv", "doc_id,text\n1,a,b", "MALFORMED_PAYLOAD"),
         ("batch.csv", "doc_id,text\n1", "MALFORMED_PAYLOAD"),

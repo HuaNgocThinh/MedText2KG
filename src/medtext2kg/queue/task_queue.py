@@ -157,9 +157,7 @@ class TaskQueue:
         except Exception as exc:
             if self.in_memory_fallback:
                 self._is_redis_active = False
-                logger.warning(
-                    "Redis unavailable (%s). Falling back to in-memory TaskQueue.", exc
-                )
+                logger.warning("Redis unavailable (%s). Falling back to in-memory TaskQueue.", exc)
             else:
                 raise
 

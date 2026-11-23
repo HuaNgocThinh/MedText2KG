@@ -91,6 +91,13 @@ def test_runner_requires_lockfile_backed_frontend_dependencies(tmp_path):
         validate_frontend_dependencies(tmp_path)
 
 
+def test_backend_integration_cache_must_be_external(tmp_path):
+    with pytest.raises(IsolationError, match="outside the source tree"):
+        runner._validated_external_cache_dir(runner.ROOT_DIR / ".pytest_cache")
+    cache_dir = runner._validated_external_cache_dir(tmp_path / "pytest-cache")
+    assert cache_dir.is_dir()
+
+
 def test_runner_refuses_preexisting_container(monkeypatch):
     def fake_run(*_args, **_kwargs):
         return subprocess.CompletedProcess(args=["docker"], returncode=0, stdout="", stderr="")

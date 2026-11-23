@@ -912,7 +912,6 @@ def test_batch_backend_validation_and_resource_limits(
 
 def test_batch_frontend_source_polling_and_concurrency_guards():
     """Verify polling interval, concurrency protection, and lifecycle guards in app.js."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_path = FRONTEND_ASSET_DIR / "js" / "app.js"
     assert app_js_path.is_file(), "frontend/js/app.js must exist"
     app_js_content = app_js_path.read_text(encoding="utf-8")
@@ -977,7 +976,6 @@ def test_batch_no_phi_exposure_in_schemas_and_rendering(
     assert "000-11-2222" not in str(poll_json)
 
     # Frontend app.js uses escapeHtml for job errors and IDs
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
     assert "escapeHtml(data.job_id)" in app_js_content
     assert "escapeHtml(job.job_id)" in app_js_content
@@ -986,7 +984,6 @@ def test_batch_no_phi_exposure_in_schemas_and_rendering(
 
 def test_batch_404_classified_as_not_found_and_not_dlq():
     """Verify HTTP 404 is classified strictly as NOT_FOUND and not added to FAILED or DLQ."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # In pollActiveBatchJobs
@@ -1017,7 +1014,6 @@ def test_batch_404_classified_as_not_found_and_not_dlq():
 
 def test_batch_status_mapping_and_unknown_handling():
     """Verify status mapping: SUCCESS only on SUCCESS/COMPLETED, FAILED only on FAILED."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "if (normStatus === 'SUCCESS' || normStatus === 'COMPLETED')" in app_js_content
@@ -1027,7 +1023,6 @@ def test_batch_status_mapping_and_unknown_handling():
 
 def test_batch_network_and_auth_errors_not_failed():
     """Verify HTTP 401, 403, and network errors do NOT convert job status to FAILED."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # 401/403 branch must not set FAILED
@@ -1045,7 +1040,6 @@ def test_batch_network_and_auth_errors_not_failed():
 
 def test_batch_polling_lifecycle_and_error_backoff():
     """Verify polling only polls active jobs, prevents duplicate intervals, and backs off."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Only active jobs polled
@@ -1062,7 +1056,6 @@ def test_batch_polling_lifecycle_and_error_backoff():
 
 def test_batch_duplicate_submission_protection():
     """Verify duplicate submission flag and keyboard submit handling."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "if (state.isSubmittingBatch) return;" in app_js_content
@@ -1158,7 +1151,6 @@ def test_graph_subgraph_api_contract_and_limits(client: TestClient):
 
 def test_graph_explorer_node_inspector_source_contract():
     """Verify Node Inspector logic in app.js formats node properties and redaction notice."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "function renderNodeInspector(d)" in app_js_content
@@ -1173,7 +1165,6 @@ def test_graph_explorer_node_inspector_source_contract():
 
 def test_graph_explorer_edge_inspector_fe02_source_contract():
     """Verify Edge Inspector (Finding FE-02) logic in app.js displays edge details."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "function renderEdgeInspector(d)" in app_js_content
@@ -1192,7 +1183,6 @@ def test_graph_explorer_edge_inspector_fe02_source_contract():
 
 def test_graph_explorer_selection_switching_and_deselection():
     """Verify deselection, canvas click reset, and reload reset in app.js."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     assert "function resetGraphInspector()" in app_js_content
@@ -1212,7 +1202,6 @@ def test_graph_explorer_selection_switching_and_deselection():
 
 def test_graph_explorer_error_handling_and_retry():
     """Verify 401, 403, 404, 500 error handling, safety cap banner, and retry controls."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Error status checks
@@ -1311,7 +1300,6 @@ def test_graph_ownership_isolation_backend_contract(
 
 def test_graph_zero_phi_and_html_sanitization():
     """Verify HTML sanitization and zero PHI in graph rendering and schemas."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Sanitization in inspectors
@@ -1473,7 +1461,6 @@ def test_backend_health_probes_contract(client: TestClient):
 
 def test_dashboard_polling_lifecycle_implementation():
     """Verify app.js implements clean lifecycle and guards for dashboard polling."""
-    repo_root = Path(__file__).resolve().parents[2]
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     # Polling state variables
@@ -1502,7 +1489,6 @@ def test_dashboard_polling_lifecycle_implementation():
 
 def test_dashboard_css_classes_and_responsive_rules():
     """Verify CSS has scope-unavailable, scope-disconnected, and 390px mobile rules."""
-    repo_root = Path(__file__).resolve().parents[2]
     style_css = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
     # Scope badges
@@ -1850,7 +1836,9 @@ def test_batch1_g_data_03_quarantine_payload_phi_sanitizer():
     }
 
     node_script = f"""
-    const {{ sanitizeQuarantineDraftPayload }} = require('./tests/fixtures/legacy_frontend/js/app.js');
+    const {{ sanitizeQuarantineDraftPayload }} = require(
+      './tests/fixtures/legacy_frontend/js/app.js'
+    );
     const fixture = {json.dumps(synthetic_fixture)};
     const rec = {{
       record_id: 'QR-TEST-001',
@@ -2107,7 +2095,6 @@ def test_batch1_quarantine_backend_contract_compatibility(client, auth_physician
 
 def test_batch2_responsive_header_legend_toast_css():
     """G-RESP-01, G-RESP-02, G-RESP-03: Verify responsive layout rules in style.css."""
-    repo_root = Path(__file__).resolve().parents[2]
     css_path = FRONTEND_ASSET_DIR / "css" / "style.css"
     css_content = css_path.read_text(encoding="utf-8")
 
@@ -2141,7 +2128,6 @@ def test_batch2_responsive_header_legend_toast_css():
 
 def test_batch2_wai_aria_tabs_dom_structure():
     """G-A11Y-01: Verify WAI-ARIA tab semantics and linkage in index.html."""
-    repo_root = Path(__file__).resolve().parents[2]
     html_path = FRONTEND_ASSET_DIR / "index.html"
     html_content = html_path.read_text(encoding="utf-8")
 
@@ -2751,7 +2737,6 @@ def test_batch2_health_polling_visibility_lifecycle_behavioral():
 
 def test_batch3_semantic_structure():
     """G-A11Y-02 & G-A11Y-03: Verify single H1, landmark regions and heading hierarchy."""
-    repo_root = Path(__file__).resolve().parents[2]
     html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
     css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
@@ -2776,7 +2761,6 @@ def test_batch3_semantic_structure():
 
 def test_batch3_skip_navigation_link():
     """G-A11Y-03: Verify keyboard skip navigation link targeting main content."""
-    repo_root = Path(__file__).resolve().parents[2]
     html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
     css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
@@ -2792,7 +2776,6 @@ def test_batch3_skip_navigation_link():
 
 def test_batch3_form_labels_and_contextual_buttons():
     """G-A11Y-04: Verify form labels and non-PHI contextual button names."""
-    repo_root = Path(__file__).resolve().parents[2]
     html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
@@ -2839,7 +2822,6 @@ def test_batch3_form_labels_and_contextual_buttons():
 
 def test_batch3_text_contrast_wcag_aa():
     """G-A11Y-05: Verify text contrast ratio exceeds WCAG 2.2 AA threshold (>= 4.5:1)."""
-    repo_root = Path(__file__).resolve().parents[2]
     css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
     # Mathematical WCAG 2.2 Relative Luminance and Contrast Ratio calculation
@@ -2877,7 +2859,6 @@ def test_batch3_text_contrast_wcag_aa():
 
 def test_batch3_focus_visible_indicators():
     """G-A11Y-06: Verify :focus-visible outlines for buttons, inputs, selects, and links."""
-    repo_root = Path(__file__).resolve().parents[2]
     css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
     # Focus-visible selectors
@@ -2896,7 +2877,6 @@ def test_batch3_focus_visible_indicators():
 
 def test_batch3_live_regions_and_toasts():
     """G-A11Y-07: Verify live region announcements and toast accessible roles."""
-    repo_root = Path(__file__).resolve().parents[2]
     html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
@@ -2927,7 +2907,6 @@ def test_batch3_live_regions_and_toasts():
 
 def test_batch3_button_sizing_and_target_sizes():
     """G-A11Y-08 & G-CONSISTENCY-01: Verify .btn-sm standardization and WCAG target sizes."""
-    repo_root = Path(__file__).resolve().parents[2]
     html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
     css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
 
@@ -2957,7 +2936,6 @@ def test_batch3_button_sizing_and_target_sizes():
 
 def test_batch3_empty_state_consistency():
     """G-CONSISTENCY-02: Verify standardized .empty-state and .table-empty-cell classes."""
-    repo_root = Path(__file__).resolve().parents[2]
     html_content = (FRONTEND_ASSET_DIR / "index.html").read_text(encoding="utf-8")
     css_content = (FRONTEND_ASSET_DIR / "css" / "style.css").read_text(encoding="utf-8")
     app_js_content = (FRONTEND_ASSET_DIR / "js" / "app.js").read_text(encoding="utf-8")

@@ -502,7 +502,7 @@ def _wait_for_neo4j(
             time.sleep(1)
             continue
         result = _run(
-            ["uv", "run", "python", "scripts/bootstrap_neo4j_schema.py", "--json"],
+            ["uv", "run", "--frozen", "python", "scripts/bootstrap_neo4j_schema.py", "--json"],
             env=env,
             check=False,
             capture_output=True,
@@ -895,6 +895,21 @@ def _write_manifest(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def _validated_external_cache_dir(value: Path | None) -> Path:
+    """Require integration-test caches to live outside the verified source tree."""
+    if value is None:
+        raise IsolationError(
+            "--run-backend-integration requires --pytest-cache-dir outside the source tree"
+        )
+    cache_dir = value.expanduser().resolve()
+    try:
+        cache_dir.relative_to(ROOT_DIR.resolve())
+    except ValueError:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        return cache_dir
+    raise IsolationError("backend integration pytest cache must be outside the source tree")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neo4j-image", default="neo4j:5.26-community")
@@ -906,6 +921,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--source-repository",
         type=Path,
         help="Independent Git repository used to bind a source archive to its commit.",
+    )
+    parser.add_argument(
+        "--run-backend-integration",
+        action="store_true",
+        help="Run pytest integration tests against this runner's disposable services.",
+    )
+    parser.add_argument(
+        "--pytest-cache-dir",
+        type=Path,
+        help="External pytest cache directory for backend integration tests.",
     )
     return parser
 
@@ -1094,13 +1119,45 @@ def main(argv: list[str] | None = None) -> int:
                 expected_container_port=6379,
             )
             _run(
-                ["uv", "run", "python", "scripts/bootstrap_neo4j_schema.py", "--apply", "--json"],
+                [
+                    "uv",
+                    "run",
+                    "--frozen",
+                    "python",
+                    "scripts/bootstrap_neo4j_schema.py",
+                    "--apply",
+                    "--json",
+                ],
                 env=runtime_env,
             )
             _run(
-                ["uv", "run", "python", "scripts/bootstrap_neo4j_schema.py", "--apply", "--json"],
+                [
+                    "uv",
+                    "run",
+                    "--frozen",
+                    "python",
+                    "scripts/bootstrap_neo4j_schema.py",
+                    "--apply",
+                    "--json",
+                ],
                 env=runtime_env,
             )
+            if args.run_backend_integration:
+                integration_cache = _validated_external_cache_dir(args.pytest_cache_dir)
+                _run(
+                    [
+                        "uv",
+                        "run",
+                        "--frozen",
+                        "pytest",
+                        "tests",
+                        "-m",
+                        "integration",
+                        "-o",
+                        f"cache_dir={integration_cache}",
+                    ],
+                    env=runtime_env,
+                )
             _run(
                 ["npm", "--prefix", "frontend", "run", "build"],
                 env={**runtime_env, "BACKEND_API_URL": endpoints["api"].url},
