@@ -196,3 +196,67 @@ def test_from_model_output_nested_graph():
     doc = GraphIRDocument.from_model_output(raw, raw_text="Diabetes noted.")
     assert len(doc.nodes) == 1
     assert doc.nodes[0].id == "disease:diabetes"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("confidence", [None, 0.0, 0.2, 0.9])
+def test_model_output_preserves_extraction_confidence_and_distrusts_review(legacy, confidence):
+    node = {
+        "id": "item",
+        "label": "Disease",
+        "type": "Disease",
+        "name": "Asthma",
+        "confidence": confidence,
+        "confidence_score": 1.0,
+        "review_status": "MANUAL_APPROVED",
+    }
+    edge = {
+        "source_id": "item",
+        "target_id": "item",
+        "source": "item",
+        "target": "item",
+        "relation_type": "ASSOCIATED_WITH",
+        "relation": "ASSOCIATED_WITH",
+        "confidence": confidence,
+        "confidence_score": 1.0,
+        "review_status": "MANUAL_APPROVED",
+    }
+    raw = {"entities" if legacy else "nodes": [node], "relations" if legacy else "edges": [edge]}
+    doc = GraphIRDocument.from_model_output(raw)
+    expected = confidence if confidence is not None else 0.0
+    assert doc.nodes[0].extraction_confidence == expected
+    assert doc.edges[0].confidence == expected
+    assert doc.nodes[0].confidence_score == doc.edges[0].confidence_score == 0.0
+    assert doc.nodes[0].review_status == doc.edges[0].review_status == "PENDING_REVIEW"
+
+
+@pytest.mark.parametrize("confidence", [-0.1, 1.1, float("nan"), float("inf")])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_invalid_model_confidence_is_rejected_not_clamped(confidence, legacy):
+    node = {
+        "id": "item",
+        "label": "Disease",
+        "type": "Disease",
+        "name": "Asthma",
+        "confidence": confidence,
+    }
+    with pytest.raises(ValidationError):
+        GraphIRDocument.from_model_output({"entities" if legacy else "nodes": [node]})
+    edge = {
+        "source_id": "item",
+        "target_id": "item",
+        "source": "item",
+        "target": "item",
+        "relation_type": "ASSOCIATED_WITH",
+        "relation": "ASSOCIATED_WITH",
+        "confidence": confidence,
+    }
+    with pytest.raises(ValidationError):
+        GraphIRDocument.from_model_output({"relations" if legacy else "edges": [edge]})
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_missing_model_predicate_is_rejected_not_invented(legacy):
+    edge = {"source_id": "item", "target_id": "item", "source": "item", "target": "item"}
+    with pytest.raises(ValidationError, match="relation_type cannot be empty"):
+        GraphIRDocument.from_model_output({"relations" if legacy else "edges": [edge]})

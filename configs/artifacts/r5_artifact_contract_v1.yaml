@@ -1,0 +1,312 @@
+contract_id: r5_artifact_contract_v1
+contract_version: 1
+description: >-
+  Read-only inventory for the source, frozen research, generated index, and
+  Student artifacts required by the R5-04 acceptance tiers. This file contains
+  no clinical records and never downloads or rebuilds artifacts.
+
+test_tiers:
+  - id: hermetic
+    description: Tracked source and synthetic fixtures only; no private/frozen artifacts.
+    requires_preflight: false
+    sealed: false
+    artifact_ids: []
+  - id: artifact_backed
+    description: Frozen/generated artifacts after this contract is verified.
+    requires_preflight: true
+    sealed: false
+    artifact_ids:
+      - disease_diagnosis_raw_source
+      - r3_hard_train
+      - r3_hard_validation
+      - r3_ood_train
+      - r3_ood_validation
+      - r3_robust_mixture_train
+      - ontology_index_bundle
+      - ontology_index_entities
+      - ontology_index_entities_metadata
+      - ontology_index_metadata
+      - ontology_index_relations
+      - ontology_index_relations_metadata
+      - student_kd_train
+  - id: sealed_final_evaluation
+    description: Explicitly authorized held-out evaluation only.
+    requires_preflight: true
+    sealed: true
+    artifact_ids:
+      - disease_diagnosis_raw_source
+      - disease_diagnosis_held_out_test
+      - r3_hard_train
+      - r3_hard_validation
+      - r3_ood_train
+      - r3_ood_validation
+      - r3_robust_mixture_train
+      - ontology_index_bundle
+      - ontology_index_entities
+      - ontology_index_entities_metadata
+      - ontology_index_metadata
+      - ontology_index_relations
+      - ontology_index_relations_metadata
+      - student_kd_train
+
+artifacts:
+  - artifact_id: disease_diagnosis_raw_source
+    version: manifest_v1
+    path: data/raw/disease_diagnosis/disease_diagnosis.csv
+    kind: frozen_source
+    required: true
+    verification_status: verified
+    sha256: 38b432e553a79a8e9601ab14dc80347d23136aacc15577389689447423a060d4
+    size_bytes: 193608
+    record_count: 2000
+    record_format: csv
+    manifest: data/manifests/disease_diagnosis_dataset.yaml
+    generator: scripts/prepare_dataset.py
+    provenance:
+      platform: kaggle
+      owner: s3programmer
+      slug: disease-diagnosis-dataset
+      source_url: https://www.kaggle.com/datasets/s3programmer/disease-diagnosis-dataset
+      nature: synthetic_simulated_records
+    license:
+      name: CC0-1.0
+      status: verified_in_tracked_manifest
+    access:
+      restore_source: approved_manifest_source
+      private_data: false
+    unknown_fields: [ordered_sample_digest, artifact_bundle_version]
+
+  - artifact_id: disease_diagnosis_held_out_test
+    version: r2_split_v1
+    path: data/processed/disease_diagnosis/test.jsonl
+    kind: sealed_evaluation_dataset
+    required: true
+    verification_status: owner_required
+    sha256: null
+    size_bytes: null
+    record_count: 204
+    generator: scripts/split_dataset.py
+    config: data/manifests/disease_diagnosis_dataset.yaml
+    sealed: true
+    requires_explicit_authorization: true
+    access:
+      restore_source: owner_required
+      test_access: explicit_authorization_only
+    owner_required: [sha256, restore_source]
+    unknown_fields: [ordered_sample_digest, split_manifest_sha256, license]
+
+  - artifact_id: r3_hard_train
+    version: r3_hard_dataset_v1
+    path: data/processed/r3_hard_dataset_v1/train.jsonl
+    kind: generated_frozen_dataset
+    required: true
+    verification_status: verified
+    sha256: 615863cf16cbcb66e3c33a8277f687db975998353737fb478aab620f4885cc6a
+    size_bytes: 45444440
+    record_count: 16231
+    ordered_sample_digest: bee916cfeffb93e637370e9c040a53fb82e03b8f3f7cebd1b8a60ef53a5fd584
+    generator: scripts/build_r3_hard_dataset.py
+    config: configs/benchmarks/r3_hard_dataset_v1.yaml
+    manifest: data/processed/r3_hard_dataset_v1/train_manifest.json
+    access:
+      source_splits: [train]
+      test_access: forbidden_by_default
+    unknown_fields: [artifact_restore_source, license]
+
+  - artifact_id: r3_hard_validation
+    version: r3_hard_dataset_v1
+    path: data/processed/r3_hard_dataset_v1/validation.jsonl
+    kind: generated_frozen_dataset
+    required: true
+    verification_status: verified
+    sha256: b8499a8cb900c02d40a37523947f3d6a5bf5596df771aea5d6333489a5f5f2dd
+    size_bytes: 6017469
+    record_count: 2168
+    ordered_sample_digest: 2e9d5b622196c749548781f96c0a8a436ce163851e6169edaaae7ca3b2174b46
+    generator: scripts/build_r3_hard_dataset.py
+    config: configs/benchmarks/r3_hard_dataset_v1.yaml
+    manifest: data/processed/r3_hard_dataset_v1/validation_manifest.json
+    access:
+      source_splits: [validation]
+      test_access: forbidden
+    unknown_fields: [artifact_restore_source, license]
+
+  - artifact_id: r3_ood_train
+    version: r3_ood_evaluation_v1
+    path: data/processed/r3_ood_evaluation_v1/train.jsonl
+    kind: generated_frozen_dataset
+    required: true
+    verification_status: verified
+    sha256: 39b2be5f50b04c76eec465eb72006158b520e12eeb2de02594a92d35e7bf4264
+    size_bytes: 122449599
+    record_count: 45340
+    ordered_sample_digest: 736524e0363793da9aae0525634fa8f7a4ecccf5a2508a7283dcffe0bf29a612
+    generator: scripts/build_r3_ood_dataset.py
+    config: configs/benchmarks/r3_ood_evaluation_v1.yaml
+    manifest: data/processed/r3_ood_evaluation_v1/train_manifest.json
+    access:
+      source_splits: [train]
+      test_access: forbidden
+    unknown_fields: [artifact_restore_source, license]
+
+  - artifact_id: r3_ood_validation
+    version: r3_ood_evaluation_v1
+    path: data/processed/r3_ood_evaluation_v1/validation.jsonl
+    kind: generated_frozen_dataset
+    required: true
+    verification_status: verified
+    sha256: d4f90c2369225c6bac4d391a96b18ae237b408a793bcd1fdc7a998edfd999108
+    size_bytes: 15666571
+    record_count: 5866
+    ordered_sample_digest: 7f1b5169067689f7eda10a86379a9a73eea5ddd5ca9f8d83590fbfa8f4984371
+    generator: scripts/build_r3_ood_dataset.py
+    config: configs/benchmarks/r3_ood_evaluation_v1.yaml
+    manifest: data/processed/r3_ood_evaluation_v1/validation_manifest.json
+    access:
+      source_splits: [validation]
+      test_access: forbidden
+    unknown_fields: [artifact_restore_source, license]
+
+  - artifact_id: r3_robust_mixture_train
+    version: r3_robust_mixture_v1
+    path: data/processed/r3_robust_mixture_v1/train.jsonl
+    kind: generated_frozen_dataset
+    required: true
+    verification_status: verified
+    sha256: b6ec9ba07122bca7040dddb10c7498bcc607ab21282069fa67594fb2b086a16a
+    record_count: 6352
+    ordered_sample_digest: bf097af8a4d0693fa72203b40d925d2e63d8722b7922289b104128a12a88f85e
+    ordered_sample_digest_trailing_newline: true
+    generator: src/medtext2kg/student/r3_mixture.py
+    config: configs/student/r3_robust_mixture_v1.yaml
+    manifest: data/processed/r3_robust_mixture_v1/train_manifest.json
+    provenance:
+      mixture_id: r3_robust_mixture_v1
+      seed: 42
+      source_artifacts:
+        r3_hard_dataset_v1/train: 615863cf16cbcb66e3c33a8277f687db975998353737fb478aab620f4885cc6a
+        r3_ood_evaluation_v1/train: 39b2be5f50b04c76eec465eb72006158b520e12eeb2de02594a92d35e7bf4264
+    access:
+      source_split: train
+      test_access: forbidden
+    unknown_fields: [artifact_restore_source, mixture_config_sha256, license]
+
+  - artifact_id: ontology_index_bundle
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index
+    kind: index_bundle
+    required: true
+    verification_status: verified
+    bundle_sha256: cb48203601790b8d5a9541d741c5ae54b37db8b03f5414e6c2b465ad37f14dfe
+    files: [entities.faiss, entities.json, metadata.json, relations.faiss, relations.json]
+    generator: scripts/build_ontology_index.py
+    config: configs/retrieval/r3_retrieval_ablation_v1.yaml
+    metadata_expectations:
+      embedding_dimension: 384
+      config.embedding_model: sentence-transformers/all-MiniLM-L6-v2
+      entity_document_count: 4
+      relation_document_count: 4
+    access:
+      mutate_index: false
+      restore_source: owner_required
+    model:
+      name: sentence-transformers/all-MiniLM-L6-v2
+      dimension: 384
+      resolved_revision: null
+    owner_required: [resolved_model_revision, artifact_restore_source]
+    unknown_fields: [resolved_model_revision, license]
+
+  - artifact_id: ontology_index_entities
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index/entities.faiss
+    kind: generated_index_file
+    required: true
+    verification_status: verified
+    sha256: 5854b3630b34d4cb36e5df56f3175ab479c2d9b90ed07ce3c61a3414778169fb
+    size_bytes: 6189
+    record_format: none
+    generator: scripts/build_ontology_index.py
+    config: configs/retrieval/r3_retrieval_ablation_v1.yaml
+    unknown_fields: [artifact_restore_source, license]
+
+  - artifact_id: ontology_index_entities_metadata
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index/entities.json
+    kind: generated_index_metadata
+    required: true
+    verification_status: verified
+    sha256: 52c3fb96a4fbb287c61e1d007bb79de3d19269396aef3bd95ffa2d266c26c244
+    size_bytes: 1327
+    record_format: none
+    generator: scripts/build_ontology_index.py
+    config: configs/retrieval/r3_retrieval_ablation_v1.yaml
+    unknown_fields: [artifact_restore_source, license]
+
+  - artifact_id: ontology_index_metadata
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index/metadata.json
+    kind: generated_index_metadata
+    required: true
+    verification_status: verified
+    sha256: 5451a5e739672755127e940274fd4d16591d0b87aa63dd2a97be473b7b3ead59
+    size_bytes: 1470
+    record_format: none
+    generator: scripts/build_ontology_index.py
+    config: configs/retrieval/r3_retrieval_ablation_v1.yaml
+    unknown_fields: [artifact_restore_source, license]
+
+  - artifact_id: ontology_index_relations
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index/relations.faiss
+    kind: generated_index_file
+    required: true
+    verification_status: verified
+    sha256: cdd2b8e67aadd9f0586f4024a9f44b336718e4ccb9c9235aa2767909ce10b073
+    size_bytes: 6189
+    record_format: none
+    generator: scripts/build_ontology_index.py
+    config: configs/retrieval/r3_retrieval_ablation_v1.yaml
+    unknown_fields: [artifact_restore_source, license]
+
+  - artifact_id: ontology_index_relations_metadata
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index/relations.json
+    kind: generated_index_metadata
+    required: true
+    verification_status: verified
+    sha256: 7ac0482da03f0d7594d3cf23b39805c40b86ffddf4ad002a76acdcdd7282b550
+    size_bytes: 1411
+    record_format: none
+    generator: scripts/build_ontology_index.py
+    config: configs/retrieval/r3_retrieval_ablation_v1.yaml
+    unknown_fields: [artifact_restore_source, license]
+
+  - artifact_id: student_kd_train
+    version: student_kd_v1
+    path: data/student/disease_diagnosis/student_kd_v1/train.jsonl
+    kind: generated_frozen_dataset
+    required: true
+    verification_status: verified
+    sha256: 656da837aa7b768714ac67e2ad1f7ce94bb0160bbaabad287bbb2644cc4dbce2
+    size_bytes: 5371858
+    record_count: 1588
+    generator: scripts/prepare_student_kd_dataset.py
+    config: configs/experiments/student_kd_qwen3_1_7b_v1.yaml
+    manifest: data/student/disease_diagnosis/student_kd_v1/manifest.json
+    access:
+      source_split: train
+      test_access: forbidden
+    unknown_fields: [ordered_sample_digest, resolved_model_revision, license]
+
+  - artifact_id: r3_ontology_document
+    version: r3_ontology_v1
+    path: docs/r3/ontology_v1.md
+    kind: source_document
+    required: false
+    verification_status: owner_required
+    generator: null
+    config: configs/ontology/r3_ontology_v1.yaml
+    access:
+      restore_source: owner_required
+    owner_required: [tracked_status, sha256]
+    unknown_fields: [documentation_source_of_truth, license]

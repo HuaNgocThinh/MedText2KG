@@ -453,6 +453,7 @@ def test_validation_subset_preserves_exact_source_lines_and_order(tmp_path):
     assert output.read_bytes() == b"".join(source_lines[:5])
 
 
+@pytest.mark.artifact
 def test_real_frozen_index_identity_and_missing_files_fail_closed(tmp_path):
     retriever = SimpleNamespace(
         config=SimpleNamespace(embedding_model="sentence-transformers/all-MiniLM-L6-v2"),

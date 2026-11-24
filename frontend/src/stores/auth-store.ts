@@ -10,9 +10,9 @@ interface AuthState {
   login: (token: string, user: AuthenticatedUser, tenantId?: string) => void;
   logout: () => void;
   setTenant: (tenantId: string) => void;
-  setRole: (roleOrToken: string) => void;
+  setRole: (roleOrToken: string) => Promise<void>;
   hasRole: (...roles: readonly UserRole[]) => boolean;
-  initializeAuth: () => void;
+  initializeAuth: () => Promise<void>;
 }
 
 const STORAGE_KEY_TOKEN = 'medtext2kg_auth_token';
@@ -31,13 +31,13 @@ const DEFAULT_DEMO_USER: AuthenticatedUser = {
 };
 
 export const useAuthStore = create<AuthState>((set, get) => ({
-  token: 'test_token_physician',
-  user: DEFAULT_DEMO_USER,
-  tenantId: 'default_tenant',
-  isAuthenticated: true,
-  isLoading: false,
+  token: null,
+  user: null,
+  tenantId: '',
+  isAuthenticated: false,
+  isLoading: true,
 
-  initializeAuth: () => {
+  initializeAuth: async () => {
     if (typeof window === 'undefined') {
       set({ isLoading: false });
       return;
@@ -59,7 +59,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       if (storedToken && storedUserStr) {
         const parsedUser = JSON.parse(storedUserStr) as AuthenticatedUser;
-        const tenant = storedTenant || parsedUser.tenant_id || 'tenant_hospital_a';
+        const tenant = storedTenant || parsedUser.tenant_id || '';
         parsedUser.tenant_id = tenant;
         set({
           token: storedToken,
@@ -71,15 +71,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return;
       }
 
-      // Default initial session for immediate workstation readiness
-      set({
-        token: 'test_token_physician',
-        user: DEFAULT_DEMO_USER,
-        tenantId: 'default_tenant',
-        isAuthenticated: true,
-        isLoading: false,
-      });
-      return;
+      const response = await fetch('/health');
+      const health = response.ok ? await response.json() as { demo_mode?: boolean } : null;
+      if (get().token || get().isAuthenticated) return;
+      if (health?.demo_mode === true && localStorage.getItem(STORAGE_KEY_LOGGED_OUT) !== 'true') {
+        set({
+          token: 'test_token_physician',
+          user: DEFAULT_DEMO_USER,
+          tenantId: 'default_tenant',
+          isAuthenticated: true,
+          isLoading: false,
+        });
+        return;
+      }
     } catch {
       // Ignore storage read errors
     }
@@ -87,7 +91,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   login: (token: string, user: AuthenticatedUser, tenantId?: string) => {
-    const activeTenant = tenantId || user.tenant_id || 'tenant_hospital_a';
+    const activeTenant = tenantId || user.tenant_id || '';
     const userWithTenant: AuthenticatedUser = {
       ...user,
       tenant_id: activeTenant,
@@ -125,6 +129,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({
       token: null,
       user: null,
+      tenantId: '',
       isAuthenticated: false,
       isLoading: false,
     });
@@ -149,55 +154,30 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     });
   },
 
-  setRole: (roleOrToken: string) => {
-    const { user } = get();
-    let normalizedRole: UserRole = 'REVIEWER';
-    let token = roleOrToken;
-
-    if (roleOrToken === 'test_token_physician' || roleOrToken === 'PHYSICIAN_REVIEWER' || roleOrToken === 'REVIEWER') {
-      normalizedRole = 'REVIEWER';
-      token = 'test_token_physician';
-    } else if (roleOrToken === 'test_token_researcher' || roleOrToken === 'CLINICAL_RESEARCHER' || roleOrToken === 'CLINICIAN') {
-      normalizedRole = 'CLINICIAN';
-      token = 'test_token_researcher';
-    } else if (roleOrToken === 'test_token_admin' || roleOrToken === 'SYSTEM_ADMIN') {
-      normalizedRole = 'SYSTEM_ADMIN';
-      token = 'test_token_admin';
-    } else if (roleOrToken === 'test_token_auditor' || roleOrToken === 'AUDITOR') {
-      normalizedRole = 'AUDITOR';
-      token = 'test_token_auditor';
+  setRole: async (roleOrToken: string) => {
+    const { token, tenantId } = get();
+    const roles: Record<string, string> = {
+      test_token_physician: 'PHYSICIAN_REVIEWER',
+      PHYSICIAN_REVIEWER: 'PHYSICIAN_REVIEWER',
+      REVIEWER: 'REVIEWER',
+      test_token_researcher: 'CLINICAL_RESEARCHER',
+      CLINICAL_RESEARCHER: 'CLINICAL_RESEARCHER',
+      CLINICIAN: 'CLINICIAN',
+      test_token_admin: 'SYSTEM_ADMIN',
+      SYSTEM_ADMIN: 'SYSTEM_ADMIN',
+      test_token_auditor: 'AUDITOR',
+      AUDITOR: 'AUDITOR',
+    };
+    const role = roles[roleOrToken];
+    if (!role || !tenantId || tenantId.toUpperCase() === 'ALL') {
+      throw new Error('Choose a valid role and a concrete tenant.');
     }
-
-    const updatedUser: AuthenticatedUser = user
-      ? {
-          ...user,
-          roles: [normalizedRole],
-          role: normalizedRole,
-        }
-      : {
-          user_id: `usr-${normalizedRole.toLowerCase()}`,
-          username: `demo_${normalizedRole.toLowerCase()}`,
-          email: `${normalizedRole.toLowerCase()}@hospital.org`,
-          roles: [normalizedRole],
-          role: normalizedRole,
-          tenant_id: get().tenantId || 'default_tenant',
-          is_active: true,
-        };
-
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(STORAGE_KEY_TOKEN, token);
-        localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(updatedUser));
-      } catch {
-        // Ignore storage write errors
-      }
-    }
-
-    set({
-      token,
-      user: updatedUser,
-    });
+    const { authApi } = await import('@/services/api-client');
+    const response = await authApi.getMockToken(role, tenantId);
+    if (get().token !== token || get().tenantId !== tenantId) return;
+    get().login(response.access_token, response.user, response.tenant_id);
   },
+
 
   hasRole: (...roles: readonly UserRole[]) => {
     const { user } = get();

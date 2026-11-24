@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/auth');
 
 test.describe('05 - Knowledge Graph Explorer Workflow', () => {
   test.beforeEach(async ({ page }) => {

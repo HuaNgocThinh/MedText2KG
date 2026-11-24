@@ -17,6 +17,7 @@ dependencies = [
     "psutil>=5.9.0",
     "pyjwt>=2.8.0",
     "cryptography>=42.0.0",
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]
@@ -77,6 +78,9 @@ known-first-party = ["medtext2kg"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 markers = [
+    "hermetic: uses tracked source and synthetic fixtures only",
+    "artifact: requires artifacts verified by the read-only artifact contract",
+    "sealed: requires explicit authorization to inspect a sealed evaluation artifact",
     "integration: requires a live Neo4j instance and skips when it is unavailable",
     "retrieval: requires optional local retrieval dependencies",
     "student: requires optional Student model dependencies",

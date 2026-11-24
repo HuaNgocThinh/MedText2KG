@@ -287,17 +287,17 @@ All values measured in milliseconds (ms) using high-precision hardware timestamp
 ## 4. Database & System Resource Profiling
 
 ### Database Ingestion Metrics (Neo4j & Redis)
-- **Document Nodes in Graph:** `{db['neo4j_document_nodes']:,}`
-- **Deduplicated Canonical Entity Nodes:** `{db['neo4j_entity_nodes']:,}`
-- **Clinical Graph Relationships:** `{db['neo4j_relationships']:,}`
+- **Document Nodes in Graph:** `{db["neo4j_document_nodes"]:,}`
+- **Deduplicated Canonical Entity Nodes:** `{db["neo4j_entity_nodes"]:,}`
+- **Clinical Graph Relationships:** `{db["neo4j_relationships"]:,}`
 - **Active Redis Memory Usage:** `{redis_mem}`
 
 ### Host Resource Consumption
-- **RAM RSS at Start:** `{res['ram_start_mb']:.1f} MB`
-- **RAM RSS at Completion:** `{res['ram_end_mb']:.1f} MB`
-- **Peak RAM RSS:** `{res['ram_peak_mb']:.1f} MB`
-- **RAM Delta:** `{res['ram_delta_mb']:.1f} MB`
-- **Process CPU Utilization:** `{res['cpu_percent']:.1f}%`
+- **RAM RSS at Start:** `{res["ram_start_mb"]:.1f} MB`
+- **RAM RSS at Completion:** `{res["ram_end_mb"]:.1f} MB`
+- **Peak RAM RSS:** `{res["ram_peak_mb"]:.1f} MB`
+- **RAM Delta:** `{res["ram_delta_mb"]:.1f} MB`
+- **Process CPU Utilization:** `{res["cpu_percent"]:.1f}%`
 
 ---
 
@@ -357,13 +357,17 @@ def main() -> None:
 
     logger.info("=" * 70)
     logger.info("BENCHMARK COMPLETED SUCCESSFULLY!")
-    logger.info("Throughput: %.2f docs/sec (%.2f docs/hour)",
-                full_benchmark["throughput_docs_per_sec"],
-                full_benchmark["throughput_docs_per_hour"])
-    logger.info("Failures: %d / %d (Success Rate: %.2f%%)",
-                full_benchmark["failed_documents"],
-                full_benchmark["total_documents"],
-                full_benchmark["success_rate_pct"])
+    logger.info(
+        "Throughput: %.2f docs/sec (%.2f docs/hour)",
+        full_benchmark["throughput_docs_per_sec"],
+        full_benchmark["throughput_docs_per_hour"],
+    )
+    logger.info(
+        "Failures: %d / %d (Success Rate: %.2f%%)",
+        full_benchmark["failed_documents"],
+        full_benchmark["total_documents"],
+        full_benchmark["success_rate_pct"],
+    )
     logger.info("Reports Generated:")
     logger.info("  JSON: %s", json_path)
     logger.info("  Markdown: %s", md_path)

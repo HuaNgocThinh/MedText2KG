@@ -1,7 +1,5 @@
 """Unit tests for Release 4 security, authentication, RBAC, and reviewer anti-spoofing."""
 
-from unittest.mock import MagicMock, patch
-
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
@@ -66,28 +64,30 @@ def test_rbac_insufficient_privileges_forbidden(client: TestClient):
     assert data["detail"]["code"] == "FORBIDDEN_INSUFFICIENT_PERMISSIONS"
 
 
-def test_reviewer_anti_spoofing_adjudication(client: TestClient):
-    """Verify reviewer_id is derived from authenticated principal, ignoring body spoofing."""
-    with patch("medtext2kg.api.routes_v4.get_neo4j_sink") as mock_sink_fn:
-        mock_sink = MagicMock()
-        mock_sink.reject_quarantined_record.return_value = True
-        mock_sink_fn.return_value = mock_sink
+def test_reviewer_anti_spoofing_adjudication(client: TestClient, r5_live, monkeypatch):
+    from medtext2kg.api import routes_quarantine
+    from medtext2kg.quarantine.adjudicator import QuarantineAdjudicator
 
-        headers = {"Authorization": "Bearer test_token_physician"}
-        payload = {
+    tenant, sink, _, audit = r5_live
+    with sink.session() as session:
+        session.run(
+            "CREATE (:QuarantineEntity {id: 'rec-spoof-123', tenant_id: $tenant, "
+            "review_status: 'PENDING_REVIEW'})",
+            tenant=tenant,
+        ).consume()
+    adjudicator = QuarantineAdjudicator(sink, audit)
+    monkeypatch.setattr(routes_quarantine, "get_adjudicator", lambda: adjudicator)
+    response = client.post(
+        "/api/v1/quarantine/rec-spoof-123/review",
+        json={
             "action": "reject",
             "notes": "Rejected by physician",
             "reviewer_id": "spoofed_dr_house_external",
-        }
-
-        response = client.post(
-            "/api/v1/quarantine/rec-spoof-123/review",
-            json=payload,
-            headers=headers,
-        )
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-
-        assert data["reviewer_id"] == "dr_physician_01"
-        assert data["reviewer_id"] != "spoofed_dr_house_external"
-        assert data["status"] == "REJECTED"
+        },
+        headers={"Authorization": "Bearer test_token_physician", "X-Tenant-ID": tenant},
+    )
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert data["reviewer_id"] == validate_token("test_token_physician").user_id
+    assert data["reviewer_id"] != "spoofed_dr_house_external"
+    assert data["status"] == "ADJUDICATED_REJECTED"

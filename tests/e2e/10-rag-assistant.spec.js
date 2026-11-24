@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/auth');
 const { switchRole } = require('./helpers/auth');
 
 test.describe('10 - Clinical GraphRAG & Safe Text2Cypher Workflows (R5-03)', () => {

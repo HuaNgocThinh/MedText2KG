@@ -60,7 +60,9 @@ def test_neo4j_sink_init_constraints_mock():
     assert mock_session.run.call_count == 3
     executed_queries = [call.args[0] for call in mock_session.run.call_args_list]
     assert any("FOR (n:Entity) REQUIRE n.id IS UNIQUE" in q for q in executed_queries)
-    assert any("FOR (d:Document) REQUIRE (d.tenant_id, d.id) IS UNIQUE" in q for q in executed_queries)
+    assert any(
+        "FOR (d:Document) REQUIRE (d.tenant_id, d.id) IS UNIQUE" in q for q in executed_queries
+    )
     assert any("DROP CONSTRAINT document_id_unique IF EXISTS" in q for q in executed_queries)
 
 
@@ -98,7 +100,7 @@ def test_neo4j_sink_ingest_document_mock():
     )
 
     sink = Neo4jSink(driver=mock_driver)
-    result = sink.ingest_document(doc)
+    result = sink.ingest_document(doc, tenant_id="test-sink-unit")
 
     assert result["document_id"] == "doc-test-1"
     assert result["nodes_ingested"] == 3
@@ -119,7 +121,7 @@ def test_neo4j_sink_context_manager():
 
 
 @pytest.mark.integration
-def test_neo4j_sink_live_idempotency(neo4j_client):
+def test_neo4j_sink_live_idempotency(neo4j_client, r5_live):
     """Test against a real Neo4j instance: ensure repeated ingestion is idempotent."""
     sink = Neo4jSink(driver=neo4j_client.driver)
     sink.init_constraints()
@@ -148,24 +150,24 @@ def test_neo4j_sink_live_idempotency(neo4j_client):
 
     try:
         # First ingestion
-        res1 = sink.ingest_document(doc)
+        res1 = sink.ingest_document(doc, tenant_id=r5_live[0])
         assert res1["status"] == "success"
 
         # Count nodes in Neo4j
         records = neo4j_client.execute_read(
             "MATCH (e:Entity) WHERE e.id IN [$d_id, $dr_id] RETURN count(e) AS count",
-            {"d_id": d_id, "dr_id": dr_id},
+            {"d_id": f"{r5_live[0]}:{d_id}", "dr_id": f"{r5_live[0]}:{dr_id}"},
         )
         assert records[0]["count"] == 2
 
         # Second ingestion of the EXACT same document
-        res2 = sink.ingest_document(doc)
+        res2 = sink.ingest_document(doc, tenant_id=r5_live[0])
         assert res2["status"] == "success"
 
         # Count must remain exactly 2 (NO duplicates)
         records_after = neo4j_client.execute_read(
             "MATCH (e:Entity) WHERE e.id IN [$d_id, $dr_id] RETURN count(e) AS count",
-            {"d_id": d_id, "dr_id": dr_id},
+            {"d_id": f"{r5_live[0]}:{d_id}", "dr_id": f"{r5_live[0]}:{dr_id}"},
         )
         assert records_after[0]["count"] == 2
 
@@ -174,17 +176,55 @@ def test_neo4j_sink_live_idempotency(neo4j_client):
             "MATCH (s:Entity {id: $dr_id})-[r:TREATS]->(t:Entity {id: $d_id}) "
             "RETURN count(r) AS count"
         )
-        rel_records = neo4j_client.execute_read(rel_query, {"d_id": d_id, "dr_id": dr_id})
+        rel_records = neo4j_client.execute_read(
+            rel_query, {"d_id": f"{r5_live[0]}:{d_id}", "dr_id": f"{r5_live[0]}:{dr_id}"}
+        )
         assert rel_records[0]["count"] == 1
 
     finally:
         # Cleanup
-        cleanup_query = (
-            "MATCH (d:Document {id: $doc_id}) DETACH DELETE d\n"
-            "WITH 1 AS dummy\n"
-            "MATCH (e:Entity) WHERE e.id IN [$d_id, $dr_id] DETACH DELETE e"
-        )
         neo4j_client.execute_write(
-            cleanup_query,
-            {"doc_id": doc_id, "d_id": d_id, "dr_id": dr_id},
+            "MATCH (n {tenant_id: $tenant}) DETACH DELETE n", {"tenant": r5_live[0]}
         )
+
+
+def _patient_document(doc_id: str, symptom: str) -> GraphIRDocument:
+    return GraphIRDocument(
+        document_id=doc_id,
+        raw_text=f"The patient reports {symptom.lower()}.",
+        nodes=[
+            GraphNode(id="patient:patient_1", label="Patient", name="Patient 1"),
+            GraphNode(id=f"symptom:{symptom.lower()}", label="Symptom", name=symptom),
+        ],
+        edges=[
+            GraphEdge(
+                source_id="patient:patient_1",
+                target_id=f"symptom:{symptom.lower()}",
+                relation_type="HAS_SYMPTOM",
+                confidence=0.99,
+            )
+        ],
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("bulk", [False, True])
+def test_document_local_patients_are_not_merged_across_documents(r5_live, bulk):
+    tenant, sink, _, _ = r5_live
+    docs = [_patient_document("doc-a", "Cough"), _patient_document("doc-b", "Fever")]
+    if bulk:
+        sink.bulk_ingest_documents(docs, tenant_id=tenant)
+    else:
+        for doc in docs:
+            sink.ingest_document(doc, tenant_id=tenant)
+    with sink.session() as session:
+        rows = session.run(
+            "MATCH (p:Patient {tenant_id: $tenant})-[:HAS_SYMPTOM]->(s {tenant_id: $tenant}) "
+            "RETURN p.id AS id, p.source_document_id AS doc, collect(s.name) AS symptoms "
+            "ORDER BY doc",
+            tenant=tenant,
+        ).data()
+    assert rows == [
+        {"id": f"{tenant}:doc-a:patient:patient_1", "doc": "doc-a", "symptoms": ["Cough"]},
+        {"id": f"{tenant}:doc-b:patient:patient_1", "doc": "doc-b", "symptoms": ["Fever"]},
+    ]

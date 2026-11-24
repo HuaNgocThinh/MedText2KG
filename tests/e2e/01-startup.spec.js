@@ -1,6 +1,6 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
-const { switchRole } = require('./helpers/auth');
+const { test, expect } = require('./helpers/auth');
+const { isExpectedReadinessReloadAbort, switchRole } = require('./helpers/auth');
 
 test.describe('01 - Startup, Shell Navigation & App Router', () => {
   test('should load application root, redirect to /workbench, and render shell layout with RBAC controls', async ({ page }) => {
@@ -17,8 +17,21 @@ test.describe('01 - Startup, Shell Navigation & App Router', () => {
     });
 
     const failedRequests = [];
+    let roleReloadInProgress = false;
+    const switchRoleDuringNavigation = (role) => switchRole(page, role, {
+      onReloadStart: () => { roleReloadInProgress = true; },
+      onReloadEnd: () => { roleReloadInProgress = false; },
+    });
     page.on('requestfailed', (req) => {
-      failedRequests.push(`${req.url()} (${req.failure()?.errorText})`);
+      const failure = req.failure()?.errorText;
+      // React Query aborts in-flight fetches when the old document is
+      // unmounted by the intentional role-switch reload. Treat only the
+      // readiness request cancellation as expected; all other request
+      // failures remain fatal.
+      if (isExpectedReadinessReloadAbort(req, failure, roleReloadInProgress)) {
+        return;
+      }
+      failedRequests.push(`${req.method()} ${req.url()} (${failure})`);
     });
 
     const response = await page.goto('/');
@@ -47,20 +60,33 @@ test.describe('01 - Startup, Shell Navigation & App Router', () => {
     await expect(page.locator('#nav-audit-locked')).toBeVisible();
 
     // Test RBAC elevation to System Admin unlocks all subsystems
-    await switchRole(page, 'test_token_admin');
+    await switchRoleDuringNavigation('test_token_admin');
     await expect(page.locator('#nav-audit')).toBeVisible();
 
     // Test RBAC demotion to Clinical Researcher locks quarantine
-    await switchRole(page, 'test_token_researcher');
+    await switchRoleDuringNavigation('test_token_researcher');
     await expect(page.locator('#nav-quarantine-locked')).toBeVisible();
 
     // Reset back to Physician
-    await switchRole(page, 'test_token_physician');
+    await switchRoleDuringNavigation('test_token_physician');
 
     // Ensure no static asset failed
     expect(failedRequests).toEqual([]);
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
+  });
+
+  test('only classifies readiness reload cancellation as expected', () => {
+    const request = (url) => ({ method: () => 'GET', url: () => url });
+    expect(isExpectedReadinessReloadAbort(
+      request('http://127.0.0.1/health/ready'), 'net::ERR_ABORTED', true,
+    )).toBe(true);
+    expect(isExpectedReadinessReloadAbort(
+      request('http://127.0.0.1/api/v1/graph/stats'), 'net::ERR_ABORTED', true,
+    )).toBe(false);
+    expect(isExpectedReadinessReloadAbort(
+      request('http://127.0.0.1/health/ready'), 'net::ERR_ABORTED', false,
+    )).toBe(false);
   });
 
   test('should navigate via Sidebar to all major clinical subsystems', async ({ page }) => {
@@ -108,6 +134,75 @@ test.describe('01 - Startup, Shell Navigation & App Router', () => {
     await page.goto('/quarantine');
     expect(page.url()).toContain('/quarantine');
     await expect(page.locator('#quarantine-tbody')).toBeVisible();
+  });
+
+  test('demo role switch obtains a real signed token for the same owned tenant', async ({ page, isolatedTenant }) => {
+    await page.goto('/workbench');
+    await expect(page.locator('#health-bar')).toContainText('Neo4j / Redis connected');
+    await expect(page.locator('#tenant-select')).toHaveValue(isolatedTenant);
+    await expect(page.locator('#tenant-select option:checked')).toHaveText(isolatedTenant);
+    await page.locator('#user-profile-button').click();
+    await expect(page.locator('#user-profile-menu')).toContainText('Demo session');
+    await expect(page.locator('#user-profile-menu')).not.toContainText('HIPAA Certified');
+    const minted = page.waitForResponse(response => response.url().includes('/api/v1/auth/mock-token'));
+    await page.locator('#role-select').selectOption('test_token_admin');
+    const tokenResponse = await minted;
+    expect(tokenResponse.status()).toBe(200);
+    const auth = await tokenResponse.json();
+    expect(auth.tenant_id).toBe(isolatedTenant);
+    await expect(page.locator('#active-role-badge')).toContainText('SYSTEM_ADMIN');
+    await expect(page.locator('#nav-audit')).toBeVisible();
+    const storedToken = await page.evaluate(() => localStorage.getItem('medtext2kg_auth_token'));
+    expect(storedToken).toBe(auth.access_token);
+    expect(storedToken).not.toBe('test_token_admin');
+    const verified = await page.request.get('/api/v1/batch/jobs', {
+      headers: { Authorization: `Bearer ${storedToken}`, 'X-Tenant-ID': isolatedTenant },
+    });
+    expect(verified.status()).toBe(200);
+  });
+
+  test('does not claim operational readiness when the readiness probe fails', async ({ page }) => {
+    await page.route('**/health/ready', route => route.fulfill({
+      status: 503, contentType: 'application/json', body: JSON.stringify({ status: 'not_ready' }),
+    }));
+    await page.goto('/workbench');
+    await expect(page.locator('#health-bar')).toContainText('Readiness unavailable');
+    await expect(page.locator('#health-bar')).not.toContainText(/Operational|connected/);
+    await page.locator('#user-profile-button').click();
+    await expect(page.locator('#role-select')).toHaveCount(0);
+    await expect(page.locator('#user-profile-menu')).not.toContainText('HIPAA Certified');
+  });
+
+  test('a failed readiness refresh hides cached demo role controls', async ({ page }) => {
+    await page.clock.install();
+    await page.goto('/workbench');
+    await expect(page.locator('#health-bar')).toContainText('Neo4j / Redis connected');
+    await page.locator('#user-profile-button').click();
+    await expect(page.locator('#role-select')).toBeVisible();
+    const before = await page.evaluate(() => localStorage.getItem('medtext2kg_auth_token'));
+    await page.route('**/health/ready', route => route.fulfill({
+      status: 503, contentType: 'application/json', body: JSON.stringify({ status: 'not_ready' }),
+    }));
+    await page.clock.fastForward(30001);
+    await expect(page.locator('#health-bar')).toContainText('Readiness unavailable');
+    await expect(page.locator('#health-bar')).not.toContainText('connected');
+    await expect(page.locator('#role-select')).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('medtext2kg_auth_token'))).toBe(before);
+  });
+
+  test('role mint failure keeps the previous real session and shows an error', async ({ page }) => {
+    await page.goto('/workbench');
+    const before = await page.evaluate(() => localStorage.getItem('medtext2kg_auth_token'));
+    await page.locator('#user-profile-button').click();
+    await expect(page.locator('#role-select')).toBeVisible();
+    await page.route('**/api/v1/auth/mock-token?*', route => route.fulfill({
+      status: 503, contentType: 'application/json',
+      body: JSON.stringify({ detail: { code: 'ENGINE_NOT_CONFIGURED', message: 'Role mint unavailable' } }),
+    }));
+    await page.locator('#role-select').selectOption('test_token_admin');
+    await expect(page.locator('#user-profile-menu [role="alert"]')).toContainText('Role mint unavailable');
+    expect(await page.evaluate(() => localStorage.getItem('medtext2kg_auth_token'))).toBe(before);
+    await expect(page.locator('#nav-audit-locked')).toBeVisible();
   });
 
   test('should execute Sign Out flow and redirect to /login', async ({ page }) => {

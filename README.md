@@ -171,6 +171,98 @@ Stop the container without deleting its data:
 docker compose down
 ```
 
+## Explicit Neo4j schema bootstrap
+
+Application startup, readiness checks, and business requests are read-only with
+respect to the database schema. Schema creation is an explicit operator step;
+it never performs legacy tenant backfills or drops an existing constraint.
+
+Inspect the current database without changing it:
+
+```bash
+uv run python scripts/bootstrap_neo4j_schema.py --json
+```
+
+After reviewing the plan, explicitly apply the versioned `r5-04-v1` schema to
+an empty disposable database:
+
+```bash
+uv run python scripts/bootstrap_neo4j_schema.py --apply --json
+```
+
+The apply operation is idempotent when the required constraints and indexes
+already exist. A missing or semantically incorrect constraint, including a
+legacy `Document.id` uniqueness constraint under an unexpected name, or a
+non-empty database with missing required constraints fails closed. Existing
+legacy data must be migrated by a separately approved operation; this
+repository does not migrate it automatically. The JSON plan reports
+`schema_ready` separately from `can_apply`; it includes semantic validation of
+the required uniqueness constraints and performance indexes. `/health/ready`
+uses the same read-only contract, so missing or incompatible indexes are not
+reported as operationally ready. `schema_version` is the expected contract
+version (`r5-04-v1`), not a persisted migration record.
+
+The startup sequence is therefore:
+
+```text
+Disposable Neo4j -> bootstrap_neo4j_schema.py --apply -> API startup
+                   readiness (read-only verification) -> business requests
+```
+
+For a reproducible isolated browser acceptance run, the runner provisions its
+own Neo4j and Redis containers with unique ownership labels, loopback-only
+published ports, and temporary `/data` storage. It refuses externally supplied
+service URLs, occupied ports, and pre-existing containers; it removes only
+containers whose ownership labels it verifies:
+
+```bash
+uv run bash scripts/run_r5_04_e2e_isolated.sh
+```
+
+Before provisioning, the runner resolves the effective Docker context and
+rejects `DOCKER_HOST`/contexts that resolve to TCP, SSH, or other remote
+endpoints. The manifest records the accepted local Unix-socket context and the
+dirty-worktree source hash used for the run. Credentials, `.env` files,
+checkpoints, and generated artifacts are excluded from that hash.
+
+Optional `R5_E2E_NEO4J_PORT`, `R5_E2E_REDIS_PORT`, `R5_E2E_API_PORT`, and
+`R5_E2E_FRONTEND_PORT` overrides are checked for conflicts before any container
+is created. The runner rebuilds the frontend with the matching backend URL,
+sets `DEMO_MODE=true` (mock inference), disables Playwright server reuse, and
+stores a commit/dirty-worktree manifest plus the JSON report under
+`artifacts/r5-04-e2e/<commit-sha>/`.
+
+### Reproducible R5 acceptance
+
+The complete non-sealed R5 workflow is archive-first and runs from a separate
+temporary source tree. It verifies the archive against an independent Git
+repository before installing the frozen Python and frontend lockfiles. Pytest,
+Ruff, npm, and TypeScript caches are redirected outside the verified tree;
+TypeScript is always run with incremental output disabled. The existing
+isolated runner owns disposable Neo4j/Redis services, runs the eligible backend
+integration tier, and executes the Playwright suite. Provenance is checked a
+second time after the workflow and the temporary source is removed.
+
+```bash
+uv run python scripts/run_r5_acceptance.py \
+  --source-archive /path/to/medtext2kg.tar.gz \
+  --source-archive-sha256 <64-lowercase-hex> \
+  --source-commit-sha <40-lowercase-hex> \
+  --source-repository /path/to/independent/git/clone
+```
+
+The command never authorizes or opens the sealed evaluation split and records
+`test_split_accessed: false` in both JSON and Markdown reports under
+`artifacts/r5-acceptance/`. An artifact-backed preflight that still has
+owner-required metadata in the historical v1 contract (the ontology index's
+immutable model revision and approved restore source) is reported as
+`R5_BLOCKED_BY_ARTIFACT_PROVENANCE`; it is not silently waived. The frontend
+lockfile currently requires Node `>=22.12.0` through its Playwright dependency.
+Use `--artifact-contract configs/artifacts/r5_artifact_contract_v2.yaml` with an
+explicit, externally verified `--artifact-root` to select the pinned v2 index;
+the default remains the historical v1 contract. Use `--dry-run` to inspect the
+command plan without starting services.
+
 ## Teacher configuration
 
 The Teacher uses a provider-neutral `LLMProvider` interface. The Release 1
@@ -632,6 +724,13 @@ uv run --extra retrieval python scripts/build_ontology_index.py \
 This creates `entities.faiss`, `relations.faiss`, their JSON document metadata,
 and `metadata.json`. The generated directory is covered by the existing
 `/data/processed/**` Git ignore rule.
+
+The versioned R5 v2 build uses `configs/ontology_retrieval_v2.yaml`, pins the
+embedding snapshot in that file, and writes model, tokenizer, dependency,
+ontology/config, builder, and restore-source provenance into its metadata. It
+is stored separately at `data/processed/ontology_index_v2`; the historical v1
+index and its R3 results remain unchanged. The Student model remains
+`Qwen/Qwen3-1.7B`.
 
 Run a retrieval smoke test:
 
@@ -1697,3 +1796,81 @@ uv run --extra retrieval --extra student python -u \
 This writes `artifact_integrity.json`. Test metrics remain final reporting only:
 the protocol forbids model selection, prompt changes, hyperparameter tuning,
 retraining, and output repair based on test observations.
+
+## Artifact contract and acceptance tiers
+
+Research artifacts are not committed to Git. Their required paths, verified
+hashes, record counts, index metadata, provenance, and access restrictions are
+listed in [`configs/artifacts/r5_artifact_contract_v1.yaml`](configs/artifacts/r5_artifact_contract_v1.yaml).
+The contract is descriptive only: the preflight command never downloads,
+rebuilds, or mutates an artifact.
+
+Run the read-only preflight before artifact-backed tests:
+
+```bash
+uv run python scripts/preflight_artifacts.py \
+  --contract configs/artifacts/r5_artifact_contract_v1.yaml \
+  --tier artifact_backed
+```
+
+The command returns deterministic JSON for the selected tier and a non-zero
+exit status for missing, changed, incomplete, or unauthorized artifacts.
+Sealed held-out data is never opened unless the operator selects
+`sealed_final_evaluation` and explicitly supplies `--allow-sealed-test`; the
+current contract intentionally leaves its restore source and checksum as
+owner-required fields. `hermetic` selects no artifact files, so it cannot be
+blocked by unavailable sealed data.
+
+The test ownership is explicit:
+
+- `hermetic`: tracked source and synthetic fixtures only;
+- `artifact`: generated or frozen research artifacts after preflight;
+- `sealed`: explicit held-out evaluation authorization;
+- `integration`: disposable Neo4j/Redis only.
+
+The read-only collection inventory records every test's markers, service
+fixtures, selected acceptance commands, and sealed authorization requirement:
+
+```bash
+uv run python scripts/pytest_tier_inventory.py tests \
+  --output /tmp/medtext2kg-pytest-tier-inventory.json
+```
+
+Pytest skips tests marked `sealed` by default before fixtures can open a
+held-out file. Running that tier requires an explicit owner-authorized flag:
+`uv run pytest tests -m sealed --allow-sealed-test`.
+
+For a clean-source browser run, extract the archive into its own temporary
+directory, install the locked frontend dependencies there with
+`npm --prefix frontend ci`, and run the isolated runner. The runner rejects a
+symlinked `frontend/node_modules`. A source archive without `.git` must be
+invoked with `--source-archive`, `--source-archive-sha256`,
+`--source-commit-sha`, and `--source-repository`. The runner compares the
+archive tree with the claimed commit in that independent repository and checks
+the extracted source before recording
+`provenance.source=verified_archive_git_bound`. An injected SHA is never
+described as recovered Git history.
+
+For artifact-backed acceptance, provide an explicitly authorized artifact root
+that is outside both the repository and the extracted source tree:
+
+```bash
+uv run python scripts/run_r5_acceptance.py \
+  --source-archive /path/to/medtext2kg.tar \
+  --source-archive-sha256 <archive-sha256> \
+  --source-commit-sha <commit-sha> \
+  --source-repository /path/to/independent/clone \
+  --artifact-root /path/to/verified/artifact-root
+```
+
+The harness runs contract preflight against that root before copying only the
+selected, declared files into an isolated temporary snapshot. It verifies
+SHA-256 values and permissions before tests, verifies them again afterward,
+and rejects shared storage or symlinks. It never copies from the current
+worktree, stages sealed test data, or trusts unlisted files. Missing or
+invalid files and unresolved owner metadata are reported as separate
+artifact-provenance blockers. The lockfile requires
+Node `>=22.12.0`; acceptance records the actual Node/npm versions. In addition
+to import checks, it executes the real FAISS and PyTorch nodes
+`tests/test_ontology_index.py::test_real_faiss_backend_build_search_save_and_reload_when_installed`
+and `tests/test_student_kd_training.py::test_padding_labels_are_always_ignored`.

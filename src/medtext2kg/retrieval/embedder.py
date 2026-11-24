@@ -9,6 +9,7 @@ EmbeddingVector = list[float]
 
 class EmbeddingProvider(Protocol):
     model_name: str
+    revision: str | None
 
     def encode(self, texts: Sequence[str]) -> list[EmbeddingVector]: ...
 
@@ -55,10 +56,19 @@ def validate_embeddings(
 class SentenceTransformerEmbedder:
     """Lazy optional adapter around sentence-transformers."""
 
-    def __init__(self, model_name: str, *, model: Any | None = None) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        *,
+        revision: str | None = None,
+        model: Any | None = None,
+    ) -> None:
         if not model_name.strip():
             raise ValueError("model_name must not be blank")
+        if revision is not None and not revision.strip():
+            raise ValueError("revision must not be blank when provided")
         self.model_name = model_name.strip()
+        self.revision = revision.strip() if revision is not None else None
         if model is not None:
             self._model = model
             return
@@ -70,7 +80,7 @@ class SentenceTransformerEmbedder:
                 "`uv sync --extra retrieval`"
             ) from exc
         try:
-            self._model = SentenceTransformer(self.model_name)
+            self._model = SentenceTransformer(self.model_name, revision=self.revision)
         except Exception as exc:
             raise EmbeddingProviderError(
                 f"Unable to load SentenceTransformer model {self.model_name!r}: {exc}"

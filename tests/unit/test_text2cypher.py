@@ -62,6 +62,19 @@ def test_text2cypher_document_query():
     assert "doc.tenant_id = $tenant_id" in cypher
 
 
+def test_text2cypher_fallback_excludes_unapproved_relationships():
+    cypher, params = ClinicalText2CypherEngine().generate_fallback_query(
+        "Hypertension", tenant_id="tenant_hospital_a"
+    )
+
+    assert "coalesce(r.review_status, 'AUTO_APPROVED') IN $approved_statuses" in cypher
+    assert set(params["approved_statuses"]) == {
+        "AUTO_APPROVED",
+        "VERIFIED_WITH_WARNING",
+        "MANUAL_APPROVED",
+    }
+
+
 def test_text2cypher_prompt_builder():
     engine = ClinicalText2CypherEngine()
     prompt = engine.build_prompt("What drugs treat Asthma?")
@@ -105,3 +118,18 @@ def test_text2cypher_self_correction_exceeds_retries():
         engine.translate_to_cypher("hack database", tenant_id="tenant_hospital_a", max_retries=2)
 
     assert "MUTATING_KEYWORD_FORBIDDEN" in excinfo.value.code or "MUTATING" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What is a contraindication for beta blockers in respiratory patients?",
+        "What symptoms might require investigation?",
+        "What medications provide relief?",
+        "Find patients requiring evaluation",
+        "List documents requiring review",
+    ],
+)
+def test_unparsed_entities_do_not_default_to_an_unrelated_disease(question):
+    _, params = ClinicalText2CypherEngine().translate_to_cypher(question, tenant_id="isolated")
+    assert params["entity_name"] == question

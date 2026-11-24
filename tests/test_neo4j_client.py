@@ -6,7 +6,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import SecretStr
 
-from medtext2kg.graph.client import Neo4jClient, Neo4jConfigurationError
+from medtext2kg.graph.client import (
+    REQUIRED_INDEXES,
+    SCHEMA_METADATA_INDEX_QUERY,
+    Neo4jClient,
+    Neo4jConfigurationError,
+)
 
 
 @pytest.fixture
@@ -75,6 +80,162 @@ def test_driver_is_created_once_and_reused_for_all_operations(client, driver):
         {"patient_id": "P001"},
     )
     assert neo4j_client.driver is driver
+
+
+def test_verify_required_schema_is_read_only_and_accepts_all_constraints(client, driver):
+    neo4j_client, _ = client
+    session, transaction = configure_transaction(
+        driver,
+        "execute_read",
+        [
+            {
+                "name": "entity_id_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["Entity"],
+                "properties": ["id"],
+            },
+            {
+                "name": "document_tenant_id_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["Document"],
+                "properties": ["tenant_id", "id"],
+            },
+            {
+                "name": "quarantine_tenant_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["QuarantineEntity"],
+                "properties": ["id", "tenant_id"],
+            },
+        ],
+    )
+
+    neo4j_client.verify_required_schema()
+
+    transaction.run.assert_called_once_with(
+        "SHOW CONSTRAINTS YIELD name, type, entityType, labelsOrTypes, properties "
+        "RETURN name, type, entityType, labelsOrTypes, properties",
+        {},
+    )
+    session.execute_write.assert_not_called()
+
+
+def test_verify_required_schema_rejects_missing_constraint(client, driver):
+    neo4j_client, _ = client
+    configure_transaction(
+        driver,
+        "execute_read",
+        [
+            {
+                "name": "entity_id_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["Entity"],
+                "properties": ["id"],
+            }
+        ],
+    )
+
+    with pytest.raises(Neo4jConfigurationError, match="missing"):
+        neo4j_client.verify_required_schema()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("type", "NODE_PROPERTY_EXISTENCE"),
+        ("labelsOrTypes", ["WrongLabel"]),
+        ("properties", ["wrong_property"]),
+    ],
+)
+def test_verify_required_schema_rejects_semantic_mismatch(client, driver, field, value):
+    neo4j_client, _ = client
+    rows = [
+        {
+            "name": "entity_id_unique",
+            "type": "UNIQUENESS",
+            "entityType": "NODE",
+            "labelsOrTypes": ["Entity"],
+            "properties": ["id"],
+        },
+        {
+            "name": "document_tenant_id_unique",
+            "type": "UNIQUENESS",
+            "entityType": "NODE",
+            "labelsOrTypes": ["Document"],
+            "properties": ["tenant_id", "id"],
+        },
+        {
+            "name": "quarantine_tenant_unique",
+            "type": "UNIQUENESS",
+            "entityType": "NODE",
+            "labelsOrTypes": ["QuarantineEntity"],
+            "properties": ["id", "tenant_id"],
+        },
+    ]
+    rows[0][field] = value
+    configure_transaction(driver, "execute_read", rows)
+
+    with pytest.raises(Neo4jConfigurationError, match="invalid"):
+        neo4j_client.verify_required_schema()
+
+
+def test_verify_required_schema_can_include_semantic_indexes(client, driver):
+    neo4j_client, _ = client
+    session = MagicMock(name="schema_session")
+    transaction = MagicMock(name="schema_transaction")
+    constraint_records = [
+        MagicMock(
+            data=lambda row=row: row,
+        )
+        for row in [
+            {
+                "name": "entity_id_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["Entity"],
+                "properties": ["id"],
+            },
+            {
+                "name": "document_tenant_id_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["Document"],
+                "properties": ["tenant_id", "id"],
+            },
+            {
+                "name": "quarantine_tenant_unique",
+                "type": "UNIQUENESS",
+                "entityType": "NODE",
+                "labelsOrTypes": ["QuarantineEntity"],
+                "properties": ["id", "tenant_id"],
+            },
+        ]
+    ]
+    index_records = [
+        MagicMock(
+            data=lambda name=name, expected=expected: {
+                "name": name,
+                "type": expected.index_type,
+                "entityType": expected.entity_type,
+                "labelsOrTypes": list(expected.labels_or_types),
+                "properties": list(expected.properties),
+            },
+        )
+        for name, expected in REQUIRED_INDEXES.items()
+    ]
+    transaction.run.side_effect = lambda query, _parameters: (
+        constraint_records if query.startswith("SHOW CONSTRAINTS") else index_records
+    )
+    session.execute_read.side_effect = lambda callback, *args: callback(transaction, *args)
+    driver.session.return_value.__enter__.return_value = session
+
+    neo4j_client.verify_required_schema(include_indexes=True)
+
+    assert transaction.run.call_args_list[0].args[0].startswith("SHOW CONSTRAINTS")
+    assert transaction.run.call_args_list[1].args[0] == SCHEMA_METADATA_INDEX_QUERY
 
 
 def test_execute_write_uses_managed_write_transaction(client, driver):

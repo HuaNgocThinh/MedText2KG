@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from medtext2kg.common.status import ReviewStatus
 from medtext2kg.graphir.models import GraphEdge, GraphIRDocument, GraphNode
 
 logger = logging.getLogger(__name__)
@@ -48,12 +49,7 @@ class ConfidenceWeights:
     w_ontology_prior: float = 0.2
 
     def __post_init__(self) -> None:
-        total = (
-            self.w_extraction
-            + self.w_res_source
-            + self.w_res_target
-            + self.w_ontology_prior
-        )
+        total = self.w_extraction + self.w_res_source + self.w_res_target + self.w_ontology_prior
         if not (0.99 <= total <= 1.01):
             raise ValueError(f"Confidence weights must sum to 1.0, got {total:.4f}")
 
@@ -84,7 +80,7 @@ class ConfidenceScorer:
             return "HIGH", "AUTO_APPROVED"
         if rounded >= self.medium_threshold:
             return "MEDIUM", "VERIFIED_WITH_WARNING"
-        return "LOW", "NEEDS_REVIEW"
+        return "LOW", ReviewStatus.PENDING_REVIEW.value
 
     def compute_edge_score(
         self,
@@ -109,18 +105,15 @@ class ConfidenceScorer:
 
     def compute_node_score(
         self,
-        extraction_conf: float = 1.0,
+        extraction_conf: float = 0.0,
         resolution_conf: float | None = None,
-        is_canonical: bool = False,
     ) -> float:
         """Calculate composite node confidence score."""
         c_ext = max(0.0, min(1.0, float(extraction_conf)))
         if resolution_conf is not None:
             c_res = max(0.0, min(1.0, float(resolution_conf)))
-        elif is_canonical:
-            c_res = 1.0
         else:
-            c_res = 0.5  # Neutral fallback for un-resolved entities
+            c_res = 0.0
 
         # 50% extraction fidelity + 50% ontology resolution confidence
         score = 0.5 * c_ext + 0.5 * c_res
@@ -129,18 +122,12 @@ class ConfidenceScorer:
     def score_node(self, node: GraphNode) -> GraphNode:
         """Score a single GraphNode and update its confidence attributes."""
         if node.label.lower() == "patient":
-            node.confidence_score = 1.0
-            node.confidence_level = "HIGH"
-            node.review_status = "AUTO_APPROVED"
-            return node
-
-        res_conf = node.resolution_confidence
-        is_canon = bool(node.canonical_id)
-        score = self.compute_node_score(
-            extraction_conf=1.0,
-            resolution_conf=res_conf,
-            is_canonical=is_canon,
-        )
+            score = node.extraction_confidence
+        else:
+            score = self.compute_node_score(
+                extraction_conf=node.extraction_confidence,
+                resolution_conf=node.resolution_confidence,
+            )
         level, status = self.classify_tier(score)
         node.confidence_score = score
         node.confidence_level = level
@@ -156,24 +143,19 @@ class ConfidenceScorer:
         src_node = node_map.get(edge.source_id)
         tgt_node = node_map.get(edge.target_id)
 
-        # Patient node resolution default is 1.0
         if src_node and src_node.label.lower() == "patient":
-            src_conf = 1.0
-        elif src_node and src_node.resolution_confidence is not None:
-            src_conf = src_node.resolution_confidence
-        elif src_node and src_node.canonical_id:
-            src_conf = 1.0
+            src_conf = src_node.extraction_confidence
+        elif src_node:
+            src_conf = min(src_node.resolution_confidence or 0.0, src_node.extraction_confidence)
         else:
-            src_conf = 0.4
+            src_conf = 0.0
 
         if tgt_node and tgt_node.label.lower() == "patient":
-            tgt_conf = 1.0
-        elif tgt_node and tgt_node.resolution_confidence is not None:
-            tgt_conf = tgt_node.resolution_confidence
-        elif tgt_node and tgt_node.canonical_id:
-            tgt_conf = 1.0
+            tgt_conf = tgt_node.extraction_confidence
+        elif tgt_node:
+            tgt_conf = min(tgt_node.resolution_confidence or 0.0, tgt_node.extraction_confidence)
         else:
-            tgt_conf = 0.4
+            tgt_conf = 0.0
 
         clean_rel = edge.relation_type.strip().upper()
         ont_prior = KNOWN_RELATION_PRIORS.get(clean_rel, 0.4)
@@ -203,7 +185,7 @@ class ConfidenceScorer:
         node_scores = [n.confidence_score for n in doc.nodes]
         edge_scores = [e.confidence_score for e in doc.edges]
         all_scores = node_scores + edge_scores
-        mean_score = (sum(all_scores) / len(all_scores)) if all_scores else 1.0
+        mean_score = (sum(all_scores) / len(all_scores)) if all_scores else 0.0
 
         low_nodes = [n for n in doc.nodes if n.confidence_level == "LOW"]
         low_edges = [e for e in doc.edges if e.confidence_level == "LOW"]

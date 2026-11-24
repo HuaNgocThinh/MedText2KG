@@ -1,0 +1,49 @@
+embedding_model: sentence-transformers/all-MiniLM-L6-v2
+embedding_revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+
+entity_top_k: 3
+relation_top_k: 3
+
+include_relation_endpoints: true
+
+fallback:
+  enabled: true
+  include_core_entities:
+    - Patient
+
+entities:
+  Patient:
+    description: >
+      A person whose medical conditions, symptoms, and medications
+      are represented in the knowledge graph.
+
+  Disease:
+    description: >
+      A diagnosed medical disease, disorder, or clinical condition.
+
+  Drug:
+    description: >
+      A medication or pharmaceutical substance.
+
+  Symptom:
+    description: >
+      A symptom, complaint, or clinical manifestation reported
+      or observed for a patient.
+
+relations:
+  HAS_DISEASE:
+    description: >
+      Indicates that a patient has been explicitly diagnosed
+      with a disease.
+
+  HAS_SYMPTOM:
+    description: >
+      Indicates that a patient has or reports a symptom.
+
+  TAKES:
+    description: >
+      Indicates that a patient explicitly takes or receives a drug.
+
+  TREATS:
+    description: >
+      Indicates that a drug explicitly treats a disease.

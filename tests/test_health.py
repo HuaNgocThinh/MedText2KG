@@ -14,5 +14,6 @@ def test_health_returns_ok():
     assert response.json() == {
         "status": "ok",
         "service": "medtext2kg",
+        "demo_mode": True,
     }
     assert client.get("/openapi.json").json()["info"]["version"] == "1.0.0"

@@ -15,8 +15,8 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
-import { PRESET_TENANTS, PRESET_USERS, type AuthPreset, type AuthenticatedUser, type UserRole } from '@/types/auth';
-import { authApi } from '@/services/api-client';
+import { PRESET_TENANTS, PRESET_USERS, type AuthPreset, type UserRole } from '@/types/auth';
+import { authApi, runtimeApi } from '@/services/api-client';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -28,6 +28,14 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    void runtimeApi.getHealth(controller.signal).then((health) => setDemoMode(health.demo_mode))
+      .catch(() => setDemoMode(false));
+    return () => controller.abort();
+  }, []);
 
   React.useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -42,34 +50,8 @@ export default function LoginPage() {
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
-      let activeToken = preset.token;
-      let activeUser: AuthenticatedUser = {
-        ...preset.user,
-        tenant_id: selectedTenant,
-      };
-
-      try {
-        const mockAuth = await authApi.getMockToken(preset.role, selectedTenant);
-        if (mockAuth?.access_token) {
-          activeToken = mockAuth.access_token;
-          if (mockAuth.user) {
-            activeUser = {
-              user_id: mockAuth.user.user_id || activeUser.user_id,
-              username: mockAuth.user.username || activeUser.username,
-              email: mockAuth.user.email || activeUser.email,
-              roles: (mockAuth.user.roles as UserRole[]) || activeUser.roles,
-              role: preset.role,
-              tenant_id: selectedTenant,
-              is_active: mockAuth.user.is_active ?? true,
-            };
-          }
-        }
-      } catch (err) {
-        // Fallback gracefully to static mock token if endpoint unreachable
-        console.warn('Mock token endpoint call failed, using static token fallback:', err);
-      }
-
-      login(activeToken, activeUser, selectedTenant);
+      const mockAuth = await authApi.getMockToken(preset.role, selectedTenant);
+      login(mockAuth.access_token, mockAuth.user, mockAuth.tenant_id);
       router.push('/workbench');
     } catch {
       setErrorMessage('Failed to establish enterprise session.');
@@ -121,6 +103,7 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
+      {demoMode && <div role="status" className="text-center text-amber-300 mb-4">DEMO MODE — synthetic users and inference; not for clinical decisions.</div>}
       <div className="sm:mx-auto sm:w-full sm:max-w-2xl text-center space-y-3">
         <div className="inline-flex items-center space-x-3 bg-sky-500/10 border border-sky-500/30 px-3 py-1.5 rounded-full text-sky-400 text-xs font-mono">
           <Activity className="w-4 h-4 animate-pulse" />
@@ -192,7 +175,7 @@ export default function LoginPage() {
                 <button
                   key={preset.id}
                   type="button"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !demoMode}
                   onClick={() => handlePresetSelect(preset)}
                   className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 hover:border-sky-500/50 hover:bg-slate-800/50 transition flex items-center justify-between text-left group"
                 >

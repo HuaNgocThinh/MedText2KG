@@ -98,6 +98,7 @@ data/neo4j/
 
 # Generated Teacher distillation records can contain clinical text and cost metadata.
 /data/distillation/**
+/data/skills
 
 # Generated R2-06 datasets, predictions, manifests, checkpoints, and adapters.
 /data/student/**
@@ -137,8 +138,9 @@ playwright/.cache/
 tests/e2e/artifacts/
 
 # Generated E2E reports
-artifacts/*/e2e-report.jsonartifacts/
+artifacts/*/e2e-report.json
 reports/
 docs/
 .agents/
 skills-lock.json
+.claude

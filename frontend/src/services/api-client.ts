@@ -17,11 +17,15 @@ import type {
   QuarantineListResponse,
   QuarantineReviewRequest,
   QuarantineReviewResponse,
+  QuarantineItemListResponse,
+  AdjudicateRequest,
+  AdjudicateResponse,
 } from '@/types/quarantine';
 import type {
   JobStatusResponse,
-  JobSubmitRequest,
-  JobSubmitResponse,
+  BatchUploadResponse,
+  BatchTelemetryResponse,
+  BatchSampleResponse,
 } from '@/types/batch';
 import type {
   AuditLogListResponse,
@@ -65,7 +69,7 @@ interface RequestConfig extends RequestInit {
   params?: Record<string, string | number | boolean | undefined>;
 }
 
-export async function request<T>(endpoint: string, config: RequestConfig = {}): Promise<T> {
+async function requestResponse(endpoint: string, config: RequestConfig = {}): Promise<Response> {
   const { params, headers: customHeaders, ...customConfig } = config;
 
   // Build query string if params are provided
@@ -86,24 +90,21 @@ export async function request<T>(endpoint: string, config: RequestConfig = {}): 
   // Get auth store state
   const { token, tenantId } = useAuthStore.getState();
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-    ...(customHeaders as Record<string, string>),
-  };
+  const headers = new Headers(customHeaders);
+  if (!(customConfig.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
 
   if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+    headers.set('Authorization', `Bearer ${token}`);
   }
 
   // Ensure X-Tenant-ID header is explicitly sent from custom headers or active store state
-  const effectiveTenant =
-    (customHeaders as Record<string, string> | undefined)?.['X-Tenant-ID'] ||
-    tenantId ||
-    'tenant_hospital_a';
+  const effectiveTenant = headers.get('X-Tenant-ID') || tenantId;
 
   if (effectiveTenant) {
-    headers['X-Tenant-ID'] = effectiveTenant;
+    headers.set('X-Tenant-ID', effectiveTenant);
   }
 
   let response: Response;
@@ -113,6 +114,9 @@ export async function request<T>(endpoint: string, config: RequestConfig = {}): 
       headers,
     });
   } catch (networkErr: unknown) {
+    if (customConfig.signal?.aborted ||
+        (typeof networkErr === 'object' && networkErr !== null &&
+         'name' in networkErr && networkErr.name === 'AbortError')) throw networkErr;
     const message = networkErr instanceof Error ? networkErr.message : 'Network connection failed';
     throw new ServerError(503, `Network error: ${message}`, 'NETWORK_ERROR');
   }
@@ -143,6 +147,7 @@ export async function request<T>(endpoint: string, config: RequestConfig = {}): 
 
       if (isExpiredOrUnauthorized && typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
         setTimeout(() => {
+          if (useAuthStore.getState().token !== token) return;
           useAuthStore.getState().logout();
           window.location.href = '/login?session_expired=true';
         }, 2000);
@@ -175,8 +180,20 @@ export async function request<T>(endpoint: string, config: RequestConfig = {}): 
     throw new ApiError(response.status, errorDetail || `Request failed with status ${response.status}`, errorCode);
   }
 
+  return response;
+}
+
+export async function request<T>(endpoint: string, config: RequestConfig = {}): Promise<T> {
+  const response = await requestResponse(endpoint, config);
   return (await response.json()) as T;
 }
+
+export const runtimeApi = {
+  getHealth: (signal?: AbortSignal): Promise<{ demo_mode: boolean }> =>
+    request('/health', { signal }),
+  getReadiness: (signal?: AbortSignal): Promise<{ status: string; demo_mode: boolean; timestamp: string }> =>
+    request('/health/ready', { signal }),
+};
 
 // -----------------------------------------------------------------------------
 // Typed Domain API Services
@@ -254,25 +271,114 @@ export const quarantineApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  listItems: (options?: {
+    status?: string;
+    tenant?: string;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  }): Promise<QuarantineItemListResponse> =>
+    request('/api/v1/quarantine/items', {
+      method: 'GET',
+      headers: options?.tenant ? { 'X-Tenant-ID': options.tenant } : {},
+      signal: options?.signal,
+      params: {
+        status: options?.status,
+        limit: options?.limit ?? 50,
+        offset: options?.offset ?? 0,
+      },
+    }),
+
+  listHistory: (options?: { limit?: number; offset?: number; signal?: AbortSignal }): Promise<QuarantineItemListResponse> =>
+    request('/api/v1/quarantine/history', {
+      signal: options?.signal,
+      params: { limit: options?.limit ?? 50, offset: options?.offset ?? 0 },
+    }),
+
+  adjudicate: (payload: AdjudicateRequest, signal?: AbortSignal): Promise<AdjudicateResponse> =>
+    request<AdjudicateResponse>('/api/v1/quarantine/adjudicate', {
+      method: 'POST',
+      headers: payload.tenant_id ? { 'X-Tenant-ID': payload.tenant_id } : {},
+      body: JSON.stringify(payload),
+      signal,
+    }),
 };
 
 export const batchApi = {
-  submit: (payload: JobSubmitRequest, explicitTenantId?: string): Promise<JobSubmitResponse> => {
-    const activeTenant = explicitTenantId || useAuthStore.getState().tenantId;
-    return request<JobSubmitResponse>('/api/v1/jobs/submit', {
+  submit: (payload: { texts: string[] }, explicitTenantId?: string, signal?: AbortSignal): Promise<BatchUploadResponse> =>
+    request('/api/v1/batch/submit', {
       method: 'POST',
-      headers: activeTenant ? { 'X-Tenant-ID': activeTenant } : {},
+      headers: explicitTenantId ? { 'X-Tenant-ID': explicitTenantId } : {},
       body: JSON.stringify(payload),
+      signal,
+    }),
+
+  getJobStatus: (jobId: string): Promise<JobStatusResponse> =>
+    request(`/api/v1/jobs/${encodeURIComponent(jobId)}`, { method: 'GET' }),
+
+  uploadFile: (file: File, explicitTenantId?: string, signal?: AbortSignal): Promise<BatchUploadResponse> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return request('/api/v1/batch/upload', {
+      method: 'POST',
+      headers: explicitTenantId ? { 'X-Tenant-ID': explicitTenantId } : {},
+      body: formData,
+      signal,
     });
   },
 
-  submitJob: (payload: JobSubmitRequest, explicitTenantId?: string): Promise<JobSubmitResponse> =>
-    batchApi.submit(payload, explicitTenantId),
+  getTelemetry: (jobId: string, signal?: AbortSignal): Promise<BatchTelemetryResponse> =>
+    request(`/api/v1/batch/status/${encodeURIComponent(jobId)}`, { method: 'GET', signal }),
 
-  getJobStatus: (jobId: string): Promise<JobStatusResponse> =>
-    request<JobStatusResponse>(`/api/v1/jobs/${jobId}`, {
-      method: 'GET',
-    }),
+  getSample: (signal?: AbortSignal): Promise<BatchSampleResponse> =>
+    request('/api/v1/batch/sample', { method: 'GET', signal }),
+
+  streamTelemetry: async (
+    jobId: string,
+    onProgress: (telemetry: BatchTelemetryResponse) => void,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const response = await requestResponse(`/api/v1/batch/stream/${encodeURIComponent(jobId)}`, {
+      headers: { Accept: 'text/event-stream' },
+      signal,
+    });
+    if (!response.body) throw new ServerError(502, 'Telemetry stream has no response body.');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        let boundary: RegExpExecArray | null;
+        while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+          const frame = buffer.slice(0, boundary.index);
+          buffer = buffer.slice(boundary.index + boundary[0].length);
+          let event = 'message';
+          const data: string[] = [];
+          for (const line of frame.split(/\r?\n/)) {
+            if (line.startsWith('event:')) event = line.slice(6).trim();
+            if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+          }
+          if (!data.length) continue;
+          if (event === 'progress' || event === 'complete') {
+            onProgress(JSON.parse(data.join('\n')) as BatchTelemetryResponse);
+            if (event === 'complete') return;
+          } else if (event === 'error') {
+            const error = JSON.parse(data.join('\n')) as { message: string; code: string };
+            throw new ServerError(503, error.message, error.code);
+          } else if (event === 'timeout') {
+            return;
+          }
+        }
+        if (done) return;
+      }
+    } finally {
+      await reader.cancel();
+      reader.releaseLock();
+    }
+  },
 };
 
 export const auditApi = {

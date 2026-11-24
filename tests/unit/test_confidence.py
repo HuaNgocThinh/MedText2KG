@@ -33,8 +33,8 @@ def test_tier_classification_thresholds():
     assert scorer.classify_tier(0.85) == ("HIGH", "AUTO_APPROVED")
     assert scorer.classify_tier(0.84) == ("MEDIUM", "VERIFIED_WITH_WARNING")
     assert scorer.classify_tier(0.65) == ("MEDIUM", "VERIFIED_WITH_WARNING")
-    assert scorer.classify_tier(0.64) == ("LOW", "NEEDS_REVIEW")
-    assert scorer.classify_tier(0.20) == ("LOW", "NEEDS_REVIEW")
+    assert scorer.classify_tier(0.64) == ("LOW", "PENDING_REVIEW")
+    assert scorer.classify_tier(0.20) == ("LOW", "PENDING_REVIEW")
 
 
 def test_compute_edge_score_exact_formula():
@@ -68,6 +68,7 @@ def test_score_node_resolved_vs_unresolved():
         name="Bronchial Asthma",
         canonical_id="SNOMED:195967001",
         resolution_confidence=1.0,
+        extraction_confidence=1.0,
     )
     scorer.score_node(resolved_node)
     assert resolved_node.confidence_level == "HIGH"
@@ -80,10 +81,11 @@ def test_score_node_resolved_vs_unresolved():
         name="Unknown Weird Ache",
         canonical_id=None,
         resolution_confidence=0.0,
+        extraction_confidence=1.0,
     )
     scorer.score_node(unresolved_node)
     assert unresolved_node.confidence_level == "LOW"
-    assert unresolved_node.review_status == "NEEDS_REVIEW"
+    assert unresolved_node.review_status == "PENDING_REVIEW"
     assert unresolved_node.confidence_score == 0.5
 
 
@@ -98,6 +100,7 @@ def test_score_document_attaches_quarantine_metrics():
                 id="patient:p1",
                 label="Patient",
                 name="Patient 1",
+                extraction_confidence=1.0,
             ),
             GraphNode(
                 id="disease:asthma",
@@ -105,6 +108,7 @@ def test_score_document_attaches_quarantine_metrics():
                 name="Asthma",
                 canonical_id="SNOMED:195967001",
                 resolution_confidence=1.0,
+                extraction_confidence=1.0,
             ),
         ],
         edges=[
@@ -128,6 +132,7 @@ def test_score_document_attaches_quarantine_metrics():
                 id="patient:p1",
                 label="Patient",
                 name="Patient 1",
+                extraction_confidence=1.0,
             ),
             GraphNode(
                 id="disease:vague_thing",
@@ -149,3 +154,74 @@ def test_score_document_attaches_quarantine_metrics():
     scorer.score_document(low_doc)
     assert low_doc.metadata["confidence_summary"]["quarantine_required"] is True
     assert low_doc.metadata["confidence_summary"]["low_count"] >= 1
+
+
+@pytest.mark.parametrize("label", ["Patient", "Disease", "Symptom"])
+@pytest.mark.parametrize("confidence", [None, 0.0, 0.1])
+def test_low_or_missing_extraction_confidence_cannot_be_auto_approved(label, confidence):
+    payload = {
+        "id": "item",
+        "label": label,
+        "name": "Synthetic item",
+        "canonical_id": "SNOMED:12345",
+        "resolution_confidence": 1.0,
+        "confidence_score": 1.0,
+        "confidence_level": "HIGH",
+        "review_status": "MANUAL_APPROVED",
+    }
+    if confidence is not None:
+        payload["confidence"] = confidence
+    doc = GraphIRDocument.from_model_output({"nodes": [payload], "edges": []})
+    scorer = ConfidenceScorer()
+    scorer.score_document(doc)
+    node = doc.nodes[0]
+    assert node.extraction_confidence == (confidence if confidence is not None else 0.0)
+    assert node.confidence_level == "LOW"
+    assert node.review_status == "PENDING_REVIEW"
+    assert doc.metadata["confidence_summary"]["quarantine_required"] is True
+    score = node.confidence_score
+    scorer.score_document(doc)
+    assert node.confidence_score == score
+
+
+def test_empty_document_has_no_perfect_confidence():
+    doc = GraphIRDocument(document_id="empty", raw_text="No clinical entities.")
+    ConfidenceScorer().score_document(doc)
+    assert doc.metadata["confidence_summary"]["mean_confidence"] == 0.0
+    assert doc.metadata["confidence_summary"]["high_count"] == 0
+
+
+def test_canonical_identity_without_resolution_does_not_imply_certainty():
+    node = GraphNode(
+        id="item",
+        label="Disease",
+        name="Synthetic item",
+        canonical_id="SNOMED:12345",
+        extraction_confidence=1.0,
+    )
+    ConfidenceScorer().score_node(node)
+    assert node.confidence_score == 0.5
+    assert node.review_status == "PENDING_REVIEW"
+
+
+def test_low_extraction_endpoint_cannot_inflate_edge_confidence():
+    source = GraphNode(
+        id="source",
+        label="Disease",
+        name="Disease",
+        extraction_confidence=0.0,
+        resolution_confidence=1.0,
+    )
+    target = GraphNode(
+        id="target",
+        label="Symptom",
+        name="Symptom",
+        extraction_confidence=1.0,
+        resolution_confidence=1.0,
+    )
+    edge = GraphEdge(
+        source_id="source", target_id="target", relation_type="HAS_SYMPTOM", confidence=1.0
+    )
+    ConfidenceScorer().score_edge(edge, {"source": source, "target": target})
+    assert edge.confidence_score == 0.8
+    assert edge.review_status != "AUTO_APPROVED"

@@ -57,7 +57,11 @@ def test_persist_and_read_graph(neo4j_client):
         ],
     )
 
-    neo4j_client.execute_write(cleanup_query, cleanup_parameters)
+    assert neo4j_client.execute_read(
+        "MATCH (node) WHERE node.patient_id = $patient_id "
+        "OR node.concept_id IN $concept_ids RETURN count(node) AS count",
+        cleanup_parameters,
+    ) == [{"count": 0}]
     try:
         result = GraphRepository(neo4j_client).persist(graph)
         rows = neo4j_client.execute_read(

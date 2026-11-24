@@ -1,0 +1,22 @@
+[
+  {"case_id": "BENCH-001", "query": "Which patients are diagnosed with Bronchitis?", "reference": {"kind": "diagnosis_cohort", "focus": "Bronchitis"}},
+  {"case_id": "BENCH-002", "query": "Which patients are diagnosed with Flu?", "reference": {"kind": "diagnosis_cohort", "focus": "Flu"}},
+  {"case_id": "BENCH-003", "query": "Which patients are diagnosed with Pneumonia?", "reference": {"kind": "diagnosis_cohort", "focus": "Pneumonia"}},
+  {"case_id": "BENCH-004", "query": "Which patients are diagnosed with Cold?", "reference": {"kind": "diagnosis_cohort", "focus": "Cold"}},
+  {"case_id": "BENCH-005", "query": "What are the symptoms of Bronchitis?", "reference": {"kind": "symptom_profile", "focus": "Bronchitis"}},
+  {"case_id": "BENCH-006", "query": "What are the symptoms of Flu?", "reference": {"kind": "symptom_profile", "focus": "Flu"}},
+  {"case_id": "BENCH-007", "query": "What are the symptoms of Pneumonia?", "reference": {"kind": "symptom_profile", "focus": "Pneumonia"}},
+  {"case_id": "BENCH-008", "query": "What are the symptoms of Cold?", "reference": {"kind": "symptom_profile", "focus": "Cold"}},
+  {"case_id": "BENCH-009", "query": "Tell me about Cough", "reference": {"kind": "entity_neighborhood", "focus": "Cough"}},
+  {"case_id": "BENCH-010", "query": "Tell me about Fever", "reference": {"kind": "entity_neighborhood", "focus": "Fever"}},
+  {"case_id": "BENCH-011", "query": "Tell me about Fatigue", "reference": {"kind": "entity_neighborhood", "focus": "Fatigue"}},
+  {"case_id": "BENCH-012", "query": "Tell me about Shortness of breath", "reference": {"kind": "entity_neighborhood", "focus": "Shortness of breath"}},
+  {"case_id": "BENCH-013", "query": "Tell me about Headache", "reference": {"kind": "entity_neighborhood", "focus": "Headache"}},
+  {"case_id": "BENCH-014", "query": "Tell me about Sore throat", "reference": {"kind": "entity_neighborhood", "focus": "Sore throat"}},
+  {"case_id": "BENCH-015", "query": "Tell me about Runny nose", "reference": {"kind": "entity_neighborhood", "focus": "Runny nose"}},
+  {"case_id": "BENCH-016", "query": "Tell me about Body ache", "reference": {"kind": "entity_neighborhood", "focus": "Body ache"}},
+  {"case_id": "BENCH-017", "query": "Find documents mentioning Bronchitis", "reference": {"kind": "document_mentions", "focus": "Bronchitis"}},
+  {"case_id": "BENCH-018", "query": "Find documents mentioning Flu", "reference": {"kind": "document_mentions", "focus": "Flu"}},
+  {"case_id": "BENCH-019", "query": "Find documents mentioning Pneumonia", "reference": {"kind": "document_mentions", "focus": "Pneumonia"}},
+  {"case_id": "BENCH-020", "query": "Find documents mentioning Cold", "reference": {"kind": "document_mentions", "focus": "Cold"}}
+]

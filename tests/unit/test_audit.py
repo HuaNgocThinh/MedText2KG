@@ -67,6 +67,18 @@ def test_audit_logger_append_and_query(temp_audit_logger: AuditLogger):
     assert human_records[0].action == "MANUAL_APPROVED"
 
 
+def test_corrupt_audit_record_does_not_expose_payload(temp_audit_logger, caplog):
+    event = temp_audit_logger.log(document_id="doc-safe", action="INGEST_APPROVED")
+    secret = "SYNTHETIC_PATIENT_IDENTIFIER_88421"
+    with temp_audit_logger.log_path.open("a", encoding="utf-8") as stream:
+        stream.write(f'{{"sensitive_note": "{secret}"}}\n')
+    records = temp_audit_logger.get_records()
+    assert [record.audit_id for record in records] == [event.audit_id]
+    assert "Corrupt audit record skipped" in caplog.text
+    assert secret not in caplog.text
+    assert "sensitive_note" not in caplog.text
+
+
 def test_audit_logger_clear(temp_audit_logger: AuditLogger):
     temp_audit_logger.log(document_id="doc-x", action="INGEST_APPROVED")
     assert len(temp_audit_logger.get_records()) == 1

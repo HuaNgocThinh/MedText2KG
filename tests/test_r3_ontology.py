@@ -27,7 +27,6 @@ from medtext2kg.validation.ontology_validator import (
 )
 
 CONFIG_PATH = Path("configs/ontology/r3_ontology_v1.yaml")
-DOC_PATH = Path("docs/r3/ontology_v1.md")
 
 
 def entity(entity_id, entity_type):
@@ -266,9 +265,9 @@ def test_backward_compatibility_metadata_is_explicit(r3_ontology):
     assert compatibility.r2_relation_types_preserved is True
 
 
-def test_docs_config_and_code_identities_match(r3_ontology):
-    documentation = DOC_PATH.read_text(encoding="utf-8")
+def test_tracked_config_and_code_identities_match(r3_ontology):
+    config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
     assert r3_ontology.ontology_id == R3_ONTOLOGY_ID
     assert r3_ontology.schema_version == R3_ONTOLOGY_SCHEMA_VERSION
-    assert f"`{R3_ONTOLOGY_ID}`" in documentation
-    assert f"`{R3_ONTOLOGY_SCHEMA_VERSION}`" in documentation
+    assert config["ontology_id"] == R3_ONTOLOGY_ID
+    assert config["schema_version"] == R3_ONTOLOGY_SCHEMA_VERSION

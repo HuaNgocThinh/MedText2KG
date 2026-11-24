@@ -1,6 +1,6 @@
 // @ts-check
 const path = require('path');
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/auth');
 const { switchRole } = require('./helpers/auth');
 const AxeBuilder = (() => {
   try {

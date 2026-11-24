@@ -60,9 +60,7 @@ def test_graph_subgraph_boundary_accepted(client: TestClient):
         mock_session.run.return_value.data.return_value = []
         mock_sink_fn.return_value = mock_sink
 
-        response = client.get(
-            "/api/v1/graph/subgraph?depth=2&limit_nodes=100&limit_edges=100"
-        )
+        response = client.get("/api/v1/graph/subgraph?depth=2&limit_nodes=100&limit_edges=100")
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert data["node_count"] == 0
@@ -207,9 +205,7 @@ def test_graph_subgraph_query_param_contract_enforces_ownership_isolation(
         mock_sink_fn.return_value = mock_sink
 
         # Invoking via query parameter contract rather than path parameter
-        response = client.get(
-            "/api/v1/graph/subgraph?document_id=doc-other-user", headers=headers
-        )
+        response = client.get("/api/v1/graph/subgraph?document_id=doc-other-user", headers=headers)
         assert response.status_code == status.HTTP_403_FORBIDDEN
         data = response.json()
         assert data["detail"]["code"] == "DOCUMENT_ACCESS_DENIED"
