@@ -40,6 +40,14 @@ class OntologyRetriever:
                 f"Embedder model {embedder.model_name!r} does not match configured model "
                 f"{config.embedding_model!r}"
             )
+        configured_revision = config.embedding_revision
+        if configured_revision is not None:
+            actual_revision = getattr(embedder, "revision", None)
+            if actual_revision != configured_revision:
+                raise OntologyRetrievalError(
+                    "Embedder revision does not match configured immutable revision "
+                    f"{configured_revision!r} (received {actual_revision!r})"
+                )
         if entity_index.dimension != relation_index.dimension:
             raise OntologyRetrievalError("entity and relation index dimensions must match")
         self.config = config
@@ -152,14 +160,20 @@ class OntologyRetriever:
             entity_document_count=len(self.entity_index.documents),
             relation_document_count=len(self.relation_index.documents),
             embedding_dimension=self.embedding_dimension,
+            provenance={},
         )
 
-    def save(self, index_dir: str | Path) -> RetrievalIndexMetadata:
+    def save(
+        self,
+        index_dir: str | Path,
+        *,
+        provenance: dict[str, object] | None = None,
+    ) -> RetrievalIndexMetadata:
         directory = Path(index_dir)
         directory.mkdir(parents=True, exist_ok=True)
         self.entity_index.save(directory / "entities.faiss", directory / "entities.json")
         self.relation_index.save(directory / "relations.faiss", directory / "relations.json")
-        metadata = self.index_metadata()
+        metadata = self.index_metadata().model_copy(update={"provenance": provenance or {}})
         (directory / "metadata.json").write_text(
             metadata.model_dump_json(indent=2) + "\n",
             encoding="utf-8",
@@ -184,7 +198,10 @@ class OntologyRetriever:
                 f"Unable to load retrieval metadata from {directory / 'metadata.json'}: {exc}"
             ) from exc
         selected_backend = backend or FaissBackend()
-        selected_embedder = embedder or SentenceTransformerEmbedder(metadata.config.embedding_model)
+        selected_embedder = embedder or SentenceTransformerEmbedder(
+            metadata.config.embedding_model,
+            revision=metadata.config.embedding_revision,
+        )
         entity_index = OntologyVectorIndex.load(
             directory / "entities.faiss",
             directory / "entities.json",

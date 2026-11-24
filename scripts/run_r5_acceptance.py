@@ -54,6 +54,7 @@ from medtext2kg.artifact_contract import (  # noqa: E402
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ACCEPTANCE_VERSION = "r5-acceptance-v1"
+DEFAULT_ARTIFACT_CONTRACT = Path("configs/artifacts/r5_artifact_contract_v1.yaml")
 MIN_NODE_VERSION = (22, 12, 0)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -646,10 +647,14 @@ def build_acceptance_commands(
     repository: Path | None = None,
     include_artifact_tests: bool = False,
     include_e2e: bool = True,
+    artifact_contract: Path = DEFAULT_ARTIFACT_CONTRACT,
 ) -> list[CheckSpec]:
     """Return the deterministic command plan used by a real acceptance run."""
     root = root.resolve()
     cache_root = cache_root.resolve()
+    artifact_contract = Path(artifact_contract)
+    if artifact_contract.is_absolute() or ".." in artifact_contract.parts:
+        raise AcceptanceError("artifact contract must be a source-relative path")
     if artifact_root is not None:
         artifact_root = _resolve_external_artifact_root(artifact_root, source_root=root)
     try:
@@ -772,7 +777,7 @@ def build_acceptance_commands(
                 "python",
                 "scripts/preflight_artifacts.py",
                 "--contract",
-                "configs/artifacts/r5_artifact_contract_v1.yaml",
+                str(artifact_contract),
                 "--root",
                 str(artifact_root or root),
                 "--tier",
@@ -1090,6 +1095,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
             cache_root=cache_root,
             artifact_root=args.artifact_root,
             include_e2e=False,
+            artifact_contract=args.artifact_contract,
         )
         print(
             json.dumps(
@@ -1127,6 +1133,9 @@ def run_acceptance(args: argparse.Namespace) -> int:
     commands: list[CheckSpec] = []
     artifact_root: Path | None = None
     artifact_delivery: dict[str, Any] | None = None
+    artifact_contract = Path(args.artifact_contract)
+    if artifact_contract.is_absolute() or ".." in artifact_contract.parts:
+        raise AcceptanceError("artifact contract must be a source-relative path")
     with tempfile.TemporaryDirectory(
         prefix="medtext2kg-r5-source-", ignore_cleanup_errors=True
     ) as workspace:
@@ -1159,6 +1168,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
             repository=repository,
             include_artifact_tests=True,
             include_e2e=True,
+            artifact_contract=artifact_contract,
         )
         artifact_ready = False
         artifact_block_reason = "artifact preflight did not verify all required artifacts"
@@ -1184,6 +1194,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
                         artifact_delivery = stage_verified_artifacts(
                             source_root,
                             artifact_root,
+                            contract_path=source_root / artifact_contract,
                             tier_id="artifact_backed",
                         )
                     except (AcceptanceError, ArtifactContractError, OSError) as exc:
@@ -1221,9 +1232,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
                 if artifact_delivery is not None:
                     integrity_detail = verify_staged_artifacts(artifact_delivery, phase="post_test")
                 else:
-                    contract = load_artifact_contract(
-                        source_root / "configs/artifacts/r5_artifact_contract_v1.yaml"
-                    )
+                    contract = load_artifact_contract(source_root / artifact_contract)
                     post_test_preflight = preflight_artifacts(
                         contract, root=source_root, tier_id="artifact_backed"
                     )
@@ -1334,6 +1343,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
         "blockers": _blockers(checks),
         "artifact_delivery": artifact_delivery,
         "artifact_root": str(artifact_root) if artifact_root is not None else None,
+        "artifact_contract": str(artifact_contract),
         "sealed_evaluation": {"authorized": False, "accessed": False},
         "cleanup": {
             "temporary_source_removed": workspace_path_for_cleanup is not None
@@ -1363,6 +1373,12 @@ def build_parser() -> argparse.ArgumentParser:
             "Explicit external root containing contract-declared artifact files. It must be "
             "outside the repository and verified before private snapshot staging."
         ),
+    )
+    parser.add_argument(
+        "--artifact-contract",
+        type=Path,
+        default=DEFAULT_ARTIFACT_CONTRACT,
+        help="Source-relative artifact contract to use for this acceptance run",
     )
     parser.add_argument("--dry-run", action="store_true")
     return parser

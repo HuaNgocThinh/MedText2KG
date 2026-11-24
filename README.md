@@ -254,11 +254,14 @@ uv run python scripts/run_r5_acceptance.py \
 The command never authorizes or opens the sealed evaluation split and records
 `test_split_accessed: false` in both JSON and Markdown reports under
 `artifacts/r5-acceptance/`. An artifact-backed preflight that still has
-owner-required metadata (currently the ontology index's immutable model
-revision and approved restore source) is reported as
+owner-required metadata in the historical v1 contract (the ontology index's
+immutable model revision and approved restore source) is reported as
 `R5_BLOCKED_BY_ARTIFACT_PROVENANCE`; it is not silently waived. The frontend
 lockfile currently requires Node `>=22.12.0` through its Playwright dependency.
-Use `--dry-run` to inspect the command plan without starting services.
+Use `--artifact-contract configs/artifacts/r5_artifact_contract_v2.yaml` with an
+explicit, externally verified `--artifact-root` to select the pinned v2 index;
+the default remains the historical v1 contract. Use `--dry-run` to inspect the
+command plan without starting services.
 
 ## Teacher configuration
 
@@ -721,6 +724,13 @@ uv run --extra retrieval python scripts/build_ontology_index.py \
 This creates `entities.faiss`, `relations.faiss`, their JSON document metadata,
 and `metadata.json`. The generated directory is covered by the existing
 `/data/processed/**` Git ignore rule.
+
+The versioned R5 v2 build uses `configs/ontology_retrieval_v2.yaml`, pins the
+embedding snapshot in that file, and writes model, tokenizer, dependency,
+ontology/config, builder, and restore-source provenance into its metadata. It
+is stored separately at `data/processed/ontology_index_v2`; the historical v1
+index and its R3 results remain unchanged. The Student model remains
+`Qwen/Qwen3-1.7B`.
 
 Run a retrieval smoke test:
 
