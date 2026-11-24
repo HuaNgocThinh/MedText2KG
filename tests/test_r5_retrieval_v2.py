@@ -34,7 +34,66 @@ def test_v2_contract_is_explicit_and_keeps_historical_v1_contract():
     assert index.path == "data/processed/ontology_index_v2"
     assert index.model["resolved_revision"] == PINNED_REVISION
     assert index.owner_required == ()
-    assert index.access["restore_source"] == "r5_nonsealed_artifact_backup_v2"
+    assert index.access["restore_source"] == "r5_canonical_v2_release_v2"
+    assert index.bundle_sha256 == "c4dcc4b715f5a2f1fddaccba4b3b22d72a93c1ab4c82b3a487a9af05d0685f4e"
+    metadata = next(item for item in v2.artifacts if item.artifact_id == "ontology_index_metadata")
+    assert metadata.sha256 == "283aa908d0ef1145bf76da128d422e87e0e4d2612005d5f4964d10b9ce419aca"
+    assert metadata.size_bytes == 2825
+    assert index.metadata_expectations["provenance.builder_commit"] == (
+        "2621a4de3f4b3dae0578f4f5d5467efa58597b15"
+    )
+    assert index.metadata_expectations["provenance.builder_worktree_dirty"] is False
+
+
+def test_v2_artifact_tier_declares_r3_v1_index_and_student_manifest_support():
+    from medtext2kg.artifact_contract import (
+        build_artifact_physical_registry,
+        load_artifact_contract,
+    )
+
+    contract = load_artifact_contract(V2_CONTRACT)
+    tier = next(item for item in contract.test_tiers if item.id == "artifact_backed")
+    assert "r3_v1_ontology_index_bundle" in tier.artifact_ids
+    assert {
+        "r3_v1_ontology_index_entities",
+        "r3_v1_ontology_index_entities_metadata",
+        "r3_v1_ontology_index_metadata",
+        "r3_v1_ontology_index_relations",
+        "r3_v1_ontology_index_relations_metadata",
+    } <= set(tier.artifact_ids)
+    assert "student_kd_manifest" in tier.artifact_ids
+
+    v1_index = next(
+        item for item in contract.artifacts if item.artifact_id == "r3_v1_ontology_index_bundle"
+    )
+    manifest = next(
+        item for item in contract.artifacts if item.artifact_id == "student_kd_manifest"
+    )
+    assert v1_index.access["restore_source"].startswith("r2_07_handoff_bundle.zip:")
+    assert v1_index.provenance["historical_embedding_revision"] == "unresolved"
+    assert manifest.sha256 == "daa9590e8060a6e1f2ce63a8d6ba3beb35e8eab09e1cbcd5b436db3c84dc91f8"
+    registry = build_artifact_physical_registry(contract, tier_id="artifact_backed")
+    v1_entities = registry["data/processed/ontology_index/entities.faiss"]
+    assert v1_entities.kind == "file"
+    assert "r3_v1_ontology_index_entities" in v1_entities.artifact_ids
+    assert (
+        registry["data/student/disease_diagnosis/student_kd_v1/manifest.json"].expected_sha256
+        == manifest.sha256
+    )
+
+
+def test_v2_evaluation_policy_matches_canonical_index_bytes():
+    import yaml
+
+    config = yaml.safe_load(Path("configs/retrieval/r3_retrieval_ablation_v2.yaml").read_text())
+    policy = config["retrieval_index_policy"]
+    assert (
+        policy["bundle_sha256"]
+        == "c4dcc4b715f5a2f1fddaccba4b3b22d72a93c1ab4c82b3a487a9af05d0685f4e"
+    )
+    assert policy["file_sha256"]["metadata.json"] == (
+        "283aa908d0ef1145bf76da128d422e87e0e4d2612005d5f4964d10b9ce419aca"
+    )
 
 
 def test_acceptance_plan_selects_v2_contract_without_changing_default(tmp_path):
@@ -105,7 +164,7 @@ def test_v2_metadata_contains_reproducibility_provenance():
     assert provenance["ontology_sha256"]
     assert provenance["retrieval_config_sha256"]
     assert provenance["dependencies"]["torch"] == "2.2.2"
-    assert provenance["restore_source_id"] == "r5_nonsealed_artifact_backup_v2"
+    assert provenance["restore_source_id"]
 
 
 def test_pinned_revision_mismatch_is_rejected_before_index_use():

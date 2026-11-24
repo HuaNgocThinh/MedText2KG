@@ -29,6 +29,13 @@ test_tiers:
       - ontology_index_relations
       - ontology_index_relations_metadata
       - student_kd_train
+      - r3_v1_ontology_index_bundle
+      - r3_v1_ontology_index_entities
+      - r3_v1_ontology_index_entities_metadata
+      - r3_v1_ontology_index_metadata
+      - r3_v1_ontology_index_relations
+      - r3_v1_ontology_index_relations_metadata
+      - student_kd_manifest
   - id: sealed_final_evaluation
     description: Explicitly authorized held-out evaluation only.
     requires_preflight: true
@@ -197,7 +204,7 @@ artifacts:
     kind: index_bundle
     required: true
     verification_status: verified
-    bundle_sha256: 8f8b44671884a7e71bfaad5f9fbc93e9219885152376e1d8c8c0b28ebc64c341
+    bundle_sha256: c4dcc4b715f5a2f1fddaccba4b3b22d72a93c1ab4c82b3a487a9af05d0685f4e
     files: [entities.faiss, entities.json, metadata.json, relations.faiss, relations.json]
     generator: scripts/build_ontology_index.py
     config: configs/retrieval/r3_retrieval_ablation_v2.yaml
@@ -209,12 +216,16 @@ artifacts:
       provenance.embedding_model.tokenizer_revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
       provenance.ontology_sha256: 53c07b6aa1f616a9766b3da6c9333e4fd11637af9cbc56380f6910e7fb9d4e65
       provenance.retrieval_config_sha256: 1df54335e905838cfcd37d8dd3c550222f10be2ad6d99826b468e5f443994ebb
-      provenance.restore_source_id: r5_nonsealed_artifact_backup_v2
+      # evaluation_config_sha256 is intentionally not asserted: binding the
+      # config hash into metadata would create a circular metadata/config hash.
+      provenance.builder_commit: 2621a4de3f4b3dae0578f4f5d5467efa58597b15
+      provenance.builder_worktree_dirty: false
+      provenance.restore_source_id: r5_clean_commit_2621a4d
       entity_document_count: 4
       relation_document_count: 4
     access:
       mutate_index: false
-      restore_source: r5_nonsealed_artifact_backup_v2
+      restore_source: r5_canonical_v2_release_v2
     model:
       name: sentence-transformers/all-MiniLM-L6-v2
       dimension: 384
@@ -253,8 +264,8 @@ artifacts:
     kind: generated_index_metadata
     required: true
     verification_status: verified
-    sha256: 76d8067d058968d66d708873ca3d70f2184d0847c4bae1933cc239382f9cb27e
-    size_bytes: 2732
+    sha256: 283aa908d0ef1145bf76da128d422e87e0e4d2612005d5f4964d10b9ce419aca
+    size_bytes: 2825
     record_format: none
     generator: scripts/build_ontology_index.py
     config: configs/retrieval/r3_retrieval_ablation_v2.yaml
@@ -302,6 +313,131 @@ artifacts:
       source_split: train
       test_access: forbidden
     unknown_fields: [ordered_sample_digest, resolved_model_revision, license]
+
+  # R3 artifact tests still exercise the frozen R3-05/R2-08 identities.  These
+  # are explicit auxiliary inputs for the v2 acceptance tier; they are not the
+  # versioned v2 retrieval index and must never be inferred from the source
+  # worktree.  The handoff archive proves the bytes, but its historical
+  # embedding revision is intentionally not asserted here because that
+  # provenance was not recoverable.
+  - artifact_id: r3_v1_ontology_index_bundle
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index
+    kind: index_bundle
+    required: true
+    verification_status: verified
+    bundle_sha256: cb48203601790b8d5a9541d741c5ae54b37db8b03f5414e6c2b465ad37f14dfe
+    files: [entities.faiss, entities.json, metadata.json, relations.faiss, relations.json]
+    generator: scripts/build_ontology_index.py
+    config: configs/ontology_retrieval.yaml
+    metadata_expectations:
+      embedding_dimension: 384
+      config.embedding_model: sentence-transformers/all-MiniLM-L6-v2
+      entity_document_count: 4
+      relation_document_count: 4
+    provenance:
+      historical_embedding_revision: unresolved
+      source_archive: r2_07_handoff_bundle.zip
+      source_path: r2_07_handoff/ontology_index
+    access:
+      mutate_index: false
+      restore_source: r2_07_handoff_bundle.zip:r2_07_handoff/ontology_index
+    unknown_fields: [license]
+
+  - artifact_id: r3_v1_ontology_index_entities
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index/entities.faiss
+    kind: generated_index_file
+    required: true
+    verification_status: verified
+    sha256: 5854b3630b34d4cb36e5df56f3175ab479c2d9b90ed07ce3c61a3414778169fb
+    size_bytes: 6189
+    record_format: none
+    generator: scripts/build_ontology_index.py
+    config: configs/ontology_retrieval.yaml
+    access:
+      restore_source: r2_07_handoff_bundle.zip:r2_07_handoff/ontology_index/entities.faiss
+    unknown_fields: [license]
+
+  - artifact_id: r3_v1_ontology_index_entities_metadata
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index/entities.json
+    kind: generated_index_metadata
+    required: true
+    verification_status: verified
+    sha256: 52c3fb96a4fbb287c61e1d007bb79de3d19269396aef3bd95ffa2d266c26c244
+    size_bytes: 1327
+    record_format: none
+    generator: scripts/build_ontology_index.py
+    config: configs/ontology_retrieval.yaml
+    access:
+      restore_source: r2_07_handoff_bundle.zip:r2_07_handoff/ontology_index/entities.json
+    unknown_fields: [license]
+
+  - artifact_id: r3_v1_ontology_index_metadata
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index/metadata.json
+    kind: generated_index_metadata
+    required: true
+    verification_status: verified
+    sha256: 5451a5e739672755127e940274fd4d16591d0b87aa63dd2a97be473b7b3ead59
+    size_bytes: 1470
+    record_format: none
+    generator: scripts/build_ontology_index.py
+    config: configs/ontology_retrieval.yaml
+    access:
+      restore_source: r2_07_handoff_bundle.zip:r2_07_handoff/ontology_index/metadata.json
+    unknown_fields: [license]
+
+  - artifact_id: r3_v1_ontology_index_relations
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index/relations.faiss
+    kind: generated_index_file
+    required: true
+    verification_status: verified
+    sha256: cdd2b8e67aadd9f0586f4024a9f44b336718e4ccb9c9235aa2767909ce10b073
+    size_bytes: 6189
+    record_format: none
+    generator: scripts/build_ontology_index.py
+    config: configs/ontology_retrieval.yaml
+    access:
+      restore_source: r2_07_handoff_bundle.zip:r2_07_handoff/relations.faiss
+    unknown_fields: [license]
+
+  - artifact_id: r3_v1_ontology_index_relations_metadata
+    version: r3_retrieval_ablation_v1
+    path: data/processed/ontology_index/relations.json
+    kind: generated_index_metadata
+    required: true
+    verification_status: verified
+    sha256: 7ac0482da03f0d7594d3cf23b39805c40b86ffddf4ad002a76acdcdd7282b550
+    size_bytes: 1411
+    record_format: none
+    generator: scripts/build_ontology_index.py
+    config: configs/ontology_retrieval.yaml
+    access:
+      restore_source: r2_07_handoff_bundle.zip:r2_07_handoff/relations.json
+    unknown_fields: [license]
+
+  - artifact_id: student_kd_manifest
+    version: student_kd_v1
+    path: data/student/disease_diagnosis/student_kd_v1/manifest.json
+    kind: generated_artifact_manifest
+    required: true
+    verification_status: verified
+    sha256: daa9590e8060a6e1f2ce63a8d6ba3beb35e8eab09e1cbcd5b436db3c84dc91f8
+    size_bytes: 2332
+    record_format: none
+    generator: scripts/prepare_student_kd_dataset.py
+    config: configs/experiments/student_kd_qwen3_1_7b_v1.yaml
+    access:
+      source_split: train
+      restore_source: r2_07_handoff_bundle.zip:r2_07_handoff/kd_dataset/manifest.json
+      test_access: forbidden
+    provenance:
+      source_archive: r2_07_handoff_bundle.zip
+      source_path: r2_07_handoff/kd_dataset/manifest.json
+    unknown_fields: [license]
 
   - artifact_id: r3_ontology_document
     version: r3_ontology_v1

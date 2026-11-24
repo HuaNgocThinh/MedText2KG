@@ -31,11 +31,11 @@ grouping_dimensions: [difficulty, shift, source_dataset, split, condition]
 
 retrieval_index_policy:
   directory: data/processed/ontology_index_v2
-  bundle_sha256: 8f8b44671884a7e71bfaad5f9fbc93e9219885152376e1d8c8c0b28ebc64c341
+  bundle_sha256: c4dcc4b715f5a2f1fddaccba4b3b22d72a93c1ab4c82b3a487a9af05d0685f4e
   file_sha256:
     entities.faiss: 5854b3630b34d4cb36e5df56f3175ab479c2d9b90ed07ce3c61a3414778169fb
     entities.json: 52c3fb96a4fbb287c61e1d007bb79de3d19269396aef3bd95ffa2d266c26c244
-    metadata.json: 76d8067d058968d66d708873ca3d70f2184d0847c4bae1933cc239382f9cb27e
+    metadata.json: 283aa908d0ef1145bf76da128d422e87e0e4d2612005d5f4964d10b9ce419aca
     relations.faiss: cdd2b8e67aadd9f0586f4024a9f44b336718e4ccb9c9235aa2767909ce10b073
     relations.json: 7ac0482da03f0d7594d3cf23b39805c40b86ffddf4ad002a76acdcdd7282b550
   embedding_model: sentence-transformers/all-MiniLM-L6-v2
