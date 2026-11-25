@@ -1,0 +1,368 @@
+{
+  "contract_id": "r5_05_gold_validation_contract_v1",
+  "contract_version": "1.0.0",
+  "dataset_id": "synthetic_gold_r5_05_03",
+  "dataset_version": "1.0.0",
+  "split": "validation",
+  "eligibility": "ELIGIBLE_VALIDATION",
+  "duplicate_relation_policy": "reject",
+  "span_overlap_policy": "reject",
+  "gold_provenance": {
+    "annotation_id": "prov-dataset",
+    "source_type": "independently_adjudicated",
+    "independence": "independent",
+    "annotator_id": "annotator-synthetic",
+    "annotator_role": "clinical_annotator",
+    "guideline_version": "r5_05_03_annotation_guideline_v1",
+    "review_status": "approved",
+    "reviewer_id": "reviewer-synthetic",
+    "adjudication_decision": "accept"
+  },
+  "records": [
+    {
+      "sample_id": "synthetic-001",
+      "source_document_id": "doc-synthetic-001",
+      "eligibility": "ELIGIBLE_VALIDATION",
+      "annotation_status": "adjudicated",
+      "gold_provenance": {
+        "annotation_id": "prov-record-001",
+        "source_type": "independently_adjudicated",
+        "independence": "independent",
+        "annotator_id": "annotator-synthetic",
+        "annotator_role": "clinical_annotator",
+        "guideline_version": "r5_05_03_annotation_guideline_v1",
+        "review_status": "approved",
+        "reviewer_id": "reviewer-synthetic",
+        "adjudication_decision": "accept"
+      },
+      "source_document": {
+        "document_id": "doc-synthetic-001",
+        "source_text": "Patient has fever.",
+        "text_encoding": "unicode_code_points",
+        "sentences": [
+          {
+            "sentence_id": "s1",
+            "span": {"start": 0, "end": 18},
+            "text": "Patient has fever."
+          }
+        ]
+      },
+      "entities": [
+        {
+          "annotation_id": "e-patient-001",
+          "source_document_id": "doc-synthetic-001",
+          "sentence_id": "s1",
+          "entity_type": "Patient",
+          "mention": "Patient",
+          "span": {"start": 0, "end": 7},
+          "canonical_name": "Patient",
+          "concept_mapping": {"status": "no_mapping"},
+          "annotation_status": "adjudicated",
+          "review_status": "approved",
+          "evidence_ids": ["ev-patient-001"],
+          "provenance": {
+            "annotation_id": "prov-e-patient-001",
+            "source_type": "independently_adjudicated",
+            "independence": "independent",
+            "annotator_id": "annotator-synthetic",
+            "guideline_version": "r5_05_03_annotation_guideline_v1",
+            "review_status": "approved",
+            "reviewer_id": "reviewer-synthetic",
+            "adjudication_decision": "accept"
+          }
+        },
+        {
+          "annotation_id": "e-fever-001",
+          "source_document_id": "doc-synthetic-001",
+          "sentence_id": "s1",
+          "entity_type": "Symptom",
+          "mention": "fever",
+          "span": {"start": 12, "end": 17},
+          "canonical_name": "Fever",
+          "concept_mapping": {
+            "status": "mapped",
+            "concept_id": "SYN:C001",
+            "ontology_id": "synthetic_ontology",
+            "ontology_version": "1.0",
+            "provenance": {
+              "annotation_id": "prov-map-fever-001",
+              "source_type": "independently_adjudicated",
+              "independence": "independent",
+              "annotator_id": "annotator-synthetic",
+              "guideline_version": "r5_05_03_annotation_guideline_v1",
+              "review_status": "approved",
+              "reviewer_id": "reviewer-synthetic",
+              "adjudication_decision": "accept"
+            }
+          },
+          "context": {
+            "assertion": "positive",
+            "negation": "affirmed",
+            "certainty": "certain",
+            "temporality": "current",
+            "experiencer": "patient"
+          },
+          "annotation_status": "adjudicated",
+          "review_status": "approved",
+          "evidence_ids": ["ev-fever-entity-001"],
+          "provenance": {
+            "annotation_id": "prov-e-fever-001",
+            "source_type": "independently_adjudicated",
+            "independence": "independent",
+            "annotator_id": "annotator-synthetic",
+            "guideline_version": "r5_05_03_annotation_guideline_v1",
+            "review_status": "approved",
+            "reviewer_id": "reviewer-synthetic",
+            "adjudication_decision": "accept"
+          }
+        }
+      ],
+      "relations": [
+        {
+          "annotation_id": "r-fever-001",
+          "source_document_id": "doc-synthetic-001",
+          "source_entity_id": "e-patient-001",
+          "target_entity_id": "e-fever-001",
+          "relation_type": "HAS_SYMPTOM",
+          "context": {
+            "assertion": "positive",
+            "negation": "affirmed",
+            "certainty": "certain",
+            "temporality": "current",
+            "experiencer": "patient"
+          },
+          "annotation_status": "adjudicated",
+          "review_status": "approved",
+          "evidence_ids": ["ev-fever-001"],
+          "provenance": {
+            "annotation_id": "prov-r-fever-001",
+            "source_type": "independently_adjudicated",
+            "independence": "independent",
+            "annotator_id": "annotator-synthetic",
+            "guideline_version": "r5_05_03_annotation_guideline_v1",
+            "review_status": "approved",
+            "reviewer_id": "reviewer-synthetic",
+            "adjudication_decision": "accept"
+          }
+        }
+      ],
+      "evidence": [
+        {
+          "evidence_id": "ev-patient-001",
+          "source_document_id": "doc-synthetic-001",
+          "sentence_id": "s1",
+          "span": {"start": 0, "end": 7},
+          "evidence_text": "Patient",
+          "entity_annotation_id": "e-patient-001",
+          "annotation_status": "adjudicated",
+          "review_status": "approved",
+          "provenance": {
+            "annotation_id": "prov-ev-patient-001",
+            "source_type": "independently_adjudicated",
+            "independence": "independent",
+            "annotator_id": "annotator-synthetic",
+            "guideline_version": "r5_05_03_annotation_guideline_v1",
+            "review_status": "approved",
+            "reviewer_id": "reviewer-synthetic",
+            "adjudication_decision": "accept"
+          }
+        },
+        {
+          "evidence_id": "ev-fever-entity-001",
+          "source_document_id": "doc-synthetic-001",
+          "sentence_id": "s1",
+          "span": {"start": 12, "end": 17},
+          "evidence_text": "fever",
+          "entity_annotation_id": "e-fever-001",
+          "annotation_status": "adjudicated",
+          "review_status": "approved",
+          "provenance": {
+            "annotation_id": "prov-ev-fever-entity-001",
+            "source_type": "independently_adjudicated",
+            "independence": "independent",
+            "annotator_id": "annotator-synthetic",
+            "guideline_version": "r5_05_03_annotation_guideline_v1",
+            "review_status": "approved",
+            "reviewer_id": "reviewer-synthetic",
+            "adjudication_decision": "accept"
+          }
+        },
+        {
+          "evidence_id": "ev-fever-001",
+          "source_document_id": "doc-synthetic-001",
+          "sentence_id": "s1",
+          "span": {"start": 0, "end": 18},
+          "evidence_text": "Patient has fever.",
+          "relation_annotation_id": "r-fever-001",
+          "annotation_status": "adjudicated",
+          "review_status": "approved",
+          "provenance": {
+            "annotation_id": "prov-ev-fever-001",
+            "source_type": "independently_adjudicated",
+            "independence": "independent",
+            "annotator_id": "annotator-synthetic",
+            "guideline_version": "r5_05_03_annotation_guideline_v1",
+            "review_status": "approved",
+            "reviewer_id": "reviewer-synthetic",
+            "adjudication_decision": "accept"
+          }
+        }
+      ]
+    },
+    {
+      "sample_id": "synthetic-002",
+      "source_document_id": "doc-synthetic-002",
+      "eligibility": "ELIGIBLE_VALIDATION",
+      "annotation_status": "adjudicated",
+      "gold_provenance": {
+        "annotation_id": "prov-record-002",
+        "source_type": "independently_adjudicated",
+        "independence": "independent",
+        "annotator_id": "annotator-synthetic",
+        "guideline_version": "r5_05_03_annotation_guideline_v1",
+        "review_status": "approved",
+        "reviewer_id": "reviewer-synthetic",
+        "adjudication_decision": "accept"
+      },
+      "source_document": {
+        "document_id": "doc-synthetic-002",
+        "source_text": "Amlodipine treats hypertension.",
+        "text_encoding": "unicode_code_points",
+        "sentences": [
+          {
+            "sentence_id": "s1",
+            "span": {"start": 0, "end": 31},
+            "text": "Amlodipine treats hypertension."
+          }
+        ]
+      },
+      "entities": [
+        {
+          "annotation_id": "e-amlodipine-002",
+          "source_document_id": "doc-synthetic-002",
+          "sentence_id": "s1",
+          "entity_type": "Drug",
+          "mention": "Amlodipine",
+          "span": {"start": 0, "end": 10},
+          "canonical_name": "Amlodipine",
+          "concept_mapping": {
+            "status": "mapped",
+            "concept_id": "SYN:C002",
+            "ontology_id": "synthetic_ontology",
+            "ontology_version": "1.0",
+            "provenance": {
+              "annotation_id": "prov-map-drug-002",
+              "source_type": "independently_adjudicated",
+              "independence": "independent",
+              "annotator_id": "annotator-synthetic",
+              "guideline_version": "r5_05_03_annotation_guideline_v1",
+              "review_status": "approved",
+              "reviewer_id": "reviewer-synthetic",
+              "adjudication_decision": "accept"
+            }
+          },
+          "annotation_status": "adjudicated",
+          "review_status": "approved",
+          "provenance": {
+            "annotation_id": "prov-e-drug-002",
+            "source_type": "independently_adjudicated",
+            "independence": "independent",
+            "annotator_id": "annotator-synthetic",
+            "guideline_version": "r5_05_03_annotation_guideline_v1",
+            "review_status": "approved",
+            "reviewer_id": "reviewer-synthetic",
+            "adjudication_decision": "accept"
+          }
+        },
+        {
+          "annotation_id": "e-hypertension-002",
+          "source_document_id": "doc-synthetic-002",
+          "sentence_id": "s1",
+          "entity_type": "Disease",
+          "mention": "hypertension",
+          "span": {"start": 18, "end": 30},
+          "canonical_name": "Hypertension",
+          "concept_mapping": {
+            "status": "mapped",
+            "concept_id": "SYN:C003",
+            "ontology_id": "synthetic_ontology",
+            "ontology_version": "1.0",
+            "provenance": {
+              "annotation_id": "prov-map-disease-002",
+              "source_type": "independently_adjudicated",
+              "independence": "independent",
+              "annotator_id": "annotator-synthetic",
+              "guideline_version": "r5_05_03_annotation_guideline_v1",
+              "review_status": "approved",
+              "reviewer_id": "reviewer-synthetic",
+              "adjudication_decision": "accept"
+            }
+          },
+          "annotation_status": "adjudicated",
+          "review_status": "approved",
+          "provenance": {
+            "annotation_id": "prov-e-disease-002",
+            "source_type": "independently_adjudicated",
+            "independence": "independent",
+            "annotator_id": "annotator-synthetic",
+            "guideline_version": "r5_05_03_annotation_guideline_v1",
+            "review_status": "approved",
+            "reviewer_id": "reviewer-synthetic",
+            "adjudication_decision": "accept"
+          }
+        }
+      ],
+      "relations": [
+        {
+          "annotation_id": "r-treats-002",
+          "source_document_id": "doc-synthetic-002",
+          "source_entity_id": "e-amlodipine-002",
+          "target_entity_id": "e-hypertension-002",
+          "relation_type": "TREATS",
+          "context": {
+            "assertion": "positive",
+            "negation": "affirmed",
+            "certainty": "certain",
+            "temporality": "current",
+            "experiencer": "other"
+          },
+          "annotation_status": "adjudicated",
+          "review_status": "approved",
+          "evidence_ids": ["ev-treats-002"],
+          "provenance": {
+            "annotation_id": "prov-r-treats-002",
+            "source_type": "independently_adjudicated",
+            "independence": "independent",
+            "annotator_id": "annotator-synthetic",
+            "guideline_version": "r5_05_03_annotation_guideline_v1",
+            "review_status": "approved",
+            "reviewer_id": "reviewer-synthetic",
+            "adjudication_decision": "accept"
+          }
+        }
+      ],
+      "evidence": [
+        {
+          "evidence_id": "ev-treats-002",
+          "source_document_id": "doc-synthetic-002",
+          "sentence_id": "s1",
+          "span": {"start": 0, "end": 31},
+          "evidence_text": "Amlodipine treats hypertension.",
+          "relation_annotation_id": "r-treats-002",
+          "annotation_status": "adjudicated",
+          "review_status": "approved",
+          "provenance": {
+            "annotation_id": "prov-ev-treats-002",
+            "source_type": "independently_adjudicated",
+            "independence": "independent",
+            "annotator_id": "annotator-synthetic",
+            "guideline_version": "r5_05_03_annotation_guideline_v1",
+            "review_status": "approved",
+            "reviewer_id": "reviewer-synthetic",
+            "adjudication_decision": "accept"
+          }
+        }
+      ]
+    }
+  ]
+}

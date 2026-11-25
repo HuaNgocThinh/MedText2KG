@@ -1,0 +1,21 @@
+{
+  "fixture_kind": "synthetic_mutation_catalog",
+  "base_fixture": "r5_05_03_valid_gold.json",
+  "cases": [
+    "invalid_field_type",
+    "missing_required_identity",
+    "duplicate_sample_id",
+    "duplicate_annotation_id",
+    "invalid_entity_offset",
+    "mismatched_source_text_span",
+    "invalid_sentence_reference",
+    "invalid_relation_endpoint",
+    "invalid_relation_type",
+    "invalid_domain_range",
+    "invalid_concept_id",
+    "invalid_evidence_offset",
+    "wrong_source_document",
+    "contradictory_annotation_status",
+    "unapproved_final_gold"
+  ]
+}
