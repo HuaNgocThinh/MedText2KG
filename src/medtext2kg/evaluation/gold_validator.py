@@ -85,6 +85,8 @@ SCHEMA_VALIDATION_ERROR = "SCHEMA_VALIDATION_ERROR"
 UNSUPPORTED_CONTRACT_ID = "UNSUPPORTED_CONTRACT_ID"
 UNSUPPORTED_CONTRACT_VERSION = "UNSUPPORTED_CONTRACT_VERSION"
 DUPLICATE_SAMPLE_ID = "DUPLICATE_SAMPLE_ID"
+RECORD_NOT_IN_DATASET = "RECORD_NOT_IN_DATASET"
+RECORD_ARGUMENT_MISMATCH = "RECORD_ARGUMENT_MISMATCH"
 INCONSISTENT_DATASET_IDENTITY = "INCONSISTENT_DATASET_IDENTITY"
 INCONSISTENT_RECORD_ELIGIBILITY = "INCONSISTENT_RECORD_ELIGIBILITY"
 TRAINING_DATA_NOT_GOLD = "TRAINING_DATA_NOT_GOLD"
@@ -228,18 +230,77 @@ class GoldDatasetValidator:
         *,
         dataset: GoldDataset | None = None,
     ) -> GoldValidationResult:
-        """Validate one record using a synthetic envelope when no dataset is supplied."""
+        """Validate ``record`` without discarding a supplied dataset context.
 
-        envelope = dataset or GoldDataset(
-            contract_id=GOLD_CONTRACT_ID,
-            contract_version=GOLD_CONTRACT_VERSION,
-            dataset_id="standalone_gold",
-            dataset_version="1.0.0",
-            split="validation",
-            eligibility=record.eligibility or "INSUFFICIENT_EVIDENCE",
-            records=[record],
+        A dataset context is meaningful only when the requested sample belongs to
+        that dataset.  The matching record is replaced in a deep copy before
+        validation, so lineage, duplicate policies, source identity and dataset
+        eligibility are checked against the complete context without mutating
+        either caller-owned model.  A missing sample fails closed.  If the same
+        sample ID exists with different content, the supplied record is still
+        validated and a mismatch diagnostic is added.
+        """
+
+        if dataset is None:
+            envelope = GoldDataset(
+                contract_id=GOLD_CONTRACT_ID,
+                contract_version=GOLD_CONTRACT_VERSION,
+                dataset_id="standalone_gold",
+                dataset_version="1.0.0",
+                split="validation",
+                eligibility=record.eligibility or "INSUFFICIENT_EVIDENCE",
+                records=[record.model_copy(deep=True)],
+            )
+            return self.validate(envelope)
+
+        matching_indices = [
+            index
+            for index, candidate in enumerate(dataset.records)
+            if candidate.sample_id == record.sample_id
+        ]
+        if not matching_indices:
+            return GoldValidationResult.from_diagnostics(
+                [
+                    GoldValidationError(
+                        code=RECORD_NOT_IN_DATASET,
+                        message="record.sample_id is not present in the supplied dataset.",
+                        location="records",
+                        sample_id=record.sample_id,
+                        field="sample_id",
+                        details={"dataset_id": dataset.dataset_id},
+                    )
+                ]
+            )
+
+        requested_dump = record.model_dump(mode="json")
+        has_content_mismatch = any(
+            candidate.model_dump(mode="json") != requested_dump
+            for candidate in (dataset.records[index] for index in matching_indices)
         )
-        return self.validate(envelope)
+        records = [candidate.model_copy(deep=True) for candidate in dataset.records]
+        for index in matching_indices:
+            records[index] = record.model_copy(deep=True)
+        context_dataset = dataset.model_copy(update={"records": records}, deep=True)
+        result = self.validate(context_dataset)
+
+        if not has_content_mismatch:
+            return result
+
+        mismatch = GoldValidationError(
+            code=RECORD_ARGUMENT_MISMATCH,
+            message=(
+                "record content differs from the record with the same sample_id "
+                "in the supplied dataset."
+            ),
+            location="records",
+            sample_id=record.sample_id,
+            field="sample_id",
+            details={
+                "dataset_id": dataset.dataset_id,
+                "matching_record_indices": matching_indices,
+            },
+        )
+        return GoldValidationResult.from_diagnostics([mismatch, *result.errors, *result.warnings])
 
     def _validate_dataset_identity(
         self,
@@ -706,6 +767,7 @@ class GoldDatasetValidator:
                 source_document_id=record.source_document_id,
                 annotation_id=entity.annotation_id,
                 entity_id=entity.annotation_id,
+                final_gold=dataset.eligibility == "ELIGIBLE_VALIDATION",
             )
         if entity.context is not None:
             self._validate_context(entity.context, diagnostics, f"{location}.context", context)
@@ -985,6 +1047,7 @@ class GoldDatasetValidator:
         source_document_id: str | None = None,
         annotation_id: str,
         entity_id: str | None = None,
+        final_gold: bool = False,
     ) -> None:
         if mapping.provenance is not None:
             self._validate_provenance(
@@ -1041,6 +1104,63 @@ class GoldDatasetValidator:
                 diagnostics,
                 MISSING_ANNOTATION_PROVENANCE,
                 "mapped concept annotations require provenance.",
+                location=f"{location}.provenance",
+                sample_id=sample_id,
+                source_document_id=source_document_id,
+                annotation_id=annotation_id,
+                entity_id=entity_id,
+            )
+        if (
+            mapping.status in {"mapped", "adjudicated"}
+            and mapping.provenance is not None
+            and mapping.provenance.review_status not in {"approved", "adjudicated"}
+        ):
+            self._error(
+                diagnostics,
+                INVALID_ADJUDICATION,
+                (
+                    "mapped or adjudicated concept mappings require approved or "
+                    "adjudicated provenance."
+                ),
+                location=f"{location}.provenance",
+                sample_id=sample_id,
+                source_document_id=source_document_id,
+                annotation_id=annotation_id,
+                entity_id=entity_id,
+            )
+        if (
+            final_gold
+            and mapping.status in {"mapped", "adjudicated"}
+            and (
+                mapping.provenance is None
+                or mapping.provenance.review_status not in {"approved", "adjudicated"}
+                or mapping.provenance.reviewer_id is None
+                or mapping.provenance.adjudication_decision not in {"accept", "modify"}
+            )
+        ):
+            self._error(
+                diagnostics,
+                UNAPPROVED_FINAL_GOLD,
+                "eligible validation concept mappings require independent approved provenance.",
+                location=f"{location}.provenance",
+                sample_id=sample_id,
+                source_document_id=source_document_id,
+                annotation_id=annotation_id,
+                entity_id=entity_id,
+            )
+        if (
+            final_gold
+            and mapping.status in {"mapped", "adjudicated"}
+            and mapping.provenance is not None
+            and (
+                mapping.provenance.independence != "independent"
+                or mapping.provenance.source_type == "machine_generated"
+            )
+        ):
+            self._error(
+                diagnostics,
+                GOLD_INDEPENDENCE_NOT_ESTABLISHED,
+                "final Gold concept mappings require independent non-machine provenance.",
                 location=f"{location}.provenance",
                 sample_id=sample_id,
                 source_document_id=source_document_id,
@@ -1268,13 +1388,13 @@ class GoldDatasetValidator:
                 location=location,
                 **identity,
             )
-        if review_status == "approved" and (
+        if review_status in {"approved", "adjudicated"} and (
             provenance is None or provenance.review_status not in {"approved", "adjudicated"}
         ):
             GoldDatasetValidator._error(
                 diagnostics,
                 INVALID_ADJUDICATION,
-                "annotation review_status approved is not supported by provenance.",
+                "approved or adjudicated annotation review status is not supported by provenance.",
                 location=location,
                 **identity,
             )
@@ -1282,6 +1402,9 @@ class GoldDatasetValidator:
             annotation_status not in {"complete", "adjudicated"}
             or review_status not in {"approved", "adjudicated"}
             or provenance is None
+            or provenance.review_status not in {"approved", "adjudicated"}
+            or provenance.reviewer_id is None
+            or provenance.adjudication_decision not in {"accept", "modify"}
             or provenance.independence != "independent"
             or provenance.source_type == "machine_generated"
         ):

@@ -18,8 +18,10 @@ from medtext2kg.evaluation.gold_validator import (
     DUPLICATE_SAMPLE_ID,
     DUPLICATE_SEMANTIC_RELATION,
     EMPTY_SPAN,
+    INVALID_ADJUDICATION,
     INVALID_CONCEPT_ID,
     INVALID_CONTEXT,
+    INVALID_ENTITY_TYPE,
     INVALID_LINEAGE,
     INVALID_RELATION_DOMAIN,
     INVALID_RELATION_ENDPOINT,
@@ -32,6 +34,8 @@ from medtext2kg.evaluation.gold_validator import (
     NEGATIVE_OFFSET,
     OFFSET_OUT_OF_RANGE,
     OVERLAPPING_ENTITY_SPAN,
+    RECORD_ARGUMENT_MISMATCH,
+    RECORD_NOT_IN_DATASET,
     REVERSED_OFFSET,
     SCHEMA_VALIDATION_ERROR,
     SOURCE_CHECKSUM_MISMATCH,
@@ -299,6 +303,43 @@ def test_lineage_must_reference_another_sample_in_the_same_dataset():
     assert result.valid is True
 
 
+def test_validate_record_uses_the_requested_record_and_dataset_context_without_mutation():
+    dataset = GoldDataset.model_validate(valid_payload())
+    dataset_before = dataset.model_dump(mode="json")
+
+    invalid_entity = (
+        dataset.records[0].entities[1].model_copy(update={"entity_type": "NotInOntology"})
+    )
+    invalid_record = dataset.records[0].model_copy(
+        update={"entities": [dataset.records[0].entities[0], invalid_entity]}
+    )
+    record_before = invalid_record.model_dump(mode="json")
+
+    result = GoldDatasetValidator().validate_record(invalid_record, dataset=dataset)
+
+    codes = {error.code for error in result.errors}
+    assert result.valid is False
+    assert INVALID_ENTITY_TYPE in codes
+    assert RECORD_ARGUMENT_MISMATCH in codes
+    assert dataset.model_dump(mode="json") == dataset_before
+    assert invalid_record.model_dump(mode="json") == record_before
+
+
+def test_validate_record_requires_membership_and_validates_same_dataset_lineage():
+    payload = valid_payload()
+    payload["records"][0]["lineage_parent_id"] = payload["records"][1]["sample_id"]
+    dataset = GoldDataset.model_validate(payload)
+    validator = GoldDatasetValidator()
+
+    result = validator.validate_record(dataset.records[0].model_copy(deep=True), dataset=dataset)
+    assert result.valid is True
+
+    absent = dataset.records[0].model_copy(update={"sample_id": "missing-from-dataset"})
+    result = validator.validate_record(absent, dataset=dataset)
+    assert result.valid is False
+    assert RECORD_NOT_IN_DATASET in {error.code for error in result.errors}
+
+
 def test_concept_mapping_syntax_and_semantic_lookup_are_distinct():
     payload = valid_payload()
     mapping = payload["records"][0]["entities"][1]["concept_mapping"]
@@ -416,6 +457,73 @@ def test_pending_annotation_cannot_be_marked_approved():
     result = validate(payload)
 
     assert CONTRADICTORY_ANNOTATION_STATUS in {error.code for error in result.errors}
+
+
+@pytest.mark.parametrize(
+    ("collection", "index"),
+    [("entities", 1), ("relations", 0), ("evidence", 0)],
+)
+@pytest.mark.parametrize("provenance_review_status", ["rejected", "pending", "unreviewed"])
+def test_complete_or_adjudicated_annotation_requires_consistent_review_provenance(
+    provenance_review_status,
+    collection,
+    index,
+):
+    payload = valid_payload()
+    annotation = payload["records"][0][collection][index]
+    annotation["annotation_status"] = "complete"
+    annotation["review_status"] = "adjudicated"
+    annotation["provenance"]["review_status"] = provenance_review_status
+    annotation["provenance"]["reviewer_id"] = (
+        None if provenance_review_status in {"pending", "unreviewed"} else "reviewer-synthetic"
+    )
+    annotation["provenance"]["adjudication_decision"] = (
+        None if provenance_review_status in {"pending", "unreviewed"} else "reject"
+    )
+
+    result = validate(payload)
+
+    assert result.valid is False
+    assert INVALID_ADJUDICATION in {error.code for error in result.errors}
+
+
+def test_approved_or_adjudicated_annotation_requires_reviewer_and_accept_modify():
+    payload = valid_payload()
+    entity = payload["records"][0]["entities"][1]
+    entity["provenance"]["review_status"] = "approved"
+    entity["provenance"]["reviewer_id"] = None
+    entity["provenance"]["adjudication_decision"] = "reject"
+
+    result = validate(payload)
+
+    assert result.valid is False
+    assert INVALID_ADJUDICATION in {error.code for error in result.errors}
+
+
+def test_adjudicated_annotation_with_valid_independent_provenance_is_allowed():
+    payload = valid_payload()
+    entity = payload["records"][0]["entities"][1]
+    entity["annotation_status"] = "adjudicated"
+    entity["review_status"] = "adjudicated"
+    entity["provenance"]["review_status"] = "approved"
+    entity["provenance"]["reviewer_id"] = "reviewer-synthetic"
+    entity["provenance"]["adjudication_decision"] = "modify"
+
+    result = validate(payload)
+
+    assert result.valid is True
+
+
+def test_adjudicated_concept_mapping_requires_supporting_provenance():
+    payload = valid_payload()
+    mapping = payload["records"][0]["entities"][1]["concept_mapping"]
+    mapping["status"] = "adjudicated"
+    mapping.pop("provenance")
+
+    result = validate(payload)
+
+    assert result.valid is False
+    assert MISSING_ANNOTATION_PROVENANCE in {error.code for error in result.errors}
 
 
 def test_partial_and_unavailable_annotations_are_representable():
