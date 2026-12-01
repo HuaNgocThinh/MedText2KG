@@ -275,6 +275,34 @@ def _validate_discordance(b: int, c: int) -> None:
         raise ValueError("McNemar discordant counts cannot be negative")
 
 
+def paired_cluster_bootstrap_ci95(
+    left: Sequence[object],
+    right: Sequence[object],
+    *,
+    parent_ids: Mapping[str, str],
+    metric: str = "semantic_exact_match",
+    resamples: int = 10_000,
+    seed: int = 42,
+) -> tuple[float, float] | None:
+    """Return the protocol's parent-cluster bootstrap interval.
+
+    The implementation lives with the R5 scoring engine; this lazy facade
+    keeps the historical paired-statistics module import-safe and exposes the
+    new cluster-aware method without changing its frozen McNemar semantics.
+    """
+
+    from medtext2kg.evaluation.scoring import cluster_bootstrap_delta_ci95
+
+    return cluster_bootstrap_delta_ci95(
+        left,
+        right,
+        parent_ids=parent_ids,
+        metric=metric,
+        resamples=resamples,
+        seed=seed,
+    )
+
+
 __all__ = [
     "ContingencyMatrix",
     "MODEL_PAIRS",
@@ -285,4 +313,5 @@ __all__ = [
     "compute_paired_statistics",
     "continuity_corrected_mcnemar",
     "exact_mcnemar_p_value",
+    "paired_cluster_bootstrap_ci95",
 ]
