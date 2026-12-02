@@ -3,13 +3,26 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping
 from typing import Any
 
+from medtext2kg.evaluation._config_identity import (
+    DEFAULT_ALLOWED_SCENARIOS as _DEFAULT_ALLOWED_SCENARIOS,
+)
+from medtext2kg.evaluation._config_identity import (
+    DEFAULT_ALLOWED_STRATA as _DEFAULT_ALLOWED_STRATA,
+)
+from medtext2kg.evaluation._config_identity import (
+    build_configuration_reference as _config_reference,
+)
+from medtext2kg.evaluation._config_identity import (
+    safe_metadata_tag as _safe_metadata_tag,
+)
+from medtext2kg.evaluation._config_identity import (
+    surrogate_id as _surrogate_id,
+)
 from medtext2kg.evaluation.authorization import enforce_gold_eligibility
 from medtext2kg.evaluation.error_taxonomy import (
     ERROR_TAXONOMY_REGISTRY,
@@ -147,51 +160,6 @@ _SYNTHETIC_LOCAL_ID_RE = re.compile(
     r"^(?:[epd]r?[0-9]{0,5}|relation_[0-9]+|(?:pp|pd|sy|dr|pat)[0-9]{0,4}|"
     r"node_[0-9]+|edge_[0-9]+|hallu)$"
 )
-_DEFAULT_ALLOWED_SCENARIOS = frozenset(
-    {"acute_care", "chronic_care", "clean", "clean_sc", "sc-demo", "baseline"}
-)
-_DEFAULT_ALLOWED_STRATA = frozenset(
-    {"clean", "hard", "easy", "ambiguous", "negated", "temporal", "grounding"}
-)
-_EXACT_CREDENTIAL_KEYS = frozenset(
-    {
-        "auth",
-        "authorization",
-        "api_key",
-        "apikey",
-        "access_key",
-        "private_key",
-        "client_secret",
-        "credential",
-        "credentials",
-        "password",
-        "passwd",
-        "secret",
-        "secrets",
-        "token",
-        "bearer",
-        "cookie",
-        "cookies",
-        "headers",
-    }
-)
-_CREDENTIAL_KEY_SUFFIXES = (
-    "_api_key",
-    "_apikey",
-    "_token",
-    "_secret",
-    "_password",
-    "_passwd",
-    "_credential",
-    "_credentials",
-    "_auth",
-    "_authorization",
-)
-
-
-def _surrogate_id(prefix: str, value: str, *, length: int = 10) -> str:
-    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:length]
-    return f"{prefix}_{digest}"
 
 
 def _safe_exact_match(
@@ -268,104 +236,6 @@ def _safe_sample_id(value: str, *, approved_sample_ids: frozenset[str]) -> str:
     if value in approved_sample_ids:
         return value
     return _surrogate_id("unexpected_sample", value)
-
-
-def _safe_metadata_tag(
-    value: str | None,
-    *,
-    allowed: frozenset[str],
-    approved_exact_set: frozenset[str],
-    kind: str,
-) -> str | None:
-    if value is None:
-        return None
-    if value in allowed or value in approved_exact_set:
-        return value
-    return _surrogate_id(kind, value)
-
-
-def _is_credential_key(key: str) -> bool:
-    norm = key.strip().casefold().replace("-", "_")
-    return norm in _EXACT_CREDENTIAL_KEYS or norm.endswith(_CREDENTIAL_KEY_SUFFIXES)
-
-
-def _extract_scientific_config(value: Any) -> Any:
-    """Validate JSON-strict structure and exclude credential keys recursively."""
-    if value is None or isinstance(value, (bool, str, int)):
-        return value
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ScoringError("Non-finite float in inference configuration is not permitted")
-        return 0.0 if value == 0.0 else value
-    if isinstance(value, dict):
-        cleaned: dict[str, Any] = {}
-        for raw_key in value:
-            if not isinstance(raw_key, str):
-                raise ScoringError(
-                    f"Unsupported non-string configuration key type: {type(raw_key).__name__}"
-                )
-            if _is_credential_key(raw_key):
-                continue
-            cleaned[raw_key] = _extract_scientific_config(value[raw_key])
-        return cleaned
-    if isinstance(value, (list, tuple)):
-        return [_extract_scientific_config(item) for item in value]
-    raise ScoringError(
-        f"Unsupported configuration value type in inference_config: {type(value).__name__}"
-    )
-
-
-def _strict_canonical_json(value: Any) -> str:
-    scientific = _extract_scientific_config(value)
-    return json.dumps(
-        scientific,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-        allow_nan=False,
-    )
-
-
-def _config_reference(
-    run_record: RunRecord,
-    *,
-    allowed_scenarios: frozenset[str] = _DEFAULT_ALLOWED_SCENARIOS,
-    allowed_strata: frozenset[str] = _DEFAULT_ALLOWED_STRATA,
-    approved_strata: frozenset[str] = frozenset(),
-) -> str:
-    cfg = run_record.config
-    inf_digest = hashlib.sha256(
-        _strict_canonical_json(cfg.inference_config).encode("utf-8")
-    ).hexdigest()[:12]
-    parts = [
-        f"model={cfg.model_name}",
-        f"rev={cfg.model_revision or 'none'}",
-        f"prompt={cfg.prompt_version or 'none'}",
-        f"split={cfg.split}",
-        f"inf={inf_digest}",
-    ]
-    if cfg.sample_ids is not None:
-        subset_digest = hashlib.sha256(
-            _strict_canonical_json(sorted(cfg.sample_ids)).encode("utf-8")
-        ).hexdigest()[:12]
-        parts.append(f"subset={len(cfg.sample_ids)}:{subset_digest}")
-    if cfg.scenario:
-        safe_sc = _safe_metadata_tag(
-            cfg.scenario,
-            allowed=allowed_scenarios,
-            approved_exact_set=frozenset(),
-            kind="scenario",
-        )
-        parts.append(f"scenario={safe_sc}")
-    if cfg.stratum:
-        safe_st = _safe_metadata_tag(
-            cfg.stratum,
-            allowed=allowed_strata,
-            approved_exact_set=approved_strata,
-            kind="stratum",
-        )
-        parts.append(f"stratum={safe_st}")
-    return ";".join(parts)
 
 
 def _pred_relation_id(rel: MedicalRelation, index: int) -> str:
