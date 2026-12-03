@@ -397,6 +397,7 @@ class AcceptanceResult(BaseModel):
     run_lifecycle: dict[str, Any] = Field(default_factory=dict)
     prediction_outcomes: dict[str, int] = Field(default_factory=dict)
     source_snapshot: dict[str, Any] = Field(default_factory=dict)
+    scientific_provenance: dict[str, Any] = Field(default_factory=dict)
     regression_evidence: dict[str, Any] = Field(default_factory=dict)
     failure_code: str | None = None
 
@@ -996,6 +997,8 @@ def _write_human_report(result: AcceptanceResult, path: Path) -> None:
         f"- authorized snapshot binding: `{snapshot_evidence}`",
         f"- EvaluationHarness execution: `{execution_evidence}`",
         f"- manifest structural/byte/semantic verification: `{manifest_evidence}`",
+        "- scientific provenance envelope: "
+        f"`{result.scientific_provenance.get('execution_status', 'NOT_RUN')}`",
         f"- generated artifact count: `{len(result.artifacts)}`",
         "- statistical scope: binary Wilson intervals only; F1 intervals and single-run "
         "paired comparisons are `NOT_APPLICABLE`",
@@ -1053,6 +1056,7 @@ def execute_acceptance(
     repo_root: Path | None = None,
     comparisons: Sequence[ComparisonInput] = (),
     regression_evidence_path: Path | None = None,
+    scientific_authorization: object | None = None,
 ) -> AcceptanceResult:
     """Execute one authorized offline integration run and write its evidence."""
     output_dir = output_dir.resolve()
@@ -1069,6 +1073,7 @@ def execute_acceptance(
         "unavailable_dimensions.json",
         "unavailable_dimensions.csv",
         "evaluation_manifest.json",
+        "scientific_provenance_envelope.json",
     )
     if any((output_dir / name).exists() for name in output_names):
         return _base_result(plan.mode, failure_code="OUTPUT_EXISTS")
@@ -1089,12 +1094,26 @@ def execute_acceptance(
             trusted_approval_record_path=trusted_approval_record_path,
         )
         source_snapshot = capture_source_content_snapshot(repo_root)
+        scientific_source_snapshot = None
         if plan.mode is AcceptanceMode.SCIENTIFIC:
-            raise AcceptanceFailure("SCIENTIFIC_ACCEPTANCE_REQUIRES_OWNER_DATA_EXECUTION")
-        if not plan.dataset_id.casefold().startswith("synthetic"):
-            raise AcceptanceFailure("HERMETIC_DATASET_NOT_EXPLICITLY_SYNTHETIC")
-        if plan.index_identity:
-            raise AcceptanceFailure("INDEX_IDENTITY_UNVERIFIED")
+            if scientific_authorization is None:
+                raise AcceptanceFailure("SCIENTIFIC_ACCEPTANCE_REQUIRES_OWNER_DATA_EXECUTION")
+            from medtext2kg.evaluation.scientific_readiness import (
+                capture_track_b_source_snapshot,
+                verify_scientific_execution_authorization,
+            )
+
+            scientific_source_snapshot = capture_track_b_source_snapshot(repo_root)
+            verify_scientific_execution_authorization(
+                scientific_authorization,
+                plan=plan,
+                source_snapshot=scientific_source_snapshot,
+            )
+        else:
+            if not plan.dataset_id.casefold().startswith("synthetic"):
+                raise AcceptanceFailure("HERMETIC_DATASET_NOT_EXPLICITLY_SYNTHETIC")
+            if plan.index_identity:
+                raise AcceptanceFailure("INDEX_IDENTITY_UNVERIFIED")
 
         permitted = {
             str(Path(path).expanduser().resolve()) for path in plan.permitted_artifact_paths
@@ -1212,12 +1231,130 @@ def execute_acceptance(
         final_source_snapshot = capture_source_content_snapshot(repo_root)
         if final_source_snapshot.aggregate_sha256 != source_snapshot.aggregate_sha256:
             raise AcceptanceFailure("SOURCE_CONTENT_CHANGED_DURING_EXECUTION")
+        if plan.mode is AcceptanceMode.SCIENTIFIC:
+            from medtext2kg.evaluation.scientific_readiness import (
+                capture_track_b_source_snapshot,
+                verify_scientific_execution_authorization,
+            )
+
+            final_scientific_source_snapshot = capture_track_b_source_snapshot(repo_root)
+            if (
+                scientific_source_snapshot is None
+                or final_scientific_source_snapshot != scientific_source_snapshot
+            ):
+                raise AcceptanceFailure("SOURCE_CONTENT_CHANGED_DURING_EXECUTION")
+            verify_scientific_execution_authorization(
+                scientific_authorization,
+                plan=plan,
+                source_snapshot=final_scientific_source_snapshot,
+            )
 
         lifecycle_completed = loaded_manifest.lifecycle.status == "completed"
 
         source_commit = pre_run.source.git_commit
         artifact_results = {role: _artifact(path, role) for role, path in artifact_paths.items()}
         artifact_results["manifest_json"] = _artifact(manifest_path, "manifest_json")
+        scientific_envelope = None
+        scientific_envelope_path = output_dir / "scientific_provenance_envelope.json"
+        if plan.mode is AcceptanceMode.SCIENTIFIC:
+            from medtext2kg.evaluation.scientific_readiness import (
+                PredictionSnapshotProvenance,
+                ScientificExecutionAuthorization,
+                ScientificProvenanceEnvelope,
+                build_scientific_provenance_envelope,
+                verify_scientific_provenance_envelope,
+            )
+
+            if not isinstance(scientific_authorization, ScientificExecutionAuthorization):
+                raise AcceptanceFailure("SCIENTIFIC_AUTHORIZATION_REQUIRED")
+            if prediction_provenance.prediction_sha256 is None:
+                raise AcceptanceFailure("PREDICTION_SNAPSHOT_CHECKSUM_MISSING")
+            prediction_snapshot = PredictionSnapshotProvenance(
+                dataset_id=gold.dataset_id,
+                dataset_version=gold.dataset_version,
+                selected_sample_set_sha256=(
+                    loaded_manifest.dataset.canonical_selected_sample_set_sha256
+                ),
+                prediction_sha256=prediction_provenance.prediction_sha256,
+                model_name=plan.model_name,
+                model_revision=plan.model_revision,
+                adapter_id=plan.adapter_id,
+                adapter_sha256=plan.adapter_sha256,
+                tokenizer_revision=plan.tokenizer_revision,
+                prompt_version=plan.prompt_version,
+                inference_config_sha256=_canonical_digest(plan.inference_config),
+                run_id=run_record.run_id,
+                sample_count=len(gold.records),
+                status_counts=dict(run_record.report.status_counts),
+            )
+            artifact_identity_payload = [
+                item.model_dump(mode="json")
+                for item in sorted(artifact_results.values(), key=lambda item: item.role)
+            ]
+            scientific_envelope = build_scientific_provenance_envelope(
+                protocol_id=plan.protocol_id,
+                protocol_version=plan.protocol_version,
+                protocol_document_sha256=plan.protocol_document_sha256 or "0" * 64,
+                protocol_specification_sha256=protocol.specification_sha256,
+                plan_identity_sha256=plan.plan_identity_sha256 or "0" * 64,
+                dataset=gold,
+                freeze_manifest=None,
+                freeze_identity_sha256=scientific_authorization.freeze_identity_sha256,
+                dataset_sha256=scientific_authorization.dataset_sha256,
+                prediction=prediction_snapshot,
+                model_name=plan.model_name,
+                inference_config=plan.inference_config,
+                ontology_identity=plan.ontology_identity or "UNAVAILABLE",
+                index_identity=plan.index_identity or "UNAVAILABLE",
+                statistical_policy=plan.statistical_policy,
+                source_content_aggregate_sha256=(
+                    scientific_source_snapshot.aggregate_sha256
+                    if scientific_source_snapshot is not None
+                    else scientific_authorization.source_content_aggregate_sha256
+                ),
+                approval_record_sha256=scientific_authorization.approval_record_sha256,
+                approval_status="APPROVED",
+                run_id=run_record.run_id,
+                execution_status="COMPLETED" if lifecycle_completed else "BLOCKED",
+                lifecycle_status=loaded_manifest.lifecycle.status,
+                manifest_sha256=_artifact(manifest_path, "manifest_json").sha256,
+                artifact_bundle_sha256=_canonical_digest(artifact_identity_payload),
+                scientific_verdict=SCIENTIFIC_BLOCKED,
+                model_revision=plan.model_revision,
+                adapter_id=plan.adapter_id,
+                adapter_sha256=plan.adapter_sha256,
+                tokenizer_revision=plan.tokenizer_revision,
+                prompt_version=plan.prompt_version,
+            )
+            atomic_write_json(scientific_envelope_path, scientific_envelope)
+            try:
+                reloaded_envelope = ScientificProvenanceEnvelope.model_validate_json(
+                    scientific_envelope_path.read_text(encoding="utf-8")
+                )
+            except (OSError, UnicodeError, ValidationError) as exc:
+                raise AcceptanceFailure("SCIENTIFIC_PROVENANCE_FINALIZATION_FAILED") from exc
+            if reloaded_envelope != scientific_envelope:
+                raise AcceptanceFailure("SCIENTIFIC_PROVENANCE_VERIFICATION_FAILED")
+            envelope_valid, envelope_errors = verify_scientific_provenance_envelope(
+                reloaded_envelope,
+                expected_plan_identity_sha256=plan.plan_identity_sha256,
+                expected_run_id=run_record.run_id,
+                expected_manifest_sha256=_artifact(manifest_path, "manifest_json").sha256,
+                expected_artifact_bundle_sha256=scientific_envelope.artifact_bundle_sha256,
+                expected_approval_record_sha256=scientific_authorization.approval_record_sha256,
+                expected_source_content_aggregate_sha256=(
+                    scientific_source_snapshot.aggregate_sha256
+                    if scientific_source_snapshot is not None
+                    else scientific_authorization.source_content_aggregate_sha256
+                ),
+            )
+            if not envelope_valid:
+                raise AcceptanceFailure(
+                    "SCIENTIFIC_PROVENANCE_VERIFICATION_FAILED:" + ",".join(envelope_errors)
+                )
+            artifact_results["scientific_provenance_envelope_json"] = _artifact(
+                scientific_envelope_path, "scientific_provenance_envelope_json"
+            )
         metric_results: dict[str, Any] = {
             "protocol_id": run_record.report.protocol_id,
             "protocol_version": run_record.report.protocol_version,
@@ -1300,6 +1437,9 @@ def execute_acceptance(
                 "is_dirty": pre_run.source.is_dirty,
                 "availability_status": pre_run.source.availability_status,
             },
+            scientific_provenance=(
+                scientific_envelope.model_dump(mode="json") if scientific_envelope else {}
+            ),
             regression_evidence=regression_evidence,
             failure_code=None if lifecycle_completed else "EVALUATION_INCOMPLETE",
         )
