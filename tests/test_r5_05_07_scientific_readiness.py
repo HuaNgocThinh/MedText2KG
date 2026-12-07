@@ -34,6 +34,10 @@ from medtext2kg.evaluation import (
     write_prediction_snapshot,
 )
 from medtext2kg.evaluation.gold_contract import GoldDataset
+from medtext2kg.evaluation.scientific_scoring import (
+    ScientificEvaluationScope,
+    ScientificMethodology,
+)
 from medtext2kg.schemas.graph import GraphIR
 from medtext2kg.student.models import StudentPrediction, StudentPredictionStatus
 from medtext2kg.validation.models import ValidationResult
@@ -503,6 +507,21 @@ def test_synthetic_scientific_orchestration_writes_envelope_but_stays_blocked(tm
         permitted_artifact_paths=(str(gold_path), str(prediction_path)),
         inference_config={},
         approval_record_sha256="0" * 64,
+        scientific_methodology=ScientificMethodology(
+            methodology_id="synthetic_scientific_methodology",
+            methodology_version="1.0.0",
+            evaluation_scope=ScientificEvaluationScope(
+                scope_id="synthetic-scientific-scope",
+                applicable_entity_types=("Disease", "Drug", "Patient", "Symptom"),
+                exhaustive_entity_types=("Disease", "Drug", "Patient", "Symptom"),
+                applicable_relation_types=("HAS_SYMPTOM", "TREATS"),
+                exhaustive_relation_types=("HAS_SYMPTOM", "TREATS"),
+                provenance_reference="synthetic-test-only",
+            ),
+            scope_provenance="synthetic-test-only",
+            parent_cluster_mapping_identity="synthetic-parent-map",
+            comparison_family_identity="synthetic-family",
+        ),
     )
     plan = plan.model_copy(update={"plan_identity_sha256": compute_acceptance_plan_identity(plan)})
     approval_path = tmp_path / "approval.json"

@@ -23,6 +23,11 @@ from medtext2kg.evaluation.models import (
     PredictionOutcome,
     RunRecord,
 )
+from medtext2kg.evaluation.scientific_scoring import (
+    ScientificEvaluationReport,
+    ScientificEvaluationScope,
+    score_scientific_dataset,
+)
 from medtext2kg.evaluation.scoring import (
     DeterministicScorer,
     ScoringError,
@@ -523,6 +528,57 @@ class EvaluationHarness(DeterministicScorer):
             predictions=normalized_predictions,
         )
 
+    def run_scientific_evaluation(
+        self,
+        gold_dataset: GoldDataset,
+        provider: PredictionProvider,
+        scope: ScientificEvaluationScope,
+    ) -> ScientificEvaluationReport:
+        """Run the explicit scientific scoring family through the harness.
+
+        The same eligibility and Gold validation gates run before a provider is
+        called.  This path intentionally returns a scientific report rather than
+        rewriting the historical ``RunRecord`` metric identities.  Scientific
+        authorization/provenance remains the caller's existing trusted boundary.
+        """
+        enforce_gold_eligibility(
+            gold_dataset.eligibility,
+            gold_dataset.contract_id,
+            gold_dataset.contract_version,
+        )
+        validation_result = validate_gold_dataset(gold_dataset)
+        if not validation_result.is_valid:
+            error_msgs = "; ".join(f"{err.code}: {err.message}" for err in validation_result.errors)
+            raise ScoringError(f"Gold dataset contract validation failed: {error_msgs}")
+        inputs = [
+            ModelInputRecord(
+                sample_id=record.sample_id,
+                document_id=record.source_document_id,
+                source_text=record.source_document.source_text,
+                source_text_reference=record.source_document.source_text_reference,
+            )
+            for record in gold_dataset.records
+        ]
+        if isinstance(provider, OfflinePredictionProvider):
+            provider._ensure_loaded(expected_dataset_id=gold_dataset.dataset_id)
+        provided = provider.get_predictions(inputs)
+        if isinstance(provided, Mapping):
+            prediction_map = dict(provided)
+        else:
+            prediction_map = {}
+            for prediction in provided:
+                if prediction is None:
+                    continue
+                sample_id = (
+                    prediction.sample_id
+                    if isinstance(prediction, StudentPrediction)
+                    else prediction.document_id
+                )
+                if not sample_id or sample_id in prediction_map:
+                    raise ScoringError("scientific provider returned duplicate or empty sample IDs")
+                prediction_map[sample_id] = prediction
+        return score_scientific_dataset(gold_dataset, prediction_map, scope=scope)
+
 
 R5EvaluationHarness = EvaluationHarness
 
@@ -540,4 +596,7 @@ __all__ = [
     "filter_dataset",
     "score_dataset",
     "score_graph_pair",
+    "ScientificEvaluationReport",
+    "ScientificEvaluationScope",
+    "score_scientific_dataset",
 ]

@@ -18,6 +18,8 @@ from medtext2kg.evaluation import (
     AcceptanceStatus,
     ComparisonInput,
     GoldDataset,
+    ScientificEvaluationScope,
+    ScientificMethodology,
     capture_source_content_snapshot,
     compute_acceptance_plan_identity,
     execute_acceptance,
@@ -130,6 +132,23 @@ def _hermetic_plan(dataset: GoldDataset, gold: Path, predictions: Path) -> Accep
     )
 
 
+def _test_methodology() -> ScientificMethodology:
+    scope = ScientificEvaluationScope(
+        scope_id="synthetic-acceptance-scope",
+        applicable_entity_types=("Symptom",),
+        exhaustive_entity_types=("Symptom",),
+        provenance_reference="synthetic-test-only",
+    )
+    return ScientificMethodology(
+        methodology_id="synthetic_scientific_methodology",
+        methodology_version="1.0.0",
+        evaluation_scope=scope,
+        scope_provenance="synthetic-test-only",
+        parent_cluster_mapping_identity="synthetic-parent-map",
+        comparison_family_identity="synthetic-family",
+    )
+
+
 def _scientific_test_plan(tmp_path: Path) -> AcceptancePlan:
     document = tmp_path / "protocol.md"
     source = Path("docs/r5/r5_05_02_scientific_evaluation_protocol_v1.md")
@@ -158,6 +177,7 @@ def _scientific_test_plan(tmp_path: Path) -> AcceptancePlan:
         index_identity="index-v1",
         permitted_artifact_paths=(str(tmp_path / "gold.json"), str(tmp_path / "pred.jsonl")),
         approval_record_sha256="3" * 64,
+        scientific_methodology=_test_methodology(),
     )
     return plan.model_copy(update={"plan_identity_sha256": compute_acceptance_plan_identity(plan)})
 
@@ -257,6 +277,7 @@ def test_scientific_mode_requires_external_owner_anchor_before_payload_access(tm
         dataset_sha256="1" * 64,
         prediction_sha256="2" * 64,
         approval_record_sha256="3" * 64,
+        scientific_methodology=_test_methodology(),
     )
     result = execute_acceptance(
         plan,
@@ -383,6 +404,41 @@ def test_recomputed_modified_protocol_and_plan_cannot_reuse_original_approval(
     assert protected_reads == []
 
 
+def test_recomputed_modified_methodology_cannot_reuse_original_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    plan, approval_path = _trusted_approval_for_plan(_scientific_test_plan(tmp_path), tmp_path)
+    changed_methodology = plan.scientific_methodology.model_copy(
+        update={"comparison_family_identity": "changed-after-approval"}
+    )
+    modified = plan.model_copy(update={"scientific_methodology": changed_methodology})
+    modified = modified.model_copy(
+        update={"plan_identity_sha256": compute_acceptance_plan_identity(modified)}
+    )
+    protected_payloads = {
+        Path(path).expanduser().resolve() for path in plan.permitted_artifact_paths
+    }
+    protected_reads: list[Path] = []
+    original_read_bytes = Path.read_bytes
+
+    def track_protected_reads(path: Path) -> bytes:
+        if path.resolve() in protected_payloads:
+            protected_reads.append(path.resolve())
+        return original_read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", track_protected_reads)
+    from medtext2kg.evaluation.acceptance import validate_acceptance_plan
+
+    with pytest.raises(RuntimeError, match="TRUSTED_PLAN_IDENTITY_MISMATCH"):
+        validate_acceptance_plan(
+            modified,
+            trusted_approval_anchor=plan.approval_record_sha256,
+            trusted_plan_identity=modified.plan_identity_sha256,
+            trusted_approval_record_path=approval_path,
+        )
+    assert protected_reads == []
+
+
 def test_recomputed_modified_plan_cannot_reuse_original_approval(tmp_path: Path):
     plan, approval_path = _trusted_approval_for_plan(_scientific_test_plan(tmp_path), tmp_path)
     modified = plan.model_copy(update={"dataset_version": "9.9.9"})
@@ -475,6 +531,21 @@ def test_missing_trusted_approval_record_and_scientific_execution_block(tmp_path
     assert result.failure_code == "SCIENTIFIC_ACCEPTANCE_REQUIRES_OWNER_DATA_EXECUTION"
 
 
+def test_scientific_comparison_requires_separately_authorized_snapshots(tmp_path: Path):
+    plan, approval_path = _trusted_approval_for_plan(_scientific_test_plan(tmp_path), tmp_path)
+    result = execute_acceptance(
+        plan,
+        gold_path=tmp_path / "gold.json",
+        prediction_path=tmp_path / "pred.jsonl",
+        output_dir=tmp_path / "output",
+        trusted_approval_anchor=plan.approval_record_sha256,
+        trusted_plan_identity=plan.plan_identity_sha256,
+        trusted_approval_record_path=approval_path,
+        comparisons=(ComparisonInput(comparison_id="unbound"),),
+    )
+    assert result.failure_code == "SCIENTIFIC_COMPARISON_AUTHORIZATION_REQUIRED"
+
+
 def test_source_content_identity_is_deterministic_and_order_independent(tmp_path: Path):
     (tmp_path / "a.py").write_text("alpha", encoding="utf-8")
     (tmp_path / "b.py").write_text("beta", encoding="utf-8")
@@ -534,6 +605,49 @@ def test_acceptance_output_records_verified_source_content_scope(tmp_path: Path)
         "src/medtext2kg/evaluation/provenance.py",
         "tests/test_r5_05_06_provenance.py",
     }
+
+
+def test_official_acceptance_boundary_runs_scientific_scoring_artifact_path(tmp_path: Path):
+    gold, predictions, dataset = _write_synthetic_inputs(tmp_path)
+    register_authorized_dataset(
+        gold, dataset_id=dataset.dataset_id, dataset_version=dataset.dataset_version
+    )
+    register_authorized_prediction(predictions, dataset_id=dataset.dataset_id)
+    output_dir = tmp_path / "scientific-scoring-output"
+    try:
+        plan = _hermetic_plan(dataset, gold, predictions).model_copy(
+            update={"scientific_methodology": _test_methodology()}
+        )
+        result = execute_acceptance(
+            plan,
+            gold_path=gold,
+            prediction_path=predictions,
+            output_dir=output_dir,
+        )
+        assert result.status is AcceptanceStatus.COMPLETED
+        assert result.scientific_verdict == "R5_05_SCIENTIFIC_ACCEPTANCE_BLOCKED"
+        scientific = result.scientific_scoring
+        assert scientific["scoring_version"] == "r5_05_07_scientific_scoring_v1"
+        assert (
+            scientific["end_to_end_metrics"]["scientific_entity_end_to_end_micro_f1_v1"]["counts"][
+                "tp"
+            ]
+            > 0
+        )
+        report_path = output_dir / "scientific_scoring_report.json"
+        assert report_path.is_file()
+        assert json.loads(report_path.read_text(encoding="utf-8"))["scope_identity"]
+        manifest = load_evaluation_manifest_json(output_dir / "evaluation_manifest.json")
+        roles = {artifact.artifact_role for artifact in manifest.artifacts}
+        assert "scientific_scoring_json" in roles
+        verification = verify_manifest_artifacts(manifest, base_dir=output_dir)
+        assert verification.passed
+        report_path.write_text(report_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        tampered = verify_manifest_artifacts(manifest, base_dir=output_dir)
+        assert tampered.passed is False
+    finally:
+        unregister_authorized_dataset(gold)
+        unregister_authorized_prediction(predictions)
 
 
 def test_source_change_between_capture_and_finalization_is_rejected(monkeypatch, tmp_path: Path):

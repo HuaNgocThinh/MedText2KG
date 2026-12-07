@@ -33,6 +33,10 @@ from medtext2kg.evaluation.error_taxonomy import VerificationStatus
 from medtext2kg.evaluation.gold_contract import GOLD_CONTRACT_ID, GOLD_CONTRACT_VERSION
 from medtext2kg.evaluation.harness import EvaluationHarness, OfflinePredictionProvider
 from medtext2kg.evaluation.models import EvaluationRunConfig, RunRecord
+from medtext2kg.evaluation.paired_statistics import (
+    PairedMicroF1Count,
+    paired_micro_f1_cluster_bootstrap,
+)
 from medtext2kg.evaluation.provenance import (
     ArtifactRole,
     capture_pre_run_provenance,
@@ -43,6 +47,10 @@ from medtext2kg.evaluation.provenance import (
     load_offline_predictions_with_provenance,
     validate_evaluation_manifest,
     verify_manifest_artifacts,
+)
+from medtext2kg.evaluation.scientific_scoring import (
+    ScientificEvaluationReport,
+    ScientificMethodology,
 )
 from medtext2kg.evaluation.scoring import (
     R5_EVALUATION_PROTOCOL_ID,
@@ -107,7 +115,7 @@ TRACK_A_PROTECTED_SOURCE_IDENTITIES: dict[str, str] = {
         "d3abb6d08f276547159e4c495ddca644cf9d77b2e69a4709f43ee7d448617366"
     ),
     "src/medtext2kg/evaluation/provenance.py": (
-        "706f16976909b3af601c36eca40884eed4def04fb182e0dc2fe341ed1e12990c"
+        "1d396e803b0a09137549fcf62763a773fd5ff200acb2582e199e220c62cf2f1a"
     ),
     "tests/test_r5_05_06_provenance.py": (
         "dbbfac9e5a6cb20f7e2067a2385bccb43c8c1c7a8188223f2d9b85ce09f368c8"
@@ -310,6 +318,7 @@ class AcceptancePlan(BaseModel):
     statistical_policy: str = STATISTICS_POLICY
     plan_identity_sha256: str | None = Field(default=None, pattern=_SHA256_RE.pattern)
     approval_record_sha256: str | None = Field(default=None, pattern=_SHA256_RE.pattern)
+    scientific_methodology: ScientificMethodology | None = None
 
     @model_validator(mode="after")
     def validate_mode_contract(self) -> "AcceptancePlan":
@@ -331,6 +340,8 @@ class AcceptancePlan(BaseModel):
                 raise ValueError("scientific acceptance requires exact input snapshot hashes")
             if self.approval_record_sha256 is None:
                 raise ValueError("scientific acceptance requires an approval record identity")
+            if self.scientific_methodology is None:
+                raise ValueError("scientific acceptance requires predeclared methodology")
         if tuple(self.required_metrics) != tuple(REQUIRED_METRICS):
             raise ValueError("required_metrics must match the R5-05 v1.0.1 integration set")
         if tuple(self.denominator_rules) != tuple(DENOMINATOR_RULES):
@@ -391,6 +402,7 @@ class AcceptanceResult(BaseModel):
     predictions: AcceptanceArtifact | None = None
     selected_sample_set_sha256: str | None = Field(default=None, pattern=_SHA256_RE.pattern)
     metrics: dict[str, Any] = Field(default_factory=dict)
+    scientific_scoring: dict[str, Any] = Field(default_factory=dict)
     statistics: dict[str, Any] = Field(default_factory=dict)
     artifacts: dict[str, AcceptanceArtifact] = Field(default_factory=dict)
     manifest_verification: dict[str, Any] = Field(default_factory=dict)
@@ -733,6 +745,29 @@ def _statistical_report(
             )
             continue
         try:
+            first_row = comparison.left_rows[0] if comparison.left_rows else None
+            if isinstance(first_row, PairedMicroF1Count):
+                if not all(isinstance(row, PairedMicroF1Count) for row in comparison.right_rows):
+                    raise ScoringError(
+                        "paired micro-F1 comparisons require count rows on both sides"
+                    )
+                paired_micro = paired_micro_f1_cluster_bootstrap(
+                    comparison.left_rows,
+                    comparison.right_rows,
+                    resamples=comparison.resamples,
+                    seed=comparison.seed,
+                )
+                paired_dump = paired_micro.model_dump(mode="json")
+                paired_dump.update(
+                    {
+                        "comparison_id": comparison.comparison_id,
+                        "status": paired_micro.status,
+                        "observations": len(comparison.left_rows),
+                        "cluster_count": paired_micro.cluster_count,
+                    }
+                )
+                paired_results.append(paired_dump)
+                continue
             paired = paired_inference(
                 comparison.left_rows,
                 comparison.right_rows,
@@ -1074,6 +1109,7 @@ def execute_acceptance(
         "unavailable_dimensions.csv",
         "evaluation_manifest.json",
         "scientific_provenance_envelope.json",
+        "scientific_scoring_report.json",
     )
     if any((output_dir / name).exists() for name in output_names):
         return _base_result(plan.mode, failure_code="OUTPUT_EXISTS")
@@ -1093,6 +1129,12 @@ def execute_acceptance(
             trusted_plan_identity=trusted_plan_identity,
             trusted_approval_record_path=trusted_approval_record_path,
         )
+        if plan.mode is AcceptanceMode.SCIENTIFIC and comparisons:
+            # A comparison requires separately authorized prediction snapshots
+            # for every participating condition.  The single-snapshot acceptance
+            # boundary must not treat caller-supplied rows or aggregate scores as
+            # trusted evidence, so multi-condition comparison is fail-closed here.
+            raise AcceptanceFailure("SCIENTIFIC_COMPARISON_AUTHORIZATION_REQUIRED")
         source_snapshot = capture_source_content_snapshot(repo_root)
         scientific_source_snapshot = None
         if plan.mode is AcceptanceMode.SCIENTIFIC:
@@ -1182,7 +1224,18 @@ def execute_acceptance(
             index_identity=plan.index_identity,
             repo_root=repo_root,
         )
-        run_record = EvaluationHarness().run_evaluation(gold, provider, config)
+        harness = EvaluationHarness()
+        run_record = harness.run_evaluation(gold, provider, config)
+        scientific_report: ScientificEvaluationReport | None = None
+        scientific_scoring_path: Path | None = None
+        if plan.scientific_methodology is not None:
+            scientific_report = harness.run_scientific_evaluation(
+                gold,
+                provider,
+                plan.scientific_methodology.evaluation_scope,
+            )
+            scientific_scoring_path = output_dir / "scientific_scoring_report.json"
+            atomic_write_json(scientific_scoring_path, scientific_report)
         analysis = ErrorAnalyzer().analyze(gold, run_record)
         aggregation, aggregation_note = _safe_aggregate_error_analyses(analysis)
 
@@ -1202,6 +1255,8 @@ def execute_acceptance(
             "error_cases_json": error_cases_path,
             **{role: path for role, path in bundle.items()},
         }
+        if scientific_scoring_path is not None:
+            artifact_paths["scientific_scoring_json"] = scientific_scoring_path
         try:
             manifest = finalize_evaluation_manifest(
                 pre_run,
@@ -1312,6 +1367,31 @@ def execute_acceptance(
                     if scientific_source_snapshot is not None
                     else scientific_authorization.source_content_aggregate_sha256
                 ),
+                scientific_scoring_version=(
+                    plan.scientific_methodology.scoring_version
+                    if plan.scientific_methodology is not None
+                    else None
+                ),
+                evaluation_scope_identity=(
+                    plan.scientific_methodology.evaluation_scope.identity
+                    if plan.scientific_methodology is not None
+                    else None
+                ),
+                evaluation_scope_version=(
+                    plan.scientific_methodology.evaluation_scope.scope_version
+                    if plan.scientific_methodology is not None
+                    else None
+                ),
+                evaluation_metric_identities=(
+                    plan.scientific_methodology.metric_identities
+                    if plan.scientific_methodology is not None
+                    else ()
+                ),
+                methodology_identity_sha256=(
+                    plan.scientific_methodology.identity
+                    if plan.scientific_methodology is not None
+                    else None
+                ),
                 approval_record_sha256=scientific_authorization.approval_record_sha256,
                 approval_status="APPROVED",
                 run_id=run_record.run_id,
@@ -1347,6 +1427,11 @@ def execute_acceptance(
                     if scientific_source_snapshot is not None
                     else scientific_authorization.source_content_aggregate_sha256
                 ),
+                expected_methodology_identity_sha256=(
+                    plan.scientific_methodology.identity
+                    if plan.scientific_methodology is not None
+                    else None
+                ),
             )
             if not envelope_valid:
                 raise AcceptanceFailure(
@@ -1366,6 +1451,11 @@ def execute_acceptance(
                 "relation_full_f1_v1"
             ].model_dump(mode="json"),
         }
+        scientific_metric_results = (
+            scientific_report.model_dump(mode="json") if scientific_report is not None else {}
+        )
+        if scientific_report is not None:
+            metric_results["scientific_scoring"] = scientific_metric_results
         for metric_name in (
             "concept_id_exact_accuracy_v1",
             "negation_exact_accuracy_v1",
@@ -1401,6 +1491,7 @@ def execute_acceptance(
                     "unverifiable_incident_count": analysis.unverifiable_incident_count,
                 },
             },
+            scientific_scoring=scientific_metric_results,
             statistics={
                 **_statistical_report(run_record, comparisons=comparisons),
                 "configuration_identity": {
