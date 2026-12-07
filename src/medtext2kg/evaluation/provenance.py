@@ -184,6 +184,7 @@ ArtifactRole = Literal[
     "unavailable_dimensions_json",
     "unavailable_dimensions_csv",
     "manifest_json",
+    "scientific_scoring_json",
 ]
 FailureStage = Literal[
     "none",

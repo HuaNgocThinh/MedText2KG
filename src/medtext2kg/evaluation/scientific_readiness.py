@@ -35,7 +35,7 @@ from medtext2kg.student.models import StudentPrediction
 
 SCIENTIFIC_READINESS_ID = "r5_05_07_scientific_readiness_v1"
 SHA256_PATTERN = r"^[0-9a-f]{64}$"
-TRACK_B_SOURCE_SCOPE: tuple[str, ...] = tuple(
+TRACK_B_SOURCE_SCOPE_V1: tuple[str, ...] = tuple(
     sorted(
         {
             "scripts/run_r5_05_acceptance.py",
@@ -62,6 +62,26 @@ TRACK_B_SOURCE_SCOPE: tuple[str, ...] = tuple(
         }
     )
 )
+TRACK_B_SOURCE_SCOPE_V2: tuple[str, ...] = tuple(
+    sorted(
+        {
+            *TRACK_B_SOURCE_SCOPE_V1,
+            "src/medtext2kg/evaluation/scientific_scoring.py",
+            "tests/test_r5_05_07_scientific_scoring.py",
+        }
+    )
+)
+TRACK_B_SOURCE_SCOPE_V3: tuple[str, ...] = tuple(
+    sorted(
+        {
+            *TRACK_B_SOURCE_SCOPE_V2,
+            "src/medtext2kg/evaluation/scientific_comparison.py",
+        }
+    )
+)
+# New scientific execution defaults to the comparison-aware scope.  Historical
+# v1/v2 tuples remain available for snapshot verification and are never rewritten.
+TRACK_B_SOURCE_SCOPE = TRACK_B_SOURCE_SCOPE_V3
 _ISSUED_SCIENTIFIC_GRANTS: dict[str, tuple[str, ...]] = {}
 
 
@@ -208,9 +228,11 @@ class TrackBSourceContentSnapshot(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
-    snapshot_id: Literal["r5_05_07_track_b_source_snapshot_v1"] = (
-        "r5_05_07_track_b_source_snapshot_v1"
-    )
+    snapshot_id: Literal[
+        "r5_05_07_track_b_source_snapshot_v1",
+        "r5_05_07_track_b_source_snapshot_v2",
+        "r5_05_07_track_b_source_snapshot_v3",
+    ] = "r5_05_07_track_b_source_snapshot_v3"
     scope: tuple[str, ...]
     files: tuple[TrackBSourceFileIdentity, ...]
     aggregate_sha256: str = Field(pattern=SHA256_PATTERN)
@@ -289,6 +311,11 @@ class ScientificProvenanceEnvelope(BaseModel):
         "R5_05_SCIENTIFIC_ACCEPTANCE_BLOCKED",
         "R5_05_SCIENTIFIC_ACCEPTANCE_PASS",
     ] = "R5_05_SCIENTIFIC_ACCEPTANCE_BLOCKED"
+    scientific_scoring_version: str | None = None
+    evaluation_scope_identity: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    evaluation_scope_version: str | None = None
+    evaluation_metric_identities: tuple[str, ...] = ()
+    methodology_identity_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
 
 
 class ScientificExecutionAuthorization(BaseModel):
@@ -307,7 +334,9 @@ class ScientificExecutionAuthorization(BaseModel):
     dataset_sha256: str = Field(pattern=SHA256_PATTERN)
     prediction_sha256: str = Field(pattern=SHA256_PATTERN)
     freeze_identity_sha256: str = Field(pattern=SHA256_PATTERN)
+    eligible_sample_set_sha256: str = Field(pattern=SHA256_PATTERN)
     source_content_aggregate_sha256: str = Field(pattern=SHA256_PATTERN)
+    methodology_identity_sha256: str = Field(pattern=SHA256_PATTERN)
     scientific_verdict: Literal["R5_05_SCIENTIFIC_ACCEPTANCE_BLOCKED"] = (
         "R5_05_SCIENTIFIC_ACCEPTANCE_BLOCKED"
     )
@@ -382,6 +411,11 @@ def capture_track_b_source_snapshot(
     repo_root: str | Path | None = None,
     *,
     source_scope: Sequence[str] = TRACK_B_SOURCE_SCOPE,
+    snapshot_id: Literal[
+        "r5_05_07_track_b_source_snapshot_v1",
+        "r5_05_07_track_b_source_snapshot_v2",
+        "r5_05_07_track_b_source_snapshot_v3",
+    ] = "r5_05_07_track_b_source_snapshot_v3",
 ) -> TrackBSourceContentSnapshot:
     """Hash the explicit Track B source scope, including untracked source files."""
 
@@ -405,6 +439,7 @@ def capture_track_b_source_snapshot(
     ordered = tuple(sorted(identities, key=lambda item: item.path))
     aggregate = _digest({"files": [item.model_dump(mode="json") for item in ordered]})
     return TrackBSourceContentSnapshot(
+        snapshot_id=snapshot_id,
         scope=tuple(item.path for item in ordered),
         files=ordered,
         aggregate_sha256=aggregate,
@@ -418,7 +453,11 @@ def verify_track_b_source_snapshot(
 ) -> bool:
     """Detect any relevant byte change between capture and finalization."""
 
-    current = capture_track_b_source_snapshot(repo_root, source_scope=snapshot.scope)
+    current = capture_track_b_source_snapshot(
+        repo_root,
+        source_scope=snapshot.scope,
+        snapshot_id=snapshot.snapshot_id,
+    )
     return current == snapshot
 
 
@@ -984,6 +1023,7 @@ def verify_scientific_provenance_envelope(
     expected_artifact_bundle_sha256: str | None = None,
     expected_approval_record_sha256: str | None = None,
     expected_source_content_aggregate_sha256: str | None = None,
+    expected_methodology_identity_sha256: str | None = None,
 ) -> tuple[bool, tuple[str, ...]]:
     """Verify execution-bound envelope identities without authenticating owners."""
 
@@ -1006,6 +1046,11 @@ def verify_scientific_provenance_envelope(
             "SOURCE_CONTENT_IDENTITY_MISMATCH",
             envelope.source_content_aggregate_sha256,
             expected_source_content_aggregate_sha256,
+        ),
+        (
+            "METHODOLOGY_IDENTITY_MISMATCH",
+            envelope.methodology_identity_sha256,
+            expected_methodology_identity_sha256,
         ),
     )
     for code, actual, expected in comparisons:
@@ -1054,6 +1099,11 @@ def build_scientific_provenance_envelope(
     scientific_verdict: Literal[
         "R5_05_SCIENTIFIC_ACCEPTANCE_BLOCKED", "R5_05_SCIENTIFIC_ACCEPTANCE_PASS"
     ] = "R5_05_SCIENTIFIC_ACCEPTANCE_BLOCKED",
+    scientific_scoring_version: str | None = None,
+    evaluation_scope_identity: str | None = None,
+    evaluation_scope_version: str | None = None,
+    evaluation_metric_identities: Sequence[str] = (),
+    methodology_identity_sha256: str | None = None,
 ) -> ScientificProvenanceEnvelope:
     """Build a DRAFT envelope; owner approval is never inferred or created."""
 
@@ -1107,6 +1157,11 @@ def build_scientific_provenance_envelope(
         statistical_policy=statistical_policy,
         source_content_aggregate_sha256=source_content_aggregate_sha256,
         scientific_verdict=scientific_verdict,
+        scientific_scoring_version=scientific_scoring_version,
+        evaluation_scope_identity=evaluation_scope_identity,
+        evaluation_scope_version=evaluation_scope_version,
+        evaluation_metric_identities=tuple(evaluation_metric_identities),
+        methodology_identity_sha256=methodology_identity_sha256,
     )
 
 
@@ -1139,6 +1194,8 @@ def authorize_scientific_execution(
 
     if not isinstance(plan, AcceptancePlan) or plan.mode is not AcceptanceMode.SCIENTIFIC:
         raise AcceptanceFailure("SCIENTIFIC_PLAN_REQUIRED")
+    if plan.scientific_methodology is None:
+        raise AcceptanceFailure("SCIENTIFIC_METHODOLOGY_REQUIRED")
     if plan.synthetic_fixture or plan.eligibility != "ELIGIBLE_VALIDATION":
         raise AcceptanceFailure("SCIENTIFIC_ELIGIBILITY_REQUIRED")
     if freeze_manifest.freeze_status != "OWNER_APPROVED":
@@ -1178,6 +1235,12 @@ def authorize_scientific_execution(
         raise AcceptanceFailure("FREEZE_DATASET_SNAPSHOT_MISMATCH")
     if prediction.selected_sample_set_sha256 != freeze_manifest.selected_sample_set_sha256:
         raise AcceptanceFailure("SELECTED_SAMPLE_SET_IDENTITY_MISMATCH")
+    if (
+        plan.scientific_methodology.eligible_sample_set_sha256 is not None
+        and plan.scientific_methodology.eligible_sample_set_sha256
+        != freeze_manifest.selected_sample_set_sha256
+    ):
+        raise AcceptanceFailure("SCIENTIFIC_METHODOLOGY_SAMPLE_SET_MISMATCH")
     if plan.prediction_sha256 != prediction.prediction_sha256:
         raise AcceptanceFailure("PREDICTION_SNAPSHOT_CHECKSUM_MISMATCH")
     if not source_snapshot.aggregate_sha256 or source_snapshot.verification_status != "verified":
@@ -1199,7 +1262,9 @@ def authorize_scientific_execution(
         dataset_sha256=plan.dataset_sha256 or freeze_manifest.dataset_content_sha256,
         prediction_sha256=prediction.prediction_sha256,
         freeze_identity_sha256=freeze_manifest.freeze_record_sha256,
+        eligible_sample_set_sha256=freeze_manifest.selected_sample_set_sha256,
         source_content_aggregate_sha256=source_snapshot.aggregate_sha256,
+        methodology_identity_sha256=plan.scientific_methodology.identity,
     )
     _ISSUED_SCIENTIFIC_GRANTS[grant.grant_token] = (
         grant.plan_identity_sha256,
@@ -1209,7 +1274,9 @@ def authorize_scientific_execution(
         grant.dataset_sha256,
         grant.prediction_sha256,
         grant.freeze_identity_sha256,
+        grant.eligible_sample_set_sha256,
         grant.source_content_aggregate_sha256,
+        grant.methodology_identity_sha256,
     )
     return grant
 
@@ -1235,11 +1302,23 @@ def verify_scientific_execution_authorization(
         grant.dataset_sha256,
         grant.prediction_sha256,
         grant.freeze_identity_sha256,
+        grant.eligible_sample_set_sha256,
         grant.source_content_aggregate_sha256,
+        grant.methodology_identity_sha256,
     ):
         raise AcceptanceFailure("SCIENTIFIC_AUTHORIZATION_NOT_ISSUED")
     if not isinstance(plan, AcceptancePlan):
         raise AcceptanceFailure("SCIENTIFIC_PLAN_REQUIRED")
+    if plan.scientific_methodology is None:
+        raise AcceptanceFailure("SCIENTIFIC_METHODOLOGY_REQUIRED")
+    if plan.scientific_methodology.identity != grant.methodology_identity_sha256:
+        raise AcceptanceFailure("SCIENTIFIC_METHODOLOGY_GRANT_MISMATCH")
+    if (
+        plan.scientific_methodology.eligible_sample_set_sha256 is not None
+        and plan.scientific_methodology.eligible_sample_set_sha256
+        != grant.eligible_sample_set_sha256
+    ):
+        raise AcceptanceFailure("SCIENTIFIC_METHODOLOGY_SAMPLE_SET_MISMATCH")
     if plan.plan_identity_sha256 != grant.plan_identity_sha256:
         raise AcceptanceFailure("SCIENTIFIC_PLAN_GRANT_MISMATCH")
     if plan.dataset_id != grant.dataset_id or plan.dataset_version != grant.dataset_version:
