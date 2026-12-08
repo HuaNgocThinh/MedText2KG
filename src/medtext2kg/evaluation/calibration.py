@@ -553,8 +553,13 @@ def collect_token_score_evidence(
     for token_id, vector in zip(generated_token_ids, generated_score_vectors, strict=True):
         if token_id < 0 or token_id >= len(vector):
             raise CalibrationError("generated token ID is outside its score vector")
-        if not vector or any(not math.isfinite(value) for value in vector):
-            raise CalibrationError("generation score vectors must be finite and non-empty")
+        if not vector or any(math.isnan(value) or value == math.inf for value in vector):
+            raise CalibrationError(
+                "generation score vectors must be non-empty and cannot contain NaN "
+                "or positive infinity"
+            )
+        if all(value == -math.inf for value in vector) or vector[token_id] == -math.inf:
+            raise CalibrationError("generation score vector has no finite selected-token support")
         maximum = max(vector)
         log_normalizer = maximum + math.log(sum(math.exp(value - maximum) for value in vector))
         log_probabilities.append(float(vector[token_id] - log_normalizer))
