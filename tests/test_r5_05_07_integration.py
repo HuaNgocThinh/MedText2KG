@@ -30,6 +30,7 @@ from medtext2kg.evaluation import (
     register_authorized_prediction,
     unregister_authorized_dataset,
     unregister_authorized_prediction,
+    validate_acceptance_plan,
     validate_protocol_document,
     verify_runtime_ontology_parity,
 )
@@ -239,6 +240,19 @@ def test_external_protocol_inputs_are_checksum_pinned_and_fail_closed(monkeypatc
     validation = validate_protocol_document()
     assert validation.structural_valid is True
     assert validation.document_sha256 == protocol_sha
+    plan = AcceptancePlan(
+        plan_id="external_protocol_default",
+        mode=AcceptanceMode.HERMETIC,
+        synthetic_fixture=True,
+        dataset_id="synthetic-dataset",
+        dataset_version="1.0.0",
+        split="validation",
+        eligibility="ELIGIBLE_VALIDATION",
+        model_name="synthetic-model",
+    )
+    assert plan.protocol_document == str(protocol)
+    assert plan.protocol_document_sha256 == protocol_sha
+    assert validate_acceptance_plan(plan).document_sha256 == protocol_sha
 
     matrix.write_bytes(matrix.read_bytes() + b"\nchanged\n")
     with pytest.raises(RuntimeError, match="METRIC_MATRIX_CHECKSUM_MISMATCH"):

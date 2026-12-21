@@ -295,8 +295,13 @@ class AcceptancePlan(BaseModel):
     synthetic_fixture: bool = False
     protocol_id: Literal["r5_05_scientific_evaluation_protocol_v1"] = R5_EVALUATION_PROTOCOL_ID
     protocol_version: Literal["1.0.1"] = R5_EVALUATION_PROTOCOL_VERSION
-    protocol_document: str = str(PROTOCOL_DOCUMENT)
-    protocol_document_sha256: str | None = Field(default=None, pattern=_SHA256_RE.pattern)
+    protocol_document: str = Field(
+        default_factory=lambda: str(configured_protocol_input_paths()[0])
+    )
+    protocol_document_sha256: str | None = Field(
+        default_factory=lambda: os.environ.get(PROTOCOL_DOCUMENT_SHA256_ENV),
+        pattern=_SHA256_RE.pattern,
+    )
     protocol_status: Literal["DRAFT_PENDING_OWNER_APPROVAL", "APPROVED"] = (
         "DRAFT_PENDING_OWNER_APPROVAL"
     )
@@ -683,15 +688,27 @@ def validate_acceptance_plan(
     protocol_validation: ProtocolValidation | None = None,
 ) -> ProtocolValidation:
     """Validate a plan without treating plan content as an authority grant."""
-    protocol = protocol_validation or validate_protocol_document(
-        plan.protocol_document,
-        expected_sha256=plan.protocol_document_sha256,
+    configured_protocol_path, configured_matrix_path = configured_protocol_input_paths()
+    uses_configured_protocol = (
+        Path(plan.protocol_document).expanduser().resolve()
+        == configured_protocol_path.expanduser().resolve()
     )
-    if protocol_validation is not None:
-        checked = validate_protocol_document(
+
+    def validate_plan_document() -> ProtocolValidation:
+        return validate_protocol_document(
             plan.protocol_document,
             expected_sha256=plan.protocol_document_sha256,
+            metric_matrix_path=configured_matrix_path if uses_configured_protocol else None,
+            metric_matrix_expected_sha256=(
+                os.environ.get(METRIC_MATRIX_DOCUMENT_SHA256_ENV)
+                if uses_configured_protocol
+                else None
+            ),
         )
+
+    protocol = protocol_validation or validate_plan_document()
+    if protocol_validation is not None:
+        checked = validate_plan_document()
         if protocol != checked:
             raise AcceptanceFailure("PROTOCOL_VALIDATION_IDENTITY_MISMATCH")
     if not protocol.structural_valid:
