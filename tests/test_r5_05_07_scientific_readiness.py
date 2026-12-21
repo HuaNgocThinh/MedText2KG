@@ -19,6 +19,7 @@ from medtext2kg.evaluation import (
     canonicalize_prediction_snapshot,
     capture_track_b_source_snapshot,
     compute_acceptance_plan_identity,
+    configured_protocol_input_paths,
     convert_canonical_annotation_records,
     execute_acceptance,
     register_authorized_dataset,
@@ -475,14 +476,13 @@ def test_synthetic_scientific_orchestration_writes_envelope_but_stays_blocked(tm
     ).verified
 
     protocol_path = tmp_path / "protocol.md"
-    protocol_source = Path("docs/r5/r5_05_02_scientific_evaluation_protocol_v1.md")
+    protocol_source, matrix_source = configured_protocol_input_paths()
     protocol_path.write_text(
         protocol_source.read_text(encoding="utf-8").replace(
             "DRAFT — PENDING OWNER APPROVAL", "APPROVED"
         ),
         encoding="utf-8",
     )
-    matrix_source = protocol_source.with_name("r5_05_02_metric_definition_matrix_v1.md")
     (tmp_path / matrix_source.name).write_text(matrix_source.read_text(encoding="utf-8"))
 
     def sha256(path: Path) -> str:

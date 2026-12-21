@@ -22,6 +22,7 @@ from medtext2kg.evaluation import (
     ScientificMethodology,
     capture_source_content_snapshot,
     compute_acceptance_plan_identity,
+    configured_protocol_input_paths,
     execute_acceptance,
     holm_bonferroni,
     load_acceptance_plan,
@@ -151,12 +152,11 @@ def _test_methodology() -> ScientificMethodology:
 
 def _scientific_test_plan(tmp_path: Path) -> AcceptancePlan:
     document = tmp_path / "protocol.md"
-    source = Path("docs/r5/r5_05_02_scientific_evaluation_protocol_v1.md")
+    source, matrix = configured_protocol_input_paths()
     document.write_text(
         source.read_text(encoding="utf-8").replace("DRAFT — PENDING OWNER APPROVAL", "APPROVED"),
         encoding="utf-8",
     )
-    matrix = source.with_name("r5_05_02_metric_definition_matrix_v1.md")
     (tmp_path / matrix.name).write_text(matrix.read_text(encoding="utf-8"), encoding="utf-8")
     digest = _sha256(document)
     plan = AcceptancePlan(
@@ -218,6 +218,46 @@ def test_protocol_structural_validation_is_draft_and_machine_checkable():
     assert validation.protocol_version == "1.0.1"
     assert validation.document_status == "DRAFT_PENDING_OWNER_APPROVAL"
     assert validation.owner_approved is False
+
+
+def test_external_protocol_inputs_are_checksum_pinned_and_fail_closed(monkeypatch, tmp_path):
+    source, source_matrix = configured_protocol_input_paths()
+    protocol = tmp_path / "protocol.md"
+    matrix = tmp_path / "metric-matrix.md"
+    protocol.write_bytes(source.read_bytes())
+    matrix.write_bytes(source_matrix.read_bytes())
+    protocol_sha = _sha256(protocol)
+    matrix_sha = _sha256(matrix)
+    monkeypatch.setenv("R5_ACCEPTANCE_PROTOCOL_DOCUMENT", str(protocol))
+    monkeypatch.setenv("R5_ACCEPTANCE_PROTOCOL_DOCUMENT_SHA256", protocol_sha)
+    monkeypatch.setenv("R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT", str(matrix))
+    monkeypatch.setenv("R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT_SHA256", matrix_sha)
+
+    configured_protocol, configured_matrix = configured_protocol_input_paths()
+    assert configured_protocol == protocol
+    assert configured_matrix == matrix
+    validation = validate_protocol_document()
+    assert validation.structural_valid is True
+    assert validation.document_sha256 == protocol_sha
+
+    matrix.write_bytes(matrix.read_bytes() + b"\nchanged\n")
+    with pytest.raises(RuntimeError, match="METRIC_MATRIX_CHECKSUM_MISMATCH"):
+        validate_protocol_document(
+            protocol,
+            expected_sha256=protocol_sha,
+            metric_matrix_path=matrix,
+            metric_matrix_expected_sha256=matrix_sha,
+        )
+
+
+def test_external_protocol_configuration_rejects_incomplete_environment(monkeypatch):
+    monkeypatch.setenv("R5_ACCEPTANCE_PROTOCOL_DOCUMENT", "/tmp/protocol.md")
+    monkeypatch.delenv("R5_ACCEPTANCE_PROTOCOL_DOCUMENT_SHA256", raising=False)
+    monkeypatch.delenv("R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT", raising=False)
+    monkeypatch.delenv("R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT_SHA256", raising=False)
+
+    with pytest.raises(RuntimeError, match="PROTOCOL_EXTERNAL_INPUT_CONFIGURATION_INCOMPLETE"):
+        configured_protocol_input_paths()
 
 
 def test_protocol_checksum_and_plan_metric_contract_fail_closed(tmp_path: Path):
