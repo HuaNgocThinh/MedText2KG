@@ -801,9 +801,7 @@ def audit_content_preservation(
         if value is not None
     }
     gold_fields_copied = False
-    for before_entity, after_entity in zip(
-        prediction_before.entities, prediction_after.entities
-    ):
+    for before_entity, after_entity in zip(prediction_before.entities, prediction_after.entities):
         for field in ("surface_form", "canonical_name", "concept_id"):
             before_value = getattr(before_entity, field)
             after_value = getattr(after_entity, field)
@@ -818,9 +816,7 @@ def audit_content_preservation(
         prediction_content_unchanged=prediction_unchanged,
         gold_content_unchanged=gold_unchanged,
         gold_fields_copied_into_prediction=gold_fields_copied,
-        relation_endpoint_mapping_only=not any(
-            field.startswith("entities[") for field in changed
-        ),
+        relation_endpoint_mapping_only=not any(field.startswith("entities[") for field in changed),
         changed_prediction_fields=tuple(changed),
         limitations=(
             "Gold preservation is verified only when both explicit Gold snapshots are supplied",

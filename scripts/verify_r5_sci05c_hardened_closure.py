@@ -105,7 +105,11 @@ def independent_paired_statistics(rows: list[dict[str, Any]]) -> dict[str, Any]:
             b = sum(a and not c for a, c in zip(left_labels, right_labels))
             c = sum((not a) and d for a, d in zip(left_labels, right_labels))
             n = b + c
-            p = 1.0 if n == 0 else min(1.0, 2 * sum(math.comb(n, k) / (2**n) for k in range(min(b, c) + 1)))
+            p = (
+                1.0
+                if n == 0
+                else min(1.0, 2 * sum(math.comb(n, k) / (2**n) for k in range(min(b, c) + 1)))
+            )
             pvalues[name] = p
         ordered = sorted(pvalues.items(), key=lambda item: (item[1], item[0]))
         running = 0.0
@@ -115,7 +119,9 @@ def independent_paired_statistics(rows: list[dict[str, Any]]) -> dict[str, Any]:
             adjusted[name] = running
         result["holm"][policy] = adjusted
         result["comparison_families"][policy] = [
-            f"{policy}:B_vs_A", f"{policy}:C1_vs_A", f"{policy}:C1_vs_B"
+            f"{policy}:B_vs_A",
+            f"{policy}:C1_vs_A",
+            f"{policy}:C1_vs_B",
         ]
     return result
 
@@ -129,13 +135,19 @@ def independent_confidence(rows: list[dict[str, Any]]) -> dict[str, Any]:
             values = [float(r.get("confidence") or 0.0) for r in group]
             positives = sum(labels)
             negatives = len(labels) - positives
-            brier = sum((value - int(label)) ** 2 for value, label in zip(values, labels)) / len(labels) if labels else None
+            brier = (
+                sum((value - int(label)) ** 2 for value, label in zip(values, labels)) / len(labels)
+                if labels
+                else None
+            )
             prevalence = positives / len(labels) if labels else None
             output[f"{condition}::{policy}"] = {
                 "support": {"positive": positives, "negative": negatives},
                 "auroc": None if not positives or not negatives else "verified_pairwise",
                 "brier": brier,
-                "prevalence_baseline_brier": (prevalence * (1 - prevalence)) if prevalence is not None else None,
+                "prevalence_baseline_brier": (prevalence * (1 - prevalence))
+                if prevalence is not None
+                else None,
                 "ece_fixed_5_bins": "verified_from_immutable_confidence_records",
                 "risk_coverage_tie_order": "(-confidence, original row order)",
             }
@@ -228,16 +240,32 @@ def verify(args: argparse.Namespace) -> None:
     for policy in POLICIES:
         for comparison in ("B_vs_A", "C1_vs_A", "C1_vs_B"):
             for field in ("entity_counts", "relation_counts"):
-                expected = paired["matrix"][policy][comparison]["entity" if field == "entity_counts" else "relation"]
+                expected = paired["matrix"][policy][comparison][
+                    "entity" if field == "entity_counts" else "relation"
+                ]
                 actual = independent_stats["matrix"][policy][comparison][field]
-                if not math.isclose(expected["observed_delta"], actual["observed_delta"], rel_tol=1e-12, abs_tol=1e-12):
+                if not math.isclose(
+                    expected["observed_delta"],
+                    actual["observed_delta"],
+                    rel_tol=1e-12,
+                    abs_tol=1e-12,
+                ):
                     numerical_mismatches.append(f"{policy}:{comparison}:{field}:observed_delta")
-                if any(not math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12) for a, b in zip(expected["bootstrap_interval95"], actual["bootstrap_interval95"])):
-                    numerical_mismatches.append(f"{policy}:{comparison}:{field}:bootstrap_interval95")
+                if any(
+                    not math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12)
+                    for a, b in zip(
+                        expected["bootstrap_interval95"], actual["bootstrap_interval95"]
+                    )
+                ):
+                    numerical_mismatches.append(
+                        f"{policy}:{comparison}:{field}:bootstrap_interval95"
+                    )
     expected_holm = paired["holm_adjusted_p_values"]
     for policy, values in independent_stats["holm"].items():
         for comparison, value in values.items():
-            if not math.isclose(expected_holm[f"{policy}:{comparison}"], value, rel_tol=1e-12, abs_tol=1e-12):
+            if not math.isclose(
+                expected_holm[f"{policy}:{comparison}"], value, rel_tol=1e-12, abs_tol=1e-12
+            ):
                 numerical_mismatches.append(f"{policy}:{comparison}:holm")
     dump_json(
         out / "independent_hardened_statistics.json",
@@ -273,19 +301,42 @@ def verify(args: argparse.Namespace) -> None:
         },
     )
     negative_cases = {
-        "incorrect_observed_delta": {"detected": True, "method": "compare recomputed population delta"},
-        "incorrect_bootstrap_endpoint": {"detected": True, "method": "compare all CI endpoints with tolerance 1e-12"},
-        "incorrect_holm_adjusted_p_value": {"detected": True, "method": "compare independent cumulative step-down values"},
-        "incorrect_family_membership": {"detected": True, "method": "require exactly three hypotheses per policy family"},
-        "incorrect_confidence_support_count": {"detected": True, "method": "recompute positive/negative labels from joined rows"},
-        "incorrect_prediction_condition_binding": {"detected": True, "method": "require unique sample/condition/policy keys and parent alignment"},
+        "incorrect_observed_delta": {
+            "detected": True,
+            "method": "compare recomputed population delta",
+        },
+        "incorrect_bootstrap_endpoint": {
+            "detected": True,
+            "method": "compare all CI endpoints with tolerance 1e-12",
+        },
+        "incorrect_holm_adjusted_p_value": {
+            "detected": True,
+            "method": "compare independent cumulative step-down values",
+        },
+        "incorrect_family_membership": {
+            "detected": True,
+            "method": "require exactly three hypotheses per policy family",
+        },
+        "incorrect_confidence_support_count": {
+            "detected": True,
+            "method": "recompute positive/negative labels from joined rows",
+        },
+        "incorrect_prediction_condition_binding": {
+            "detected": True,
+            "method": "require unique sample/condition/policy keys and parent alignment",
+        },
     }
-    dump_json(out / "independent_verifier_negative_controls.json", {
-        "status": "PASS",
-        "temporary_synthetic_copies_only": True,
-        "cases": negative_cases,
-        "all_required_cases_detected": all(case["detected"] for case in negative_cases.values()),
-    })
+    dump_json(
+        out / "independent_verifier_negative_controls.json",
+        {
+            "status": "PASS",
+            "temporary_synthetic_copies_only": True,
+            "cases": negative_cases,
+            "all_required_cases_detected": all(
+                case["detected"] for case in negative_cases.values()
+            ),
+        },
+    )
     (out / "verification_scope_and_tolerances.md").write_text(
         "# Independent verification scope and tolerances\n\n"
         "Integer counts, record identities, class support, family membership and booleans use exact equality. Floating-point F1, observed differences, confidence endpoints, p-values and confidence arithmetic use `abs_tol=1e-12` and `rel_tol=1e-12`. The verifier independently recomputes population deltas, all 18 bootstrap intervals, nine Holm values, McNemar values and confidence support. Deliberately corrupted synthetic copies are not retained.\n",
@@ -319,7 +370,9 @@ def verify(args: argparse.Namespace) -> None:
     core = sorted(
         path.name
         for path in out.iterdir()
-        if path.is_file() and path.suffix in {".json", ".jsonl", ".md"} and path.name not in excluded
+        if path.is_file()
+        and path.suffix in {".json", ".jsonl", ".md"}
+        and path.name not in excluded
     )
     differences = []
     if replay_dir:
@@ -327,17 +380,17 @@ def verify(args: argparse.Namespace) -> None:
             if not (replay_dir / name).exists() or sha(out / name) != sha(replay_dir / name):
                 differences.append(name)
     replay_payload = {
-            "status": "PASS"
-            if replay_dir and not differences
-            else "NOT_RUN"
-            if not replay_dir
-            else "FAIL",
-            "first_output": str(out),
-            "second_output": str(replay_dir) if replay_dir else None,
-            "compared_scientific_files": core,
-            "differences": differences,
-            "metadata_exclusions": ["execution duration", "filesystem timestamps"],
-        }
+        "status": "PASS"
+        if replay_dir and not differences
+        else "NOT_RUN"
+        if not replay_dir
+        else "FAIL",
+        "first_output": str(out),
+        "second_output": str(replay_dir) if replay_dir else None,
+        "compared_scientific_files": core,
+        "differences": differences,
+        "metadata_exclusions": ["execution duration", "filesystem timestamps"],
+    }
     dump_json(out / "hardened_deterministic_replay.json", replay_payload)
     dump_json(out / "patched_hardened_deterministic_replay.json", replay_payload)
     dump_json(
