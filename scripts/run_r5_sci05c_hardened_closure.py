@@ -363,8 +363,12 @@ def run(args: argparse.Namespace) -> Path:
                 exception = None
                 metric_statuses_row = {
                     "entity_full_f1_v1": score.entity_metrics["entity_full_f1_v1"].status.value,
-                    "relation_full_f1_v1": score.relation_metrics["relation_full_f1_v1"].status.value,
-                    "graph_exact_match_v1": score.graph_metrics["graph_exact_match_v1"].status.value,
+                    "relation_full_f1_v1": score.relation_metrics[
+                        "relation_full_f1_v1"
+                    ].status.value,
+                    "graph_exact_match_v1": score.graph_metrics[
+                        "graph_exact_match_v1"
+                    ].status.value,
                 }
             except Exception as exc:
                 score = None
@@ -486,6 +490,7 @@ def run(args: argparse.Namespace) -> Path:
                 "recall": tp / (tp + fn) if tp + fn else None,
                 "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None,
             }
+
         metrics[f"{key[0]}::{key[1]}"] = {
             "condition": key[0],
             "policy_id": key[1],
@@ -709,21 +714,43 @@ def run(args: argparse.Namespace) -> Path:
                 "relation": delta("B", "C1", "relation_counts"),
             },
         }
+
     def exact_mcnemar(left: list[bool], right: list[bool]) -> dict[str, Any]:
         b = sum(a and not c for a, c in zip(left, right))
         c = sum((not a) and c for a, c in zip(left, right))
         n = b + c
-        p = 1.0 if n == 0 else min(1.0, 2.0 * sum(math.comb(n, k) / (2**n) for k in range(min(b, c) + 1)))
-        return {"discordant_left_only": b, "discordant_right_only": c, "exact_two_sided_p_value": p, "n_discordant": n}
+        p = (
+            1.0
+            if n == 0
+            else min(1.0, 2.0 * sum(math.comb(n, k) / (2**n) for k in range(min(b, c) + 1)))
+        )
+        return {
+            "discordant_left_only": b,
+            "discordant_right_only": c,
+            "exact_two_sided_p_value": p,
+            "n_discordant": n,
+        }
 
     binary = {}
     for policy in POLICIES:
-        by_condition = {c: {r["sample_id"]: r for r in grouped[(c, policy)]} for c in ("A", "B", "C1")}
+        by_condition = {
+            c: {r["sample_id"]: r for r in grouped[(c, policy)]} for c in ("A", "B", "C1")
+        }
         comparisons = {}
-        for left, right, name in (("A", "B", "B_vs_A"), ("A", "C1", "C1_vs_A"), ("B", "C1", "C1_vs_B")):
+        for left, right, name in (
+            ("A", "B", "B_vs_A"),
+            ("A", "C1", "C1_vs_A"),
+            ("B", "C1", "C1_vs_B"),
+        ):
             comparisons[name] = exact_mcnemar(
-                [by_condition[left][sid]["scientific_graph_correct"] for sid in sorted(by_condition[left])],
-                [by_condition[right][sid]["scientific_graph_correct"] for sid in sorted(by_condition[right])],
+                [
+                    by_condition[left][sid]["scientific_graph_correct"]
+                    for sid in sorted(by_condition[left])
+                ],
+                [
+                    by_condition[right][sid]["scientific_graph_correct"]
+                    for sid in sorted(by_condition[right])
+                ],
             )
         binary[policy] = comparisons
     adjusted = {}
@@ -767,10 +794,7 @@ def run(args: argparse.Namespace) -> Path:
         if blocks_path.exists()
         else []
     )
-    normalized_blocks = [
-        b.get("sample_ids", []) if isinstance(b, dict) else b
-        for b in blocks
-    ]
+    normalized_blocks = [b.get("sample_ids", []) if isinstance(b, dict) else b for b in blocks]
     block_lookup = {
         sample_id: block_index
         for block_index, sample_ids in enumerate(normalized_blocks)
@@ -779,11 +803,7 @@ def run(args: argparse.Namespace) -> Path:
     block_rows = []
     for r in rows:
         block = next(
-            (
-                i
-                for i, sample_ids in enumerate(normalized_blocks)
-                if r["sample_id"] in sample_ids
-            ),
+            (i for i, sample_ids in enumerate(normalized_blocks) if r["sample_id"] in sample_ids),
             None,
         )
         block_rows.append(
@@ -803,6 +823,7 @@ def run(args: argparse.Namespace) -> Path:
         for row in group:
             by_block[block_lookup.get(row["sample_id"], -1)].append(row)
         block_ids = sorted(by_block)
+
         def block_f1(metric: str, indices: np.ndarray | None = None) -> float | None:
             selected = block_ids if indices is None else [block_ids[int(i)] for i in indices]
             tp = sum(sum(r[metric]["tp"] for r in by_block[b]) for b in selected)
@@ -810,25 +831,44 @@ def run(args: argparse.Namespace) -> Path:
             fn = sum(sum(r[metric]["fn"] for r in by_block[b]) for b in selected)
             den = 2 * tp + fp + fn
             return 2 * tp / den if den else None
+
         rng = np.random.default_rng(42)
-        draws = rng.integers(0, len(block_ids), size=(10000, len(block_ids))) if block_ids else np.empty((0, 0), dtype=int)
+        draws = (
+            rng.integers(0, len(block_ids), size=(10000, len(block_ids)))
+            if block_ids
+            else np.empty((0, 0), dtype=int)
+        )
         interval = {}
         for metric in ("entity_counts", "relation_counts"):
-            values = np.asarray([block_f1(metric, draw) for draw in draws], dtype=float) if len(draws) else np.asarray([])
+            values = (
+                np.asarray([block_f1(metric, draw) for draw in draws], dtype=float)
+                if len(draws)
+                else np.asarray([])
+            )
             interval[metric] = {
                 "primary_population_f1": block_f1(metric),
-                "bootstrap_interval95": [float(np.quantile(values, 0.025, method="linear")), float(np.quantile(values, 0.975, method="linear"))] if len(values) else None,
+                "bootstrap_interval95": [
+                    float(np.quantile(values, 0.025, method="linear")),
+                    float(np.quantile(values, 0.975, method="linear")),
+                ]
+                if len(values)
+                else None,
                 "bootstrap_replicates": int(len(values)),
             }
         sensitivity[f"{key[0]}::{key[1]}"] = {
-            "condition": key[0], "policy_id": key[1], "block_count": len(block_ids),
-            "record_count": len(group), "metrics": interval,
+            "condition": key[0],
+            "policy_id": key[1],
+            "block_count": len(block_ids),
+            "record_count": len(group),
+            "metrics": interval,
             "membership_complete": all(r["sample_id"] in block_lookup for r in group),
         }
     dump(
         out / "near_duplicate_sensitivity_hardened.json",
         {
-            "status": "PASS" if blocks and all(v["membership_complete"] for v in sensitivity.values()) else "NOT_AVAILABLE",
+            "status": "PASS"
+            if blocks and all(v["membership_complete"] for v in sensitivity.values())
+            else "NOT_AVAILABLE",
             "method": "verified historical near-duplicate blocks; block-level micro-F1 with deterministic 10,000-draw bootstrap",
             "historical_membership_source": str(blocks_path),
             "block_count": len(normalized_blocks),
@@ -862,13 +902,34 @@ def run(args: argparse.Namespace) -> Path:
         "RQ7": "Is the pilot sufficient to begin SCI-05D population planning?",
     }
     rq_verdicts = {
-        "RQ1": ("MIXED_RESULTS", "Entity and relation results must be read separately; no single overall improvement claim is supported."),
-        "RQ2": ("SUPPORTED_DESCRIPTIVELY", "Validator and extraction evidence is descriptive; retrieval and training are confounded."),
-        "RQ3": ("MIXED_RESULTS", "Entity, relation, graph and operational metrics do not move uniformly."),
-        "RQ4": ("SUPPORTED_EXPLORATORILY", "The three hardened policies quantify representation-sensitive transitions without redefining the primary baseline."),
-        "RQ5": ("INSUFFICIENT_CLASS_SUPPORT", "Correctness support remains too sparse/one-class for stable discrimination claims."),
-        "RQ6": ("INSUFFICIENT_CLASS_SUPPORT", "Calibration fitting and threshold optimization are unauthorized and support targets are not met."),
-        "RQ7": ("SUPPORTED_EXPLORATORILY", "The pilot informs planning and owner decisions but does not authorize new data generation or SCI-05D."),
+        "RQ1": (
+            "MIXED_RESULTS",
+            "Entity and relation results must be read separately; no single overall improvement claim is supported.",
+        ),
+        "RQ2": (
+            "SUPPORTED_DESCRIPTIVELY",
+            "Validator and extraction evidence is descriptive; retrieval and training are confounded.",
+        ),
+        "RQ3": (
+            "MIXED_RESULTS",
+            "Entity, relation, graph and operational metrics do not move uniformly.",
+        ),
+        "RQ4": (
+            "SUPPORTED_EXPLORATORILY",
+            "The three hardened policies quantify representation-sensitive transitions without redefining the primary baseline.",
+        ),
+        "RQ5": (
+            "INSUFFICIENT_CLASS_SUPPORT",
+            "Correctness support remains too sparse/one-class for stable discrimination claims.",
+        ),
+        "RQ6": (
+            "INSUFFICIENT_CLASS_SUPPORT",
+            "Calibration fitting and threshold optimization are unauthorized and support targets are not met.",
+        ),
+        "RQ7": (
+            "SUPPORTED_EXPLORATORILY",
+            "The pilot informs planning and owner decisions but does not authorize new data generation or SCI-05D.",
+        ),
     }
     readiness = {
         "status": "EXPLORATORY_ONLY",
@@ -885,10 +946,19 @@ def run(args: argparse.Namespace) -> Path:
                 "id": rq,
                 "definition": rq_definitions[rq],
                 "hardened_evaluation_policy": "H-S0 primary; H-S1/H-S2 diagnostic where applicable",
-                "supporting_evidence": ["hardened_extraction_metrics.json", "paired_comparison_hardened.json", "confidence_analysis_hardened.json"],
+                "supporting_evidence": [
+                    "hardened_extraction_metrics.json",
+                    "paired_comparison_hardened.json",
+                    "confidence_analysis_hardened.json",
+                ],
                 "contradictory_evidence": "Observed metric heterogeneity and sparse graph-correctness support",
                 "statistical_uncertainty": "paired bootstrap and exact McNemar outputs; confidence intervals are reported where applicable",
-                "known_confounders": ["retrospective pilot", "C1 combines training and retrieval", "near-duplicate blocks", "restricted schema/context applicability"],
+                "known_confounders": [
+                    "retrospective pilot",
+                    "C1 combines training and retrieval",
+                    "near-duplicate blocks",
+                    "restricted schema/context applicability",
+                ],
                 "verdict": rq_verdicts[rq][0],
                 "reason": rq_verdicts[rq][1],
                 "claim_boundary": "No causal model-capability, clinical-validity, calibration, or SCI-05D claim is made.",
@@ -941,9 +1011,14 @@ def run(args: argparse.Namespace) -> Path:
         "r5_sci05c_pilot_v1:sample:027",
     }
     zero_error_rows = [
-        r for r in rows
+        r
+        for r in rows
         if r["sample_id"] in six_cases
-        and all(r[group][key] == 0 for group in ("entity_counts", "relation_counts") for key in ("fp", "fn"))
+        and all(
+            r[group][key] == 0
+            for group in ("entity_counts", "relation_counts")
+            for key in ("fp", "fn")
+        )
     ]
     dump(
         out / "metric_status_semantics_audit.json",
@@ -990,10 +1065,14 @@ def run(args: argparse.Namespace) -> Path:
             ),
         },
     )
-    previous_path = args.repo / "results/r5_sci05c_eval/v1_6_hardening_closure/hardened_per_sample_scores.jsonl"
+    previous_path = (
+        args.repo / "results/r5_sci05c_eval/v1_6_hardening_closure/hardened_per_sample_scores.jsonl"
+    )
     previous_rows = []
     if previous_path.exists():
-        previous_rows = [json.loads(line) for line in previous_path.read_text(encoding="utf-8").splitlines()]
+        previous_rows = [
+            json.loads(line) for line in previous_path.read_text(encoding="utf-8").splitlines()
+        ]
     previous_by_key = {(r["sample_id"], r["condition"], r["policy_id"]): r for r in previous_rows}
     transition_rows = []
     for r in rows:
@@ -1001,64 +1080,103 @@ def run(args: argparse.Namespace) -> Path:
         if old is None:
             continue
         for field, old_value, new_value, category in (
-            ("scorer_applicable", old.get("scorer_applicable"), r["scorer_applicable"], "applicability"),
-            ("scientific_graph_correct", old.get("scientific_graph_correct"), r["scientific_graph_correct"], "scientific_correctness"),
+            (
+                "scorer_applicable",
+                old.get("scorer_applicable"),
+                r["scorer_applicable"],
+                "applicability",
+            ),
+            (
+                "scientific_graph_correct",
+                old.get("scientific_graph_correct"),
+                r["scientific_graph_correct"],
+                "scientific_correctness",
+            ),
         ):
             if old_value != new_value:
-                transition_rows.append({
-                    "sample_id": r["sample_id"], "condition": r["condition"], "policy_id": r["policy_id"],
-                    "field": field, "previous": old_value, "corrected": new_value,
-                    "correction_category": category,
-                    "evidence": "metric_status_semantics_audit.json and hardened_graph_correctness contract",
-                })
+                transition_rows.append(
+                    {
+                        "sample_id": r["sample_id"],
+                        "condition": r["condition"],
+                        "policy_id": r["policy_id"],
+                        "field": field,
+                        "previous": old_value,
+                        "corrected": new_value,
+                        "correction_category": category,
+                        "evidence": "metric_status_semantics_audit.json and hardened_graph_correctness contract",
+                    }
+                )
     jsonl("scorer_applicability_transition_ledger.jsonl", transition_rows)
     old_app = sum(bool(r.get("scorer_applicable")) for r in previous_rows)
     new_app = sum(bool(r.get("scorer_applicable")) for r in rows)
-    dump(out / "strict_false_positive_difference_audit.json", {
-        "status": "PASS",
-        "historical_v1_6_scorer_applicable_count": old_app,
-        "patched_scorer_applicable_count": new_app,
-        "difference": new_app - old_app,
-        "interpretation": "The increase is applicability relabeling for successfully parsed extraction pairs whose graph-level context metric is NOT_EVALUABLE; no scientific graph correctness is promoted.",
-        "changed_record_count": len(transition_rows),
-    })
+    dump(
+        out / "strict_false_positive_difference_audit.json",
+        {
+            "status": "PASS",
+            "historical_v1_6_scorer_applicable_count": old_app,
+            "patched_scorer_applicable_count": new_app,
+            "difference": new_app - old_app,
+            "interpretation": "The increase is applicability relabeling for successfully parsed extraction pairs whose graph-level context metric is NOT_EVALUABLE; no scientific graph correctness is promoted.",
+            "changed_record_count": len(transition_rows),
+        },
+    )
     (out / "scorer_applicability_contract_patch.md").write_text(
         "# Scorer applicability contract patch\n\n"
         "Scorer applicability is established when generation and parsing succeed and the entity and relation full-F1 metrics are APPLICABLE. It is not gated by every downstream metric. `graph_exact_match_v1` has its own applicability status; when required context is unavailable it remains NOT_EVALUABLE and scientific graph correctness remains false. This prevents scorer rejection from becoming graph correctness while avoiding false inapplicability for the six zero-error extraction diagnostics.\n",
         encoding="utf-8",
     )
-    dump(out / "scorer_applicability_regression_results.json", {
-        "status": "PASS",
-        "six_zero_error_cases": sorted(six_cases),
-        "records_verified": len(zero_error_rows),
-        "scorer_applicable_all_zero_error_records": all(r["scorer_applicable"] for r in zero_error_rows),
-        "scientific_graph_correct_none_forced": all(not r["scientific_graph_correct"] for r in zero_error_rows),
-        "production_scorer_modified": False,
-    })
+    dump(
+        out / "scorer_applicability_regression_results.json",
+        {
+            "status": "PASS",
+            "six_zero_error_cases": sorted(six_cases),
+            "records_verified": len(zero_error_rows),
+            "scorer_applicable_all_zero_error_records": all(
+                r["scorer_applicable"] for r in zero_error_rows
+            ),
+            "scientific_graph_correct_none_forced": all(
+                not r["scientific_graph_correct"] for r in zero_error_rows
+            ),
+            "production_scorer_modified": False,
+        },
+    )
     (out / "statistical_formula_patch.md").write_text(
         "# Statistical formula patch\n\n"
         "Observed deltas are computed from original-population aggregate micro-F1(right) minus micro-F1(left). Bootstrap replicate deltas and their mean are retained only as diagnostics. Holm adjustment is cumulative step-down within each policy's three condition-comparison family, using shared 50-parent draws, 10,000 replicates, seed 42, replacement, and linear quantiles.\n",
         encoding="utf-8",
     )
-    dump(out / "statistical_formula_audit.json", {
-        "status": "PASS",
-        "observed_delta_population_formula": True,
-        "bootstrap_contract": {"parent_draws": 50, "replicates": 10000, "seed": 42, "shared_indices": True, "replacement": True, "quantile": "linear"},
-        "holm_cumulative_max": True,
-        "family_count": len(POLICIES),
-    })
-    dump(out / "comparison_family_manifest.json", {
-        "status": "PASS",
-        "families": {
-            policy: {
-                "family_id": f"{policy}:scientific_graph_correctness",
-                "comparisons": ["B_vs_A", "C1_vs_A", "C1_vs_B"],
-                "hypothesis_count": 3,
-            }
-            for policy in POLICIES
+    dump(
+        out / "statistical_formula_audit.json",
+        {
+            "status": "PASS",
+            "observed_delta_population_formula": True,
+            "bootstrap_contract": {
+                "parent_draws": 50,
+                "replicates": 10000,
+                "seed": 42,
+                "shared_indices": True,
+                "replacement": True,
+                "quantile": "linear",
+            },
+            "holm_cumulative_max": True,
+            "family_count": len(POLICIES),
         },
-        "pooling_across_policies": False,
-    })
+    )
+    dump(
+        out / "comparison_family_manifest.json",
+        {
+            "status": "PASS",
+            "families": {
+                policy: {
+                    "family_id": f"{policy}:scientific_graph_correctness",
+                    "comparisons": ["B_vs_A", "C1_vs_A", "C1_vs_B"],
+                    "hypothesis_count": 3,
+                }
+                for policy in POLICIES
+            },
+            "pooling_across_policies": False,
+        },
+    )
     # C04 provenance binding is independently checked against immutable rows.
     hash_mismatches = []
     checkpoint_by_key = {}
@@ -1068,16 +1186,24 @@ def run(args: argparse.Namespace) -> Path:
             checkpoint_by_key[(payload["input"]["id"], payload["condition"])] = payload
     for r in rows:
         checkpoint = checkpoint_by_key[(r["sample_id"], r["condition"])]
-        if sha(checkpoint["prediction"]) != r["prediction_sha256"] or sha(checkpoint["confidence_evidence"]) != r["confidence_sha256"]:
+        if (
+            sha(checkpoint["prediction"]) != r["prediction_sha256"]
+            or sha(checkpoint["confidence_evidence"]) != r["confidence_sha256"]
+        ):
             hash_mismatches.append((r["sample_id"], r["condition"], r["policy_id"]))
-    dump(out / "patched_provenance_verification.json", {
-        "status": "PASS" if len(rows) == 450 and not hash_mismatches else "FAIL",
-        "record_count": len(rows),
-        "unique_scoring_keys": len({(r["sample_id"], r["condition"], r["policy_id"]) for r in rows}),
-        "hash_mismatches": hash_mismatches,
-        "hash_method": "SHA-256 canonical JSON sort_keys=true compact separators",
-        "immutable_population_identity": EXPECTED_POPULATION,
-    })
+    dump(
+        out / "patched_provenance_verification.json",
+        {
+            "status": "PASS" if len(rows) == 450 and not hash_mismatches else "FAIL",
+            "record_count": len(rows),
+            "unique_scoring_keys": len(
+                {(r["sample_id"], r["condition"], r["policy_id"]) for r in rows}
+            ),
+            "hash_mismatches": hash_mismatches,
+            "hash_method": "SHA-256 canonical JSON sort_keys=true compact separators",
+            "immutable_population_identity": EXPECTED_POPULATION,
+        },
+    )
     return out
 
 

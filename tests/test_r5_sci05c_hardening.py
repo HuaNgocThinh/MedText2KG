@@ -318,9 +318,7 @@ def test_hardened_graph_guard_covers_nonempty_empty_and_relation_controls():
 
     unsupported_relation = relation_graph.model_copy(
         update={
-            "relations": [
-                MedicalRelation(id="r", source="p", relation="UNSUPPORTED", target="d")
-            ]
+            "relations": [MedicalRelation(id="r", source="p", relation="UNSUPPORTED", target="d")]
         }
     )
     invalid = score_graph_pair(nonempty, unsupported_relation, sample_id="s")
