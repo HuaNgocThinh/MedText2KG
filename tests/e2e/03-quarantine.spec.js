@@ -1,11 +1,11 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/auth');
 const { switchRole } = require('./helpers/auth');
 
 test.describe('03 - Quarantine & Safety Review (HITL) Workflow', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/#quarantine');
-    await expect(page.locator('#tab-quarantine')).toBeVisible();
+    await page.goto('/quarantine');
+    await expect(page.locator('#quarantine-tbody')).toBeVisible();
   });
 
   test('should load quarantine queue and support status filtering', async ({ page }) => {

@@ -98,6 +98,7 @@ data/neo4j/
 
 # Generated Teacher distillation records can contain clinical text and cost metadata.
 /data/distillation/**
+/data/skills
 
 # Generated R2-06 datasets, predictions, manifests, checkpoints, and adapters.
 /data/student/**
@@ -122,6 +123,12 @@ CLAUDE.md
 node_modules/
 **/node_modules/
 
+# Next.js build output and cache
+.next/
+**/.next/
+*.tsbuildinfo
+**/*.tsbuildinfo
+
 # Test artifacts
 test-results/
 playwright-report/
@@ -131,6 +138,13 @@ playwright/.cache/
 tests/e2e/artifacts/
 
 # Generated E2E reports
-artifacts/*/e2e-report.jsonartifacts/
+artifacts/*/e2e-report.json
 reports/
 docs/
+.agents/
+skills-lock.json
+.claude
+R5-04-AUDIT.md
+.obsidian
+AGENTS.md
+results/

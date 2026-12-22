@@ -193,6 +193,7 @@ def test_graph_index_coverage_distinguishes_frozen_gaps():
     assert coverage["uncovered_relation_targets"] == ("INDICATES", "UNDERWENT_TEST")
 
 
+@pytest.mark.artifact
 def test_frozen_index_context_reads_actual_vocab():
     context = build_frozen_index_context("data/processed/ontology_index")
     assert [item.name for item in context.entities] == ["Disease", "Drug", "Patient", "Symptom"]
@@ -228,6 +229,7 @@ def test_text_only_prompt_excludes_evaluation_metadata():
     assert "Ontology schema context" not in rendered
 
 
+@pytest.mark.artifact
 def test_ontology_aware_prompt_contains_schema_but_not_audit_metadata():
     item = record(sample_id="secret-sample", regime="robust_ontology_aware_kd")
     context = build_frozen_index_context("data/processed/ontology_index")
@@ -282,6 +284,7 @@ def test_explicit_serialized_audit_fields_are_still_rejected(monkeypatch):
         build_model_visible_messages(item)
 
 
+@pytest.mark.artifact
 def test_model_visible_contract_allows_only_text_and_approved_ontology_context():
     item = record(
         sample_id="secret-sample",
@@ -360,6 +363,7 @@ def test_training_data_record_preserves_gold_graph_and_provenance():
     assert item.training_regime == "shared_r3_robust_mixture"
 
 
+@pytest.mark.artifact
 def test_text_only_and_ontology_aware_share_mixture_hash_in_dry_run(tmp_path):
     text = load_training_config(TEXT_CONFIG)
     ontology = load_training_config(ONTOLOGY_CONFIG)

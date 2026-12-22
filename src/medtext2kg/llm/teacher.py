@@ -68,7 +68,9 @@ class OpenAICompatibleProvider(LLMProvider):
         self.model = model
         self.timeout = timeout
         self._api_key = api_key
-        self._http_client = http_client or httpx.Client()
+        self._http_client = (
+            http_client if http_client is not None else httpx.Client(trust_env=False)
+        )
         self._owns_http_client = http_client is None
         self._closed = False
 

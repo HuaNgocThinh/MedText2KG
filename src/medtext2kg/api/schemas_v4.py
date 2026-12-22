@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+from medtext2kg.common.status import JobStatus
 
 
 # ------------------------------------------------------------------------------
@@ -178,19 +180,11 @@ class JobSubmitRequest(BaseModel):
         default=None,
         description="Alternative list of items (strings or dicts)",
     )
-    priority: str | None = Field(
-        default="normal",
-        description="Job priority queue level (low, normal, high)",
-    )
+    model_config = ConfigDict(extra="forbid")
+    priority: Literal["normal"] = "normal"
     document_ids: list[str] | None = Field(
         default=None,
         description="Optional list of unique IDs matching the texts list length",
-    )
-    batch_size: int = Field(
-        default=32,
-        ge=1,
-        le=128,
-        description="Cypher UNWIND chunk size (default: 32)",
     )
 
 
@@ -198,10 +192,10 @@ class JobSubmitResponse(BaseModel):
     """Response returned upon accepting a batch job."""
 
     job_id: str
-    status: str = "PENDING"
+    tenant_id: str
+    status: JobStatus = JobStatus.PENDING
     total_documents: int = 0
     total_items: int = 0
-    batch_size: int = 32
     submitted_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     estimated_duration_seconds: float = 0.0
 
@@ -216,7 +210,8 @@ class JobStatusResponse(BaseModel):
     """Status and execution progress of an async batch ingestion task."""
 
     job_id: str
-    status: str
+    tenant_id: str
+    status: JobStatus
     total_documents: int = 0
     processed_documents: int = 0
     failed_documents: int = 0
@@ -370,3 +365,24 @@ class AuditListResponse(BaseModel):
 
     total_records: int
     records: list[AuditRecordResponse]
+
+
+class AuditLogItemResponse(BaseModel):
+    """Immutable enterprise audit log record."""
+
+    event_id: str
+    timestamp: str
+    user_id: str
+    tenant_id: str
+    role: str
+    action: str
+    resource_id: str
+    status: str
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class AuditLogListResponse(BaseModel):
+    """Paginated list of enterprise audit logs."""
+
+    total_logs: int
+    logs: list[AuditLogItemResponse]

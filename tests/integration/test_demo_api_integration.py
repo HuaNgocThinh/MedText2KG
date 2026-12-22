@@ -23,14 +23,14 @@ def client() -> TestClient:
     return TestClient(app)
 
 
-@pytest.fixture(scope="module")
-def auth_physician() -> dict[str, str]:
-    return {"Authorization": "Bearer test_token_physician"}
+@pytest.fixture
+def auth_physician(r5_live) -> dict[str, str]:
+    return {"Authorization": "Bearer test_token_physician", "X-Tenant-ID": r5_live[0]}
 
 
-@pytest.fixture(scope="module")
-def auth_researcher() -> dict[str, str]:
-    return {"Authorization": "Bearer test_token_researcher"}
+@pytest.fixture
+def auth_researcher(r5_live) -> dict[str, str]:
+    return {"Authorization": "Bearer test_token_researcher", "X-Tenant-ID": r5_live[0]}
 
 
 def test_live_health_readiness(client: TestClient):
@@ -98,7 +98,7 @@ def test_live_subgraph_topology_query(client: TestClient, auth_researcher: dict[
     assert ingest_res.status_code == status.HTTP_200_OK
 
     # 2. Query subgraph
-    subgraph_res = client.get(f"/api/v1/graph/subgraph/{doc_id}")
+    subgraph_res = client.get(f"/api/v1/graph/subgraph/{doc_id}", headers=auth_researcher)
     assert subgraph_res.status_code == status.HTTP_200_OK
     subgraph = subgraph_res.json()
 
@@ -138,7 +138,7 @@ def test_live_batch_job_submission_and_status(client: TestClient, auth_researche
     assert poll_res.status_code == status.HTTP_200_OK
     status_data = poll_res.json()
     assert status_data["job_id"] == job_id
-    assert status_data["status"] in ("PROCESSING", "PENDING", "SUCCESS")
+    assert status_data["status"] in ("PENDING", "RUNNING", "COMPLETED")
 
 
 def test_live_audit_trail_recording(client: TestClient, auth_physician: dict[str, str]):
@@ -155,7 +155,7 @@ def test_legacy_endpoints_backward_compatibility(client: TestClient):
     # Legacy health
     h_res = client.get("/health")
     assert h_res.status_code == status.HTTP_200_OK
-    assert h_res.json() == {"status": "ok", "service": "medtext2kg"}
+    assert h_res.json() == {"status": "ok", "service": "medtext2kg", "demo_mode": True}
 
     # Legacy extract (accepts 200 or 502/503/504 when live external LLM API key is unconfigured)
     ext_payload = {"text": "Patient has hypertension and takes amlodipine."}

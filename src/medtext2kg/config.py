@@ -35,6 +35,41 @@ class Settings(BaseSettings):
     redis_db: int = Field(default=0, alias="REDIS_DB")
     redis_password: SecretStr | None = Field(default=None, alias="REDIS_PASSWORD")
 
+    # Inference engine mode (R5-04 / D-06): clinical adapter by default,
+    # MockStudentEngine only when DEMO_MODE=true is explicitly requested.
+    demo_mode: bool = Field(default=False, alias="DEMO_MODE")
+    student_adapter_path: str | None = Field(default=None, alias="STUDENT_ADAPTER_PATH")
+    student_training_config_path: str | None = Field(
+        default=None, alias="STUDENT_TRAINING_CONFIG_PATH"
+    )
+    student_regime: str = Field(default="kd_text_only", alias="STUDENT_REGIME")
+    student_checkpoint_step: int | None = Field(default=None, alias="STUDENT_CHECKPOINT_STEP")
+    student_ontology_index: str = Field(
+        default="data/processed/ontology_index", alias="STUDENT_ONTOLOGY_INDEX"
+    )
+
+    # Authentication: no built-in signing secret; clinical mode fails closed without one.
+    auth_provider: str | None = Field(default=None, alias="AUTH_PROVIDER")
+    jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
+    jwt_secret_key: SecretStr | None = Field(default=None, alias="JWT_SECRET_KEY")
+    jwt_public_key: str | None = Field(default=None, alias="JWT_PUBLIC_KEY")
+    jwt_issuer: str = Field(
+        default="https://auth.medtext2kg.org/realms/medtext2kg", alias="JWT_ISSUER"
+    )
+    jwt_audience: str = Field(default="medtext2kg-api", alias="JWT_AUDIENCE")
+
+    # Batch ingestion limits & telemetry store (R5-04 / D-05)
+    batch_max_upload_bytes: int = Field(
+        default=10 * 1024 * 1024, gt=0, alias="BATCH_MAX_UPLOAD_BYTES"
+    )
+    batch_max_documents: int = Field(default=500, gt=0, alias="BATCH_MAX_DOCUMENTS")
+    batch_max_log_lines: int = Field(default=200, gt=0, alias="BATCH_MAX_LOG_LINES")
+    batch_job_ttl_seconds: int = Field(default=86400, gt=0, alias="BATCH_JOB_TTL_SECONDS")
+    batch_concurrency: int = Field(default=5, gt=0, alias="BATCH_CONCURRENCY")
+    sse_stream_timeout_seconds: float = Field(
+        default=300.0, gt=0, alias="SSE_STREAM_TIMEOUT_SECONDS"
+    )
+
     # Teacher LLM Settings (Secrets from env)
     teacher_provider: str = Field(default="openai_compatible", alias="TEACHER_PROVIDER")
     teacher_base_url: str | None = Field(default=None, alias="TEACHER_BASE_URL")

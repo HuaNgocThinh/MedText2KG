@@ -504,6 +504,7 @@ def test_test_rejected_before_config_or_input_access(monkeypatch, tmp_path):
     assert not touched
 
 
+@pytest.mark.artifact
 def test_frozen_source_hashes_are_supported(config):
     root = Path(__file__).resolve().parents[1]
     for key, expected in config.source_dataset_policy.frozen_artifact_sha256.items():
@@ -511,6 +512,7 @@ def test_frozen_source_hashes_are_supported(config):
         assert sha256_file(root / "data" / "processed" / dataset / f"{split}.jsonl") == expected
 
 
+@pytest.mark.artifact
 def test_frozen_index_identity_is_checked(config):
     root = Path(__file__).resolve().parents[1]
     index_dir = root / config.retrieval_index_policy.directory
@@ -524,6 +526,7 @@ def test_frozen_index_identity_is_checked(config):
     assert after == before
 
 
+@pytest.mark.artifact
 def test_index_identity_fails_closed_on_changed_file(config, tmp_path):
     root = Path(__file__).resolve().parents[1]
     source = root / config.retrieval_index_policy.directory

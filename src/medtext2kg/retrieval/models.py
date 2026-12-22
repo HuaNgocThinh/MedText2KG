@@ -1,6 +1,6 @@
 """Typed contracts for ontology retrieval configuration and results."""
 
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -42,6 +42,9 @@ class RetrievalFallbackConfig(RetrievalModel):
 
 class OntologyRetrievalConfig(RetrievalModel):
     embedding_model: str = Field(min_length=1)
+    # Optional for the historical v1 index.  New index versions must pin an
+    # immutable Hugging Face commit so the embedding bytes are reproducible.
+    embedding_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
     entity_top_k: int = Field(gt=0)
     relation_top_k: int = Field(gt=0)
     include_relation_endpoints: Literal[True] = True
@@ -151,3 +154,4 @@ class RetrievalIndexMetadata(RetrievalModel):
     similarity_strategy: Literal["cosine_similarity_via_normalized_inner_product"] = (
         "cosine_similarity_via_normalized_inner_product"
     )
+    provenance: dict[str, Any] = Field(default_factory=dict)

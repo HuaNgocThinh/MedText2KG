@@ -290,6 +290,7 @@ def run_manifest(tmp_path, *, max_train_samples=10, records=None):
     )
 
 
+@pytest.mark.artifact
 def test_manifest_captures_dataset_tokenizer_masking_and_output_identity(tmp_path):
     manifest = run_manifest(tmp_path)
 
@@ -310,6 +311,7 @@ def test_manifest_captures_dataset_tokenizer_masking_and_output_identity(tmp_pat
     assert manifest.output_directory == str(tmp_path.resolve())
 
 
+@pytest.mark.artifact
 def test_resume_compatibility_fails_on_dataset_sample_and_tokenizer_identity(tmp_path):
     existing = run_manifest(tmp_path)
     validate_kd_training_run_compatibility(existing, existing.model_copy())
@@ -333,6 +335,7 @@ def test_resume_compatibility_fails_on_dataset_sample_and_tokenizer_identity(tmp
         )
 
 
+@pytest.mark.artifact
 def test_sample_order_digest_and_max_train_samples_change_run_identity(tmp_path):
     original = run_manifest(tmp_path)
     reordered_records = [kd_record(index) for index in reversed(range(10))]
@@ -343,6 +346,7 @@ def test_sample_order_digest_and_max_train_samples_change_run_identity(tmp_path)
     assert original.max_train_samples != different_limit.max_train_samples
 
 
+@pytest.mark.artifact
 def test_frozen_dataset_sha_and_canonical_count_are_real():
     assert file_sha256(DATASET_PATH) == EXPECTED_KD_DATASET_SHA256
     with DATASET_PATH.open(encoding="utf-8") as source:

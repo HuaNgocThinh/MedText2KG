@@ -153,7 +153,7 @@ def main() -> int:
     neo4j_uri = args.neo4j_uri or settings.neo4j_uri
     neo4j_user = args.neo4j_user or settings.neo4j_username
     neo4j_password = args.neo4j_password or (
-        settings.neo4j_password.get_secret_value() if settings.neo4j_password else "MedText2KG@2026"
+        settings.neo4j_password.get_secret_value() if settings.neo4j_password else None
     )
 
     try:

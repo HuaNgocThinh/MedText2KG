@@ -1,10 +1,10 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/auth');
 
 test.describe('04 - Batch Pipeline & Queue Monitor Workflow', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/#batch-monitor');
-    await expect(page.locator('#tab-batch')).toBeVisible();
+    await page.goto('/batch');
+    await expect(page.locator('#batch-input')).toBeVisible();
   });
 
   test('should submit asynchronous batch job and display in session history', async ({ page }) => {
@@ -55,34 +55,43 @@ test.describe('04 - Batch Pipeline & Queue Monitor Workflow', () => {
     // Inspect result should display job details
     await expect(inspectResult).toBeVisible();
     await expect(inspectResult).toContainText(jobId);
-    await expect(inspectResult).toContainText(/SUCCESS|PROCESSING|COMPLETED|PENDING/);
+    await expect(inspectResult).toContainText(/SUCCESS|PROCESSING|COMPLETED|PENDING|RUNNING/);
   });
 
-  test('should pause and resume batch polling on visibility change (G-UX-03)', async ({ page }) => {
-    // Check initial state
-    const isHiddenInitially = await page.evaluate(() => document.hidden);
-    expect(isHiddenInitially).toBe(false);
+  test('should pause and resume real batch polling on visibility change (G-UX-03)', async ({ page }) => {
+    test.setTimeout(60000);
+    let statusRequests = 0;
+    let streamRequests = 0;
+    page.on('request', (request) => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.startsWith('/api/v1/batch/status/')) statusRequests += 1;
+      if (pathname.startsWith('/api/v1/batch/stream/')) streamRequests += 1;
+    });
+    await page.locator('#batch-input').fill(JSON.stringify(Array.from({ length: 400 }, (_, i) =>
+      `Patient has asthma and wheezing. Synthetic visit number ${i}.`
+    )));
+    await page.locator('#btn-submit-batch').click();
+    await expect(page.locator('#inspect-job-id')).not.toHaveValue('');
+    await expect.poll(() => statusRequests, { timeout: 15000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => streamRequests).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('#batch-jobs-tbody tr').first()).toContainText(/PENDING|RUNNING/);
 
-    // Simulate page hidden
     await page.evaluate(() => {
       Object.defineProperty(document, 'hidden', { value: true, configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));
     });
+    await expect.poll(() => page.evaluate(() => document.hidden)).toBe(true);
+    const pausedStatus = statusRequests;
+    const pausedStreams = streamRequests;
+    await page.waitForTimeout(3500);
+    expect(statusRequests).toBe(pausedStatus);
+    expect(streamRequests).toBe(pausedStreams);
 
-    // Verify batch polling interval is cleared
-    const pollingPaused = await page.evaluate(() => {
-      // @ts-ignore
-      return window.state ? window.state.batchPollingIntervalId === null : true;
-    });
-    expect(pollingPaused).toBe(true);
-
-    // Simulate page visible again
     await page.evaluate(() => {
       Object.defineProperty(document, 'hidden', { value: false, configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));
     });
-
-    const isVisibleNow = await page.evaluate(() => !document.hidden);
-    expect(isVisibleNow).toBe(true);
+    await expect.poll(() => statusRequests).toBeGreaterThan(pausedStatus);
+    await expect(page.locator('#batch-jobs-tbody tr').first()).toContainText(/COMPLETED/, { timeout: 30000 });
   });
 });

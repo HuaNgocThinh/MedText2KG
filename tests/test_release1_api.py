@@ -133,7 +133,7 @@ def test_health_remains_operational():
     response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "medtext2kg"}
+    assert response.json() == {"status": "ok", "service": "medtext2kg", "demo_mode": True}
 
 
 @pytest.mark.parametrize(

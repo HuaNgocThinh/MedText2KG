@@ -1,10 +1,10 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/auth');
 
 test.describe('05 - Knowledge Graph Explorer Workflow', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/#graph-explorer');
-    await expect(page.locator('#tab-graph')).toBeVisible();
+    await page.goto('/explorer');
+    await expect(page.locator('#cy')).toBeVisible();
   });
 
   test('should initialize Cytoscape canvas and controls', async ({ page }) => {

@@ -2,7 +2,7 @@
 
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -47,6 +47,14 @@ from medtext2kg.student.models import (
 )
 from medtext2kg.student.parser import StudentOutputError, parse_student_graph
 from medtext2kg.student.prediction_storage import StudentPredictionStore
+from medtext2kg.student.runtime_confidence import (
+    RuntimeConfidenceConfig,
+    RuntimeConfidenceContext,
+    RuntimeConfidenceEvidence,
+    attach_instrumentation_equivalence,
+    generate_with_confidence,
+    unavailable_confidence_evidence,
+)
 from medtext2kg.training.kd_dataset import build_ontology_index_reference
 from medtext2kg.validation.ontology_validator import OntologyValidator
 
@@ -163,10 +171,26 @@ class StudentKDInferenceEngine:
             runtime_dtype=runtime.dtype_name,
         )
 
-    def predict(self, sample: DatasetSample) -> StudentPrediction:
+    def predict(
+        self,
+        sample: DatasetSample,
+        *,
+        confidence_config: RuntimeConfidenceConfig | None = None,
+        confidence_context: RuntimeConfidenceContext | None = None,
+        confidence_sink: Callable[[RuntimeConfidenceEvidence], None] | None = None,
+        generated_token_sink: Callable[[list[int]], None] | None = None,
+    ) -> StudentPrediction:
         if sample.split != "validation":
             raise StudentKDInferenceError("R2-07 inference is restricted to validation split")
+        if (
+            confidence_config is not None
+            and confidence_config.enabled
+            and confidence_context is None
+        ):
+            raise StudentKDInferenceError("confidence-enabled inference requires a runtime context")
         started_at = self._clock()
+        input_token_count = 0
+        confidence_evidence: RuntimeConfidenceEvidence | None = None
         try:
             messages = [
                 message.model_dump()
@@ -183,22 +207,33 @@ class StudentKDInferenceEngine:
             model_device = getattr(self.model, "device", None)
             if model_device is not None:
                 encoded = {name: value.to(model_device) for name, value in encoded.items()}
-            input_ids = encoded["input_ids"]
-            input_token_count = int(input_ids.shape[-1])
-            generation = self.model.generate(
-                **encoded,
-                do_sample=False,
+            input_token_count = int(encoded["input_ids"].shape[-1])
+            output_ids, raw_response, confidence_evidence = generate_with_confidence(
+                self.model,
+                encoded_inputs=encoded,
+                tokenizer=self.tokenizer,
                 max_new_tokens=self.max_new_tokens,
-                pad_token_id=(
-                    self.tokenizer.pad_token_id
-                    if self.tokenizer.pad_token_id is not None
-                    else self.tokenizer.eos_token_id
-                ),
+                config=confidence_config,
+                context=confidence_context,
+                runtime_ms=max(0.0, self._clock() - started_at) * 1000,
+                generated_token_sink=generated_token_sink,
             )
-            output_ids = generation[0][input_token_count:]
             output_token_count = len(output_ids)
-            raw_response = self.tokenizer.decode(output_ids, skip_special_tokens=True)
         except Exception as exc:
+            if (
+                confidence_config is not None
+                and confidence_config.enabled
+                and confidence_context is not None
+            ):
+                confidence_sink and confidence_sink(
+                    unavailable_confidence_evidence(
+                        confidence_context,
+                        prompt_token_count=input_token_count,
+                        reason="generation_or_confidence_collection_failed",
+                        generation_outcome="generation_error",
+                        runtime_ms=max(0.0, self._clock() - started_at) * 1000,
+                    )
+                )
             return StudentPrediction(
                 sample_id=sample.id,
                 status=StudentPredictionStatus.GENERATION_ERROR,
@@ -210,6 +245,10 @@ class StudentKDInferenceEngine:
         try:
             graph = parse_student_graph(raw_response)
         except StudentOutputError as exc:
+            if confidence_evidence is not None:
+                confidence_sink and confidence_sink(
+                    confidence_evidence.model_copy(update={"parsing_outcome": "parse_error"})
+                )
             return StudentPrediction(
                 sample_id=sample.id,
                 status=StudentPredictionStatus.PARSE_ERROR,
@@ -225,6 +264,15 @@ class StudentKDInferenceEngine:
             if validation.is_valid
             else StudentPredictionStatus.ONTOLOGY_INVALID
         )
+        if confidence_evidence is not None:
+            confidence_sink and confidence_sink(
+                confidence_evidence.model_copy(
+                    update={
+                        "parsing_outcome": "parsed",
+                        "ontology_outcome": "valid" if validation.is_valid else "invalid",
+                    }
+                )
+            )
         return StudentPrediction(
             sample_id=sample.id,
             status=status,
@@ -236,6 +284,26 @@ class StudentKDInferenceEngine:
             output_token_count=output_token_count,
             error=None if validation.is_valid else "Student GraphIR violates the ontology",
         )
+
+    def predict_with_confidence(
+        self,
+        sample: DatasetSample,
+        *,
+        confidence_config: RuntimeConfidenceConfig,
+        confidence_context: RuntimeConfidenceContext,
+        baseline_generated_token_ids: Sequence[int] | None = None,
+    ) -> tuple[StudentPrediction, RuntimeConfidenceEvidence | None]:
+        records: list[RuntimeConfidenceEvidence] = []
+        prediction = self.predict(
+            sample,
+            confidence_config=confidence_config,
+            confidence_context=confidence_context,
+            confidence_sink=records.append,
+        )
+        evidence = records[0] if records else None
+        if evidence is not None:
+            evidence = attach_instrumentation_equivalence(evidence, baseline_generated_token_ids)
+        return prediction, evidence
 
 
 def run_student_kd_validation_inference(

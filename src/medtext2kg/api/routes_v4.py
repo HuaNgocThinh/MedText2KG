@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
 from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 
 from medtext2kg.api.schemas_v4 import (
     AuditListResponse,
+    AuditLogItemResponse,
+    AuditLogListResponse,
     AuditRecordResponse,
     ConfidenceSummaryResponse,
     DeidRequest,
@@ -40,13 +41,15 @@ from medtext2kg.api.security import (
     get_current_user,
     require_role,
 )
-from medtext2kg.pipeline.batch_processor import BatchPipelineProcessor
+from medtext2kg.auth.jwt_validator import get_jwt_validator
+from medtext2kg.graph.client import Neo4jConfigurationError
 from medtext2kg.pipeline.e2e import EndToEndPipeline
 from medtext2kg.queue.task_queue import TaskQueue
 from medtext2kg.resolution.entity_resolver import EntityResolver
 from medtext2kg.safety.audit import AuditLogger
 from medtext2kg.safety.deid import ClinicalDeidentifier
 from medtext2kg.storage.neo4j_sink import Neo4jSink
+from medtext2kg.storage.query_guard import CypherQueryGuard
 
 logger = logging.getLogger(__name__)
 
@@ -60,22 +63,62 @@ _deidentifier: ClinicalDeidentifier | None = None
 _audit_logger: AuditLogger | None = None
 _task_queue: TaskQueue | None = None
 
-# Active background jobs state store (in-memory with Redis synchronization if available)
-ACTIVE_JOBS: dict[str, dict[str, Any]] = {}
-
 
 def get_pipeline() -> EndToEndPipeline:
     global _pipeline, _neo4j_sink
     if _pipeline is None:
+        from medtext2kg.pipeline.engine_factory import EngineConfigurationError
+
         _neo4j_sink = get_neo4j_sink()
-        _pipeline = EndToEndPipeline(neo4j_sink=_neo4j_sink)
+        try:
+            _pipeline = EndToEndPipeline(neo4j_sink=_neo4j_sink)
+        except EngineConfigurationError as exc:
+            _pipeline = None
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "code": "ENGINE_NOT_CONFIGURED",
+                    "message": "Clinical inference engine is not configured.",
+                },
+            ) from exc
     return _pipeline
+
+
+def close_shared_resources() -> None:
+    """Release process-wide resources during API shutdown."""
+    global _pipeline, _neo4j_sink
+    _pipeline = None
+    if _neo4j_sink is not None:
+        try:
+            _neo4j_sink.close()
+        except Exception:
+            logger.warning("Neo4j sink could not be closed during shutdown")
+        _neo4j_sink = None
 
 
 def get_neo4j_sink() -> Neo4jSink:
     global _neo4j_sink
     if _neo4j_sink is None:
         _neo4j_sink = Neo4jSink()
+        try:
+            # Schema mutation is reserved for scripts/bootstrap_neo4j_schema.py --apply.
+            # Business requests only perform a read-only contract verification.
+            _neo4j_sink.verify_required_schema_on_driver()
+            logger.info("Neo4j schema contract verified")
+        except Neo4jConfigurationError:
+            close_shared_resources()
+            logger.error("Neo4j schema contract is unavailable")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"code": "NEO4J_UNAVAILABLE", "message": "Graph storage is unavailable."},
+            )
+        except Exception as exc:
+            close_shared_resources()
+            logger.error("Neo4j schema verification failed")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"code": "NEO4J_UNAVAILABLE", "message": "Graph storage is unavailable."},
+            ) from exc
     return _neo4j_sink
 
 
@@ -117,7 +160,10 @@ def get_task_queue() -> TaskQueue:
 )
 def process_pipeline(
     request: PipelineProcessRequest,
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    user: Annotated[
+        AuthenticatedUser,
+        Depends(require_role(UserRole.CLINICIAN, UserRole.SYSTEM_ADMIN)),
+    ],
 ) -> PipelineProcessResponse:
     """Execute synchronous end-to-end processing of a single clinical narrative text."""
     if not request.text or not request.text.strip():
@@ -136,12 +182,13 @@ def process_pipeline(
             request.text,
             document_id=doc_id,
             ingest=request.persist_to_graph,
+            tenant_id=user.tenant_id,
         )
     except Exception as exc:
-        logger.error("Pipeline execution failed for doc %s: %s", doc_id, exc)
+        logger.error("Clinical pipeline execution failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"code": "PIPELINE_EXECUTION_ERROR", "message": str(exc)},
+            detail={"code": "PIPELINE_EXECUTION_ERROR", "message": "Clinical processing failed."},
         ) from exc
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -182,6 +229,17 @@ def process_pipeline(
     neo4j_status = "SUCCESS" if request.persist_to_graph else "SKIPPED_PERSISTENCE"
     if scored_doc.metadata.get("neo4j_ingestion_error"):
         neo4j_status = f"FAILED: {scored_doc.metadata['neo4j_ingestion_error']}"
+
+    audit = get_audit_logger()
+    audit.log(
+        user_id=user.user_id,
+        tenant_id=user.tenant_id,
+        role=user.role.value,
+        action="PIPELINE_PROCESS",
+        resource_id=doc_id,
+        status="SUCCESS",
+        details={"node_count": len(nodes_out), "edge_count": len(edges_out)},
+    )
 
     return PipelineProcessResponse(
         document_id=doc_id,
@@ -274,136 +332,72 @@ def resolve_mention(
 # ------------------------------------------------------------------------------
 # 4. Asynchronous Batch Ingestion Jobs
 # ------------------------------------------------------------------------------
-def _background_batch_worker(
-    job_id: str,
-    texts: list[str],
-    doc_ids: list[str],
-    batch_size: int,
-) -> None:
-    """Background worker executing batch pipeline processing asynchronously."""
-    t0 = time.perf_counter()
-    sink = get_neo4j_sink()
-    pipeline = get_pipeline()
-    processor = BatchPipelineProcessor(
-        pipeline=pipeline,
-        neo4j_sink=sink,
-        default_batch_size=batch_size,
-    )
-
-    try:
-        docs, report = processor.process_texts(
-            texts,
-            document_ids=doc_ids,
-            batch_size=batch_size,
-            ingest=True,
-            skip_unchanged=False,
-        )
-        elapsed = time.perf_counter() - t0
-        tput = len(docs) / elapsed if elapsed > 0 else 0.0
-
-        ACTIVE_JOBS[job_id]["status"] = "SUCCESS"
-        ACTIVE_JOBS[job_id]["processed_documents"] = len(docs)
-        ACTIVE_JOBS[job_id]["failed_documents"] = len(report.errors)
-        ACTIVE_JOBS[job_id]["progress_pct"] = 100.0
-        ACTIVE_JOBS[job_id]["duration_seconds"] = round(elapsed, 4)
-        ACTIVE_JOBS[job_id]["throughput_docs_per_sec"] = round(tput, 2)
-        ACTIVE_JOBS[job_id]["errors"] = report.errors
-        logger.info("Async batch job %s completed in %.3fs", job_id, elapsed)
-
-    except Exception as exc:
-        logger.error("Async batch job %s failed: %s", job_id, exc)
-        ACTIVE_JOBS[job_id]["status"] = "FAILED"
-        ACTIVE_JOBS[job_id]["errors"] = [{"error": str(exc)}]
-
-
 @router_v4.post(
     "/jobs/submit",
     response_model=JobSubmitResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Submit Asynchronous Batch Ingestion Job",
 )
-def submit_batch_job(
+@router_v4.post(
+    "/batch",
+    response_model=JobSubmitResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Submit Asynchronous Batch Ingestion Job (Alias)",
+)
+async def submit_batch_job(
     request: JobSubmitRequest,
-    background_tasks: BackgroundTasks,
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    user: Annotated[
+        AuthenticatedUser,
+        Depends(require_role(UserRole.CLINICIAN, UserRole.SYSTEM_ADMIN)),
+    ],
+    http_request: Request,
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
 ) -> JobSubmitResponse:
-    """Submit up to 500 clinical documents for asynchronous background processing."""
-    raw_texts: list[str] = []
-    doc_ids: list[str] = []
-
-    if request.texts:
-        raw_texts = request.texts
-        doc_ids = request.document_ids or [
-            f"doc-job-{uuid4().hex[:8]}-{i}" for i in range(len(raw_texts))
-        ]
-    elif request.items:
-        for idx, item in enumerate(request.items):
-            if isinstance(item, dict):
-                raw_texts.append(item.get("text", ""))
-                doc_ids.append(item.get("document_id", f"doc-job-{uuid4().hex[:8]}-{idx}"))
-            elif isinstance(item, str):
-                raw_texts.append(item)
-                doc_ids.append(f"doc-job-{uuid4().hex[:8]}-{idx}")
-
-    if not raw_texts:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"code": "EMPTY_BATCH", "message": "No texts provided for batch ingestion."},
-        )
-
-    if len(raw_texts) > 500:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": "BATCH_SIZE_EXCEEDED",
-                "message": "Maximum 500 documents per batch submission.",
-            },
-        )
-
-    if len(doc_ids) != len(raw_texts):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": "DOCUMENT_ID_MISMATCH",
-                "message": "Length of document_ids must match texts.",
-            },
-        )
-
-    job_id = f"job-{uuid4().hex[:12]}"
-    now_iso = datetime.now(timezone.utc).isoformat()
-    est_duration = round(len(raw_texts) / 100.0, 2)
-
-    ACTIVE_JOBS[job_id] = {
-        "job_id": job_id,
-        "status": "PROCESSING",
-        "total_documents": len(raw_texts),
-        "total_items": len(raw_texts),
-        "processed_documents": 0,
-        "processed_items": 0,
-        "failed_documents": 0,
-        "progress_pct": 0.0,
-        "duration_seconds": 0.0,
-        "throughput_docs_per_sec": 0.0,
-        "errors": [],
-        "submitted_at": now_iso,
-    }
-
-    background_tasks.add_task(
-        _background_batch_worker,
-        job_id,
-        raw_texts,
-        doc_ids,
-        request.batch_size,
+    from medtext2kg.api.routes_batch import (
+        create_job,
+        enforce_json_payload_limit,
+        get_processor,
+        http_error,
+        resolve_tenant,
     )
+    from medtext2kg.batch.batch_processor import BatchInputError
+    from medtext2kg.common.status import ErrorCode
 
+    # This legacy endpoint accepts the same JSON contract and must enforce the
+    # same byte limit as /api/v1/batch/submit.
+    await enforce_json_payload_limit(http_request)
+    tenant = resolve_tenant(user, x_tenant_id)
+    if request.texts is not None and request.items is not None:
+        raise http_error(400, ErrorCode.VALIDATION_FAILED, "Provide texts or items, not both.")
+    records = request.items if request.items is not None else request.texts or []
+    if request.document_ids is not None:
+        if request.texts is None or len(request.document_ids) != len(request.texts):
+            raise http_error(400, ErrorCode.VALIDATION_FAILED, "Document IDs must match texts.")
+        records = [
+            {"doc_id": doc_id, "text": text}
+            for doc_id, text in zip(request.document_ids, request.texts, strict=True)
+        ]
+    try:
+        items = get_processor().build_items(records)
+    except BatchInputError as exc:
+        raise http_error(400, exc.code, "Batch payload was rejected.") from exc
+    job = create_job(items, tenant_id=tenant, filename=None, user=user)
+    get_audit_logger().log(
+        user_id=user.user_id,
+        tenant_id=tenant,
+        role=user.role.value,
+        action="BATCH_SUBMIT",
+        resource_id=job.job_id,
+        status="SUCCESS",
+        details={"total_documents": len(items)},
+    )
     return JobSubmitResponse(
-        job_id=job_id,
-        status="PENDING",
-        total_documents=len(raw_texts),
-        total_items=len(raw_texts),
-        batch_size=request.batch_size,
-        submitted_at=now_iso,
-        estimated_duration_seconds=est_duration,
+        job_id=job.job_id,
+        tenant_id=tenant,
+        status=job.status,
+        total_documents=job.total_docs,
+        total_items=job.total_docs,
+        submitted_at=job.created_at,
     )
 
 
@@ -414,17 +408,28 @@ def submit_batch_job(
 )
 def get_job_status(
     job_id: str,
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    http_request: Request,
+    user: Annotated[AuthenticatedUser, Depends(require_role(UserRole.CLINICIAN))],
 ) -> JobStatusResponse:
-    """Query progress and execution status of an asynchronous ingestion job."""
-    if job_id not in ACTIVE_JOBS:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "JOB_NOT_FOUND", "message": f"Job ID '{job_id}' not found."},
-        )
+    from medtext2kg.api.routes_batch import get_job_store, http_error, resolve_tenant
+    from medtext2kg.common.status import ErrorCode
 
-    data = ACTIVE_JOBS[job_id]
-    return JobStatusResponse(**data)
+    tenant = resolve_tenant(user, http_request.headers.get("X-Tenant-ID"))
+    job = get_job_store().get(job_id)
+    if job is None or job.tenant_id != tenant:
+        raise http_error(404, ErrorCode.JOB_NOT_FOUND, "Batch job not found.")
+    return JobStatusResponse(
+        job_id=job.job_id,
+        tenant_id=job.tenant_id,
+        status=job.status,
+        total_documents=job.total_docs,
+        processed_documents=job.processed_docs,
+        failed_documents=job.failed_docs,
+        progress_pct=job.progress_percent,
+        duration_seconds=job.duration_seconds,
+        throughput_docs_per_sec=job.speed_docs_per_sec,
+        errors=job.errors,
+    )
 
 
 # ------------------------------------------------------------------------------
@@ -448,37 +453,50 @@ def get_job_status(
 def list_quarantine_records(
     user: Annotated[
         AuthenticatedUser,
-        Depends(require_role(UserRole.PHYSICIAN_REVIEWER, UserRole.SYSTEM_ADMIN)),
+        Depends(require_role(UserRole.REVIEWER, UserRole.SYSTEM_ADMIN)),
     ],
+    http_request: Request,
     status_filter: str = Query(default="PENDING", alias="status"),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> QuarantineListResponse:
-    """Retrieve paginated low-confidence records held in Quarantine Store for physician review."""
-    sink = get_neo4j_sink()
-    try:
-        raw_records = sink.get_quarantine_records(status=status_filter)
-    except Exception as exc:
-        logger.error("Failed querying quarantine records: %s", exc)
-        raw_records = []
+    from medtext2kg.api.routes_quarantine import get_adjudicator, read_tenant
+    from medtext2kg.quarantine.adjudicator import AdjudicationError
 
-    paginated = raw_records[offset : offset + limit]
+    target_tenant = read_tenant(user, http_request)
+    try:
+        result = get_adjudicator().list_items(
+            target_tenant, status=status_filter, limit=limit, offset=offset
+        )
+    except AdjudicationError as exc:
+        raise HTTPException(
+            status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}
+        ) from exc
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error("Failed querying quarantine records")
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "NEO4J_UNAVAILABLE", "message": "Quarantine storage is unavailable."},
+        ) from None
+
     summaries = [
         QuarantineRecordSummary(
-            record_id=r.get("record_id", ""),
-            document_id=r.get("document_id", ""),
-            created_at=r.get("quarantined_at", datetime.now(timezone.utc).isoformat()),
-            status=r.get("status", "PENDING"),
-            confidence_score=r.get("confidence_score", 0.0),
-            entity_count=r.get("entity_count", 0),
-            relationship_count=r.get("relationship_count", 0),
-            quarantine_reason=r.get("reason", "Low extraction confidence score"),
+            record_id=item["item_id"],
+            document_id=item["document_ids"][0] if item["document_ids"] else "UNKNOWN",
+            created_at=item["created_at"] or "",
+            status=item["status"],
+            confidence_score=item["confidence_score"],
+            entity_count=1,
+            relationship_count=item["relationship_count"],
+            quarantine_reason=item["quarantine_reason"],
         )
-        for r in paginated
+        for item in result["items"]
     ]
 
     return QuarantineListResponse(
-        total_records=len(raw_records),
+        total_records=result["total_count"],
         limit=limit,
         offset=offset,
         records=summaries,
@@ -493,62 +511,50 @@ def list_quarantine_records(
 def review_quarantined_record(
     record_id: str,
     request: QuarantineReviewRequest,
-    user: Annotated[AuthenticatedUser, Depends(require_role(UserRole.PHYSICIAN_REVIEWER))],
+    http_request: Request,
+    user: Annotated[
+        AuthenticatedUser,
+        Depends(require_role(UserRole.REVIEWER, UserRole.SYSTEM_ADMIN)),
+    ],
 ) -> QuarantineReviewResponse:
     """Execute physician review action on quarantined record.
 
     Reviewer identity is strictly injected from the authenticated user token (anti-spoofing).
     """
-    sink = get_neo4j_sink()
-    audit = get_audit_logger()
-    reviewer_id = user.username or user.user_id
-    action_upper = request.action.upper()
+    from medtext2kg.api.routes_quarantine import get_adjudicator, write_tenant
+    from medtext2kg.quarantine.adjudicator import AdjudicationError
 
+    tenant_id = write_tenant(user, http_request, None)
     try:
-        if action_upper == "APPROVE":
-            success = sink.approve_quarantined_record(
-                record_id=record_id,
-                reviewer_id=reviewer_id,
-                audit_logger=audit,
-            )
-            result_status = "APPROVED"
-        else:
-            success = sink.reject_quarantined_record(
-                record_id=record_id,
-                reviewer_id=reviewer_id,
-                reason=request.review_notes or "Rejected during clinical adjudication",
-                audit_logger=audit,
-            )
-            result_status = "REJECTED"
-
-        if not success:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"code": "RECORD_NOT_FOUND", "message": f"Record '{record_id}' not found."},
-            )
-
-        now_iso = datetime.now(timezone.utc).isoformat()
-        audit_event_id = f"audit-{uuid4().hex[:12]}"
-
-        return QuarantineReviewResponse(
-            record_id=record_id,
-            action=action_upper,
-            status=result_status,
-            reviewer_id=reviewer_id,
-            reviewed_at=now_iso,
-            promoted_nodes=1 if action_upper == "APPROVE" else 0,
-            promoted_edges=0,
-            audit_event_id=audit_event_id,
+        result = get_adjudicator().adjudicate(
+            item_id=record_id,
+            action=request.action.upper(),
+            reviewer_id=user.user_id,
+            reviewer_role=user.role.value,
+            tenant_id=tenant_id,
+            rationale=request.review_notes,
         )
-
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error("Failed executing review for record %s: %s", record_id, exc)
+    except AdjudicationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"code": "REVIEW_EXECUTION_ERROR", "message": str(exc)},
+            status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}
         ) from exc
+    except Exception as exc:
+        logger.error("Failed executing quarantine review")
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "NEO4J_UNAVAILABLE", "message": "Quarantine storage is unavailable."},
+        ) from exc
+
+    return QuarantineReviewResponse(
+        record_id=record_id,
+        action=result["action"],
+        status=result["status"],
+        reviewer_id=result["reviewed_by"],
+        reviewed_at=result["reviewed_at"],
+        promoted_nodes=1 if result["action"] == "APPROVE" else 0,
+        promoted_edges=result["promoted_edges"],
+        audit_event_id=result["audit_event_id"],
+    )
 
 
 # ------------------------------------------------------------------------------
@@ -561,22 +567,49 @@ def review_quarantined_record(
 )
 def get_graph_stats(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
 ) -> GraphStatsResponse:
     """Retrieve live aggregate node and relationship counts from Neo4j."""
     sink = get_neo4j_sink()
+    if x_tenant_id and x_tenant_id.strip():
+        target_tenant = x_tenant_id.strip()
+    elif user and user.has_role(UserRole.SYSTEM_ADMIN) and user.tenant_id == "system":
+        target_tenant = None
+    else:
+        target_tenant = (user.tenant_id if user else None) or "default_tenant"
+
+    queries = CypherQueryGuard.build_stats_query(target_tenant)
     try:
         with sink.driver.session() as s:
-            res_doc = s.run("MATCH (d:Document) RETURN count(d) as c").single()
-            r_docs = res_doc["c"] if res_doc and "c" in res_doc else 0
+            q_doc, p_doc = queries["docs"]
+            res_doc = s.run(q_doc, **p_doc).single()
+            r_docs = res_doc.get("c", 0) if res_doc else 0
 
-            res_ent = s.run("MATCH (e:Entity) RETURN count(e) as c").single()
-            r_ents = res_ent["c"] if res_ent and "c" in res_ent else 0
+            q_ent, p_ent = queries["entities"]
+            res_ent = s.run(q_ent, **p_ent).single()
+            r_ents = res_ent.get("c", 0) if res_ent else 0
 
-            res_rel = s.run("MATCH ()-[r]->() RETURN count(r) as c").single()
-            r_rels = res_rel["c"] if res_rel and "c" in res_rel else 0
+            q_rel, p_rel = queries["relationships"]
+            res_rel = s.run(q_rel, **p_rel).single()
+            r_rels = res_rel.get("c", 0) if res_rel else 0
 
-            res_quar = s.run("MATCH (q:QuarantineEntity) RETURN count(q) as c").single()
-            r_quar = res_quar["c"] if res_quar and "c" in res_quar else 0
+            q_quar, p_quar = queries["quarantine"]
+            res_quar = s.run(q_quar, **p_quar).single()
+            r_quar = res_quar.get("c", 0) if res_quar else 0
+
+        if user:
+            try:
+                audit = get_audit_logger()
+                audit.log(
+                    user_id=user.user_id,
+                    tenant_id=target_tenant or user.tenant_id,
+                    role=user.role.value,
+                    action="GRAPH_QUERY",
+                    resource_id="stats",
+                    status="SUCCESS",
+                )
+            except Exception:
+                pass
 
         return GraphStatsResponse(
             document_nodes=r_docs,
@@ -588,10 +621,10 @@ def get_graph_stats(
             database_status="ONLINE",
         )
     except Exception as exc:
-        logger.error("Failed querying Neo4j stats: %s", exc)
+        logger.error("Neo4j statistics query failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"code": "NEO4J_UNAVAILABLE", "message": str(exc)},
+            detail={"code": "NEO4J_UNAVAILABLE", "message": "Graph storage is unavailable."},
         ) from exc
 
 
@@ -608,6 +641,7 @@ def get_graph_stats(
 def get_document_subgraph(
     document_id: str | None = None,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)] = None,
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
     depth: int = Query(default=1, ge=1, le=2, description="Traversal depth (max 2 hops)"),
     limit_nodes: int = Query(
         default=50, ge=1, le=100, description="Node count limit (default 50, max cap 100)"
@@ -625,30 +659,45 @@ def get_document_subgraph(
     target_doc_id = document_id or "ALL"
     effective_nodes = max_nodes if max_nodes is not None else limit_nodes
 
+    if x_tenant_id and x_tenant_id.strip():
+        target_tenant = x_tenant_id.strip()
+    else:
+        target_tenant = (user.tenant_id if user else None) or "default_tenant"
+
+    is_admin = bool(user and user.has_role(UserRole.SYSTEM_ADMIN))
+    admin_unscoped = is_admin and (x_tenant_id is None) and (user and user.tenant_id == "system")
+
     try:
         with sink.driver.session() as s:
             if target_doc_id != "ALL":
                 # Check document existence for document-specific queries
+                doc_query = (
+                    "MATCH (d:Document {id: $doc_id}) "
+                    "WHERE ($admin_unscoped OR "
+                    "coalesce(d.tenant_id, 'default_tenant') = $tenant_id) "
+                    "RETURN d.id AS id, d.owner_id AS owner_id, "
+                    "coalesce(d.tenant_id, 'default_tenant') AS tenant_id"
+                )
                 doc_check = s.run(
-                    "MATCH (d:Document {id: $doc_id}) RETURN d.id AS id, d.owner_id AS owner_id",
+                    doc_query,
                     doc_id=target_doc_id,
+                    admin_unscoped=admin_unscoped,
+                    tenant_id=target_tenant,
                 ).single()
                 if not doc_check:
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail={
                             "code": "DOCUMENT_NOT_FOUND",
-                            "message": f"Document '{target_doc_id}' not found in Knowledge Graph.",
+                            "message": "Document not found in the requested tenant.",
                         },
                     )
 
+                if admin_unscoped:
+                    target_tenant = doc_check.get("tenant_id") or target_tenant
+
                 doc_owner = doc_check.get("owner_id")
-                if (
-                    doc_owner
-                    and user
-                    and user.user_id != doc_owner
-                    and user.role != UserRole.SYSTEM_ADMIN
-                ):
+                if doc_owner and user and user.user_id != doc_owner and not is_admin:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail={
@@ -660,22 +709,19 @@ def get_document_subgraph(
                         },
                     )
 
-                cypher = (
-                    "MATCH (d:Document {id: $doc_id}) "
-                    "OPTIONAL MATCH (d)-[m:MENTIONS]->(e:Entity) "
-                    "OPTIONAL MATCH (e)-[r]->(target:Entity) "
-                    "RETURN d, m, e, r, target "
-                    "LIMIT $limit"
+                cypher, params = CypherQueryGuard.build_subgraph_query(
+                    target_doc_id,
+                    target_tenant,
+                    effective_nodes + 1,
                 )
-                records = s.run(cypher, doc_id=target_doc_id, limit=effective_nodes + 1).data()
+                records = s.run(cypher, **params).data()
             else:
-                cypher = (
-                    "MATCH (e:Entity) "
-                    "OPTIONAL MATCH (e)-[r]->(target:Entity) "
-                    "RETURN e, r, target "
-                    "LIMIT $limit"
+                cypher, params = CypherQueryGuard.build_subgraph_query(
+                    None,
+                    target_tenant,
+                    effective_nodes + 1,
                 )
-                records = s.run(cypher, limit=effective_nodes + 1).data()
+                records = s.run(cypher, **params).data()
 
             if len(records) > effective_nodes:
                 truncated = True
@@ -746,11 +792,26 @@ def get_document_subgraph(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Failed querying subgraph for doc %s: %s", target_doc_id, exc)
+        logger.error("Neo4j subgraph query failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"code": "SUBGRAPH_QUERY_ERROR", "message": str(exc)},
+            detail={"code": "SUBGRAPH_QUERY_ERROR", "message": "Graph query failed."},
         ) from exc
+
+    if user:
+        try:
+            audit = get_audit_logger()
+            audit.log(
+                user_id=user.user_id,
+                tenant_id=user.tenant_id,
+                role=user.role.value,
+                action="SUBGRAPH_READ",
+                resource_id=target_doc_id,
+                status="SUCCESS",
+                details={"node_count": len(nodes), "edge_count": len(edges)},
+            )
+        except Exception:
+            pass
 
     return SubgraphResponse(
         document_id=target_doc_id,
@@ -808,3 +869,113 @@ def list_audit_records(
         total_records=len(formatted),
         records=formatted,
     )
+
+
+@router_v4.get(
+    "/audit/logs",
+    response_model=AuditLogListResponse,
+    summary="Query Immutable Enterprise Audit Trail",
+)
+def list_audit_logs(
+    user: Annotated[
+        AuthenticatedUser,
+        Depends(require_role(UserRole.AUDITOR, UserRole.SYSTEM_ADMIN)),
+    ],
+    action: str | None = Query(default=None, description="Filter by action name"),
+    user_id: str | None = Query(default=None, description="Filter by principal user ID"),
+    resource_id: str | None = Query(default=None, description="Filter by resource ID"),
+    tenant_id: str | None = Query(
+        default=None, description="Filter by tenant ID (SYSTEM_ADMIN only)"
+    ),
+    status_filter: str | None = Query(
+        default=None, alias="status", description="Filter by status (SUCCESS, FAILED, DENIED)"
+    ),
+    limit: int = Query(default=50, ge=1, le=500, description="Max audit entries to retrieve"),
+) -> AuditLogListResponse:
+    """Retrieve immutable enterprise audit logs with strict tenant isolation.
+
+    AUDITOR role may only view audit entries for their own tenant organization.
+    SYSTEM_ADMIN role may inspect audit records across any or all tenants.
+    """
+    if not user.has_role(UserRole.SYSTEM_ADMIN):
+        if tenant_id and tenant_id != user.tenant_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "TENANT_ACCESS_DENIED",
+                    "message": (
+                        f"Auditor principal is not authorized to access "
+                        f"audit trail for tenant '{tenant_id}'."
+                    ),
+                },
+            )
+        effective_tenant = user.tenant_id
+    else:
+        effective_tenant = tenant_id
+
+    audit = get_audit_logger()
+    entries = audit.get_logs(
+        tenant_id=effective_tenant,
+        user_id=user_id,
+        action=action,
+        resource_id=resource_id,
+        status=status_filter,
+        limit=limit,
+    )
+
+    formatted = [
+        AuditLogItemResponse(
+            event_id=entry.event_id,
+            timestamp=entry.timestamp,
+            user_id=entry.user_id,
+            tenant_id=entry.tenant_id,
+            role=entry.role,
+            action=entry.action,
+            resource_id=entry.resource_id,
+            status=entry.status,
+            details=entry.details,
+        )
+        for entry in entries
+    ]
+
+    return AuditLogListResponse(
+        total_logs=len(formatted),
+        logs=formatted,
+    )
+
+
+# ------------------------------------------------------------------------------
+# 11. Mock OIDC Authentication & Tenant Binding Token Minting
+# ------------------------------------------------------------------------------
+@router_v4.get(
+    "/auth/mock-token",
+    summary="Generate Mock Enterprise JWT Token",
+    tags=["Authentication & Multi-Tenancy"],
+)
+@router_v4.post(
+    "/auth/mock-token",
+    summary="Generate Mock Enterprise JWT Token",
+    tags=["Authentication & Multi-Tenancy"],
+)
+def get_mock_token(
+    role: str = Query("CLINICIAN", description="Target RBAC role"),
+    tenant_id: str = Query("tenant_hospital_a", description="Target healthcare tenant ID"),
+    username: str | None = Query(None, description="Optional username"),
+) -> dict[str, Any]:
+    """Generate a signed mock JWT token bound to the requested role and tenant."""
+    from medtext2kg.config import get_settings
+
+    if not get_settings().demo_mode:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Not found."})
+    validator = get_jwt_validator()
+    token, user = validator.create_mock_token(
+        role=role,
+        tenant_id=tenant_id,
+        username=username,
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "tenant_id": user.tenant_id,
+        "user": user.model_dump(mode="json"),
+    }

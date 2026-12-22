@@ -45,10 +45,7 @@ def test_mask_us_phone_numbers(deid: ClinicalDeidentifier):
 
 
 def test_mask_ssn(deid: ClinicalDeidentifier):
-    text = (
-        "Patient SSN: 123-45-6789 verified on intake. "
-        "Guardian SSN is 987-65-4321."
-    )
+    text = "Patient SSN: 123-45-6789 verified on intake. Guardian SSN is 987-65-4321."
     sanitized, stats = deid.sanitize(text)
     assert "[SSN]" in sanitized
     assert "123-45-6789" not in sanitized
@@ -138,8 +135,13 @@ def test_comprehensive_hipaa_clinical_record(deid: ClinicalDeidentifier):
 
     # No PHI leak
     secrets = [
-        "Johnathan Doe", "04/12/1980", "742 Evergreen Terrace",
-        "(555) 019-2834", "123-45-6789", "45612", "Alice Smith",
+        "Johnathan Doe",
+        "04/12/1980",
+        "742 Evergreen Terrace",
+        "(555) 019-2834",
+        "123-45-6789",
+        "45612",
+        "Alice Smith",
     ]
     for secret in secrets:
         assert secret not in sanitized
