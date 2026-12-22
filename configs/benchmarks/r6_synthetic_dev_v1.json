@@ -1,0 +1,305 @@
+{
+  "dataset_id": "r6_synthetic_dev_fixture_v1",
+  "dataset_version": "0.1.0",
+  "fixture_status": "DEVELOPMENT_FIXTURE_ONLY",
+  "generator_version": "r6_synthetic_author_v1",
+  "gold_contract_id": "r5_05_gold_validation_contract_v1",
+  "gold_contract_version": "1.0.0",
+  "guideline_version": "r6_synthetic_annotation_guideline_v1_draft",
+  "ontology_id": "r3_ontology_v1",
+  "ontology_version": "3.0.0",
+  "random_seed": null,
+  "scenarios": [
+    {
+      "document_id": "r6dev-doc-001",
+      "patient_id": "SYN-R6-DEV-001",
+      "scenario_family_id": "r6dev-family-explicit-disease-a",
+      "categories": ["A_explicit"],
+      "source_text": "Asthma appears as a confirmed diagnosis in the invented case's admission narrative.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "invented case", "occurrence_index": 0},
+        {"annotation_id": "disease", "entity_type": "Disease", "mention": "Asthma", "occurrence_index": 0, "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "patient"}}
+      ],
+      "relations": [
+        {"annotation_id": "rel-disease", "source_entity_id": "patient", "target_entity_id": "disease", "relation_type": "HAS_DISEASE", "evidence_text": "confirmed diagnosis", "negated": false, "temporal": "current", "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "patient"}}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-002",
+      "patient_id": "SYN-R6-DEV-002",
+      "scenario_family_id": "r6dev-family-explicit-symptom-a",
+      "categories": ["A_explicit"],
+      "source_text": "At intake, persistent wheezing after exercise is attributed to the fictional subject.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "fictional subject", "occurrence_index": 0},
+        {"annotation_id": "symptom", "entity_type": "Symptom", "mention": "wheezing", "occurrence_index": 0, "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "patient"}}
+      ],
+      "relations": [
+        {"annotation_id": "rel-symptom", "source_entity_id": "patient", "target_entity_id": "symptom", "relation_type": "HAS_SYMPTOM", "evidence_text": "persistent wheezing after exercise is attributed to the fictional subject", "negated": false, "temporal": "current", "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "patient"}}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-003",
+      "patient_id": "SYN-R6-DEV-003",
+      "scenario_family_id": "r6dev-family-explicit-medication-a",
+      "categories": ["A_explicit"],
+      "source_text": "Medication reconciliation for this fictional subject lists amoxicillin twice daily as current.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "fictional subject", "occurrence_index": 0},
+        {"annotation_id": "drug", "entity_type": "Drug", "mention": "amoxicillin", "occurrence_index": 0}
+      ],
+      "relations": [
+        {"annotation_id": "rel-takes", "source_entity_id": "patient", "target_entity_id": "drug", "relation_type": "TAKES", "evidence_text": "lists amoxicillin twice daily as current", "negated": false, "temporal": "current", "properties": {"frequency": "twice daily"}, "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "patient"}}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-004",
+      "patient_id": null,
+      "scenario_family_id": "r6dev-family-explicit-treatment-a",
+      "categories": ["A_explicit"],
+      "source_text": "Metformin is named in the diabetes treatment plan in the fictional care summary.",
+      "entities": [
+        {"annotation_id": "drug", "entity_type": "Drug", "mention": "Metformin", "occurrence_index": 0},
+        {"annotation_id": "disease", "entity_type": "Disease", "mention": "diabetes", "occurrence_index": 0}
+      ],
+      "relations": [
+        {"annotation_id": "rel-treats", "source_entity_id": "drug", "target_entity_id": "disease", "relation_type": "TREATS", "evidence_text": "Metformin is named in the diabetes treatment plan", "negated": false, "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "unknown"}}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-005",
+      "patient_id": "SYN-R6-DEV-005",
+      "scenario_family_id": "r6dev-family-explicit-underwent-test-a",
+      "categories": ["A_explicit"],
+      "source_text": "A spirometry test is listed in the invented individual's encounter log from yesterday.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "invented individual", "occurrence_index": 0},
+        {"annotation_id": "test", "entity_type": "Test", "mention": "spirometry test", "occurrence_index": 0}
+      ],
+      "relations": [
+        {"annotation_id": "rel-underwent", "source_entity_id": "patient", "target_entity_id": "test", "relation_type": "UNDERWENT_TEST", "evidence_text": "spirometry test is listed in the invented individual's encounter log from yesterday", "negated": false, "temporal": "past", "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "past", "experiencer": "patient"}}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-006",
+      "patient_id": null,
+      "scenario_family_id": "r6dev-family-explicit-indicates-a",
+      "categories": ["A_explicit"],
+      "source_text": "The report interprets the spirometry test result as evidence of obstructive lung disease.",
+      "entities": [
+        {"annotation_id": "test", "entity_type": "Test", "mention": "spirometry test", "occurrence_index": 0},
+        {"annotation_id": "disease", "entity_type": "Disease", "mention": "obstructive lung disease", "occurrence_index": 0}
+      ],
+      "relations": [
+        {"annotation_id": "rel-indicates", "source_entity_id": "test", "target_entity_id": "disease", "relation_type": "INDICATES", "evidence_text": "spirometry test result as evidence of obstructive lung disease", "negated": false, "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "unknown"}}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-007",
+      "patient_id": "SYN-R6-DEV-007",
+      "scenario_family_id": "r6dev-family-compositional-all-relations-b",
+      "categories": ["B_compositional", "E_hard_variation"],
+      "source_text": "At intake, asthma and diabetes appear in the fictional subject's problem list. At the fictional subject's follow-up, fatigue accompanies exercise-linked wheezing; medication records list salbutamol and metformin as current; spirometry and blood testing are recorded as completed. A separate interpretation links the spirometry finding to asthma and names metformin in the diabetes treatment plan.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "fictional subject", "occurrence_index": 0},
+        {"annotation_id": "disease-asthma", "entity_type": "Disease", "mention": "asthma", "occurrence_index": 0},
+        {"annotation_id": "disease-diabetes", "entity_type": "Disease", "mention": "diabetes", "occurrence_index": 0},
+        {"annotation_id": "symptom-wheezing", "entity_type": "Symptom", "mention": "wheezing", "occurrence_index": 0},
+        {"annotation_id": "symptom-fatigue", "entity_type": "Symptom", "mention": "fatigue", "occurrence_index": 0},
+        {"annotation_id": "drug-salbutamol", "entity_type": "Drug", "mention": "salbutamol", "occurrence_index": 0},
+        {"annotation_id": "drug-metformin", "entity_type": "Drug", "mention": "metformin", "occurrence_index": 0},
+        {"annotation_id": "test-spirometry", "entity_type": "Test", "mention": "spirometry", "occurrence_index": 0},
+        {"annotation_id": "test-blood", "entity_type": "Test", "mention": "blood testing", "occurrence_index": 0}
+      ],
+      "relations": [
+        {"annotation_id": "rel-has-asthma", "source_entity_id": "patient", "target_entity_id": "disease-asthma", "relation_type": "HAS_DISEASE", "evidence_text": "asthma and diabetes appear in the fictional subject's problem list", "negated": false},
+        {"annotation_id": "rel-has-diabetes", "source_entity_id": "patient", "target_entity_id": "disease-diabetes", "relation_type": "HAS_DISEASE", "evidence_text": "asthma and diabetes appear in the fictional subject's problem list", "evidence_occurrence_index": 0, "negated": false},
+        {"annotation_id": "rel-has-wheezing", "source_entity_id": "patient", "target_entity_id": "symptom-wheezing", "relation_type": "HAS_SYMPTOM", "evidence_text": "exercise-linked wheezing", "negated": false},
+        {"annotation_id": "rel-has-fatigue", "source_entity_id": "patient", "target_entity_id": "symptom-fatigue", "relation_type": "HAS_SYMPTOM", "evidence_text": "fatigue accompanies exercise-linked wheezing", "negated": false},
+        {"annotation_id": "rel-takes-salbutamol", "source_entity_id": "patient", "target_entity_id": "drug-salbutamol", "relation_type": "TAKES", "evidence_text": "medication records list salbutamol and metformin as current", "negated": false},
+        {"annotation_id": "rel-takes-metformin", "source_entity_id": "patient", "target_entity_id": "drug-metformin", "relation_type": "TAKES", "evidence_text": "medication records list salbutamol and metformin as current", "evidence_occurrence_index": 0, "negated": false},
+        {"annotation_id": "rel-underwent-spirometry", "source_entity_id": "patient", "target_entity_id": "test-spirometry", "relation_type": "UNDERWENT_TEST", "evidence_text": "spirometry and blood testing are recorded as completed", "negated": false},
+        {"annotation_id": "rel-underwent-blood", "source_entity_id": "patient", "target_entity_id": "test-blood", "relation_type": "UNDERWENT_TEST", "evidence_text": "spirometry and blood testing are recorded as completed", "evidence_occurrence_index": 0, "negated": false},
+        {"annotation_id": "rel-indicates-asthma", "source_entity_id": "test-spirometry", "target_entity_id": "disease-asthma", "relation_type": "INDICATES", "evidence_text": "links the spirometry finding to asthma", "negated": false},
+        {"annotation_id": "rel-treats-diabetes", "source_entity_id": "drug-metformin", "target_entity_id": "disease-diabetes", "relation_type": "TREATS", "evidence_text": "names metformin in the diabetes treatment plan", "evidence_occurrence_index": 0, "negated": false}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-008",
+      "patient_id": "SYN-R6-DEV-008",
+      "scenario_family_id": "r6dev-family-negated-disease-c",
+      "categories": ["C_context", "F_negative_boundary"],
+      "source_text": "Pneumonia is explicitly ruled out for the fictional person.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "fictional person", "occurrence_index": 0},
+        {"annotation_id": "disease", "entity_type": "Disease", "mention": "Pneumonia", "occurrence_index": 0, "context": {"assertion": "negative", "negation": "negated", "certainty": "certain", "temporality": "unknown", "experiencer": "patient"}}
+      ],
+      "relations": [
+        {"annotation_id": "rel-denies-disease", "source_entity_id": "patient", "target_entity_id": "disease", "relation_type": "HAS_DISEASE", "evidence_text": "Pneumonia is explicitly ruled out", "negated": true, "context": {"assertion": "negative", "negation": "negated", "certainty": "certain", "temporality": "unknown", "experiencer": "patient"}}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-009",
+      "patient_id": "SYN-R6-DEV-009",
+      "scenario_family_id": "r6dev-family-temporal-change-c",
+      "categories": ["C_context"],
+      "source_text": "The record marks hypertension as historical; an aspirin entry is marked active today for the fictional person.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "fictional person", "occurrence_index": 0},
+        {"annotation_id": "disease", "entity_type": "Disease", "mention": "hypertension", "occurrence_index": 0, "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "historical", "experiencer": "patient"}},
+        {"annotation_id": "drug", "entity_type": "Drug", "mention": "aspirin", "occurrence_index": 0}
+      ],
+      "relations": [
+        {"annotation_id": "rel-history", "source_entity_id": "patient", "target_entity_id": "disease", "relation_type": "HAS_DISEASE", "evidence_text": "record marks hypertension as historical", "negated": false, "temporal": "historical", "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "historical", "experiencer": "patient"}},
+        {"annotation_id": "rel-current-med", "source_entity_id": "patient", "target_entity_id": "drug", "relation_type": "TAKES", "evidence_text": "aspirin entry is marked active today for the fictional person", "negated": false, "temporal": "current", "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "patient"}}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-010",
+      "patient_id": "SYN-R6-DEV-010",
+      "scenario_family_id": "r6dev-family-uncertain-family-history-c",
+      "categories": ["C_context", "D_unsupported_inference"],
+      "source_text": "The invented subject may have asthma, while a sibling is documented with eczema.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "invented subject", "occurrence_index": 0},
+        {"annotation_id": "suspected-disease", "entity_type": "Disease", "mention": "asthma", "occurrence_index": 0, "context": {"assertion": "uncertain", "negation": "affirmed", "certainty": "uncertain", "temporality": "unknown", "experiencer": "patient"}},
+        {"annotation_id": "family-disease", "entity_type": "Disease", "mention": "eczema", "occurrence_index": 0, "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "family"}}
+      ],
+      "relations": []
+    },
+    {
+      "document_id": "r6dev-doc-011",
+      "patient_id": "SYN-R6-DEV-011",
+      "scenario_family_id": "r6dev-family-conflicting-assertions-c",
+      "categories": ["C_context", "F_boundary"],
+      "source_text": "One entry records diabetes for the invented subject; a later correction says that diabetes was never confirmed.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "invented subject", "occurrence_index": 0},
+        {"annotation_id": "disease", "entity_type": "Disease", "mention": "diabetes", "occurrence_index": 0, "context": {"assertion": "uncertain", "negation": "unknown", "certainty": "uncertain", "temporality": "unknown", "experiencer": "patient"}}
+      ],
+      "relations": []
+    },
+    {
+      "document_id": "r6dev-doc-012",
+      "patient_id": "SYN-R6-DEV-012",
+      "scenario_family_id": "r6dev-family-no-implied-relations-d",
+      "categories": ["D_unsupported_inference"],
+      "source_text": "Aspirin appears on the invented subject's current medication list, and the visit record lists a completed ECG; the note states that neither a treatment purpose nor a diagnostic finding was documented.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "invented subject", "occurrence_index": 0},
+        {"annotation_id": "drug", "entity_type": "Drug", "mention": "Aspirin", "occurrence_index": 0},
+        {"annotation_id": "test", "entity_type": "Test", "mention": "ECG", "occurrence_index": 0}
+      ],
+      "relations": [
+        {"annotation_id": "rel-takes", "source_entity_id": "patient", "target_entity_id": "drug", "relation_type": "TAKES", "evidence_text": "Aspirin appears on the invented subject's current medication list", "negated": false},
+        {"annotation_id": "rel-underwent", "source_entity_id": "patient", "target_entity_id": "test", "relation_type": "UNDERWENT_TEST", "evidence_text": "visit record lists a completed ECG", "negated": false}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-013",
+      "patient_id": "SYN-R6-DEV-013",
+      "scenario_family_id": "r6dev-family-family-history-not-patient-d",
+      "categories": ["D_unsupported_inference"],
+      "source_text": "Fatigue is noted for the fictional subject. The subject's mother has diabetes, but no diagnosis is stated for the subject.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "fictional subject", "occurrence_index": 0},
+        {"annotation_id": "symptom", "entity_type": "Symptom", "mention": "Fatigue", "occurrence_index": 0, "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "patient"}},
+        {"annotation_id": "family-disease", "entity_type": "Disease", "mention": "diabetes", "occurrence_index": 0, "context": {"assertion": "positive", "negation": "affirmed", "certainty": "certain", "temporality": "current", "experiencer": "family"}}
+      ],
+      "relations": [
+        {"annotation_id": "rel-symptom", "source_entity_id": "patient", "target_entity_id": "symptom", "relation_type": "HAS_SYMPTOM", "evidence_text": "Fatigue is noted for the fictional subject", "negated": false}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-014",
+      "patient_id": "SYN-R6-DEV-014",
+      "scenario_family_id": "r6dev-family-long-distance-radiology-e",
+      "categories": ["E_hard_variation"],
+      "source_text": "After the second assessment and several lines of unrelated scheduling detail, a chest radiograph was obtained during last month's visit for the fictional participant. A separate result attributes the pneumonia finding to that radiograph.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "fictional participant", "occurrence_index": 0},
+        {"annotation_id": "test", "entity_type": "Test", "mention": "chest radiograph", "occurrence_index": 0},
+        {"annotation_id": "disease", "entity_type": "Disease", "mention": "pneumonia", "occurrence_index": 0}
+      ],
+      "relations": [
+        {"annotation_id": "rel-underwent", "source_entity_id": "patient", "target_entity_id": "test", "relation_type": "UNDERWENT_TEST", "evidence_text": "chest radiograph was obtained during last month's visit for the fictional participant", "negated": false, "temporal": "past"},
+        {"annotation_id": "rel-indicates", "source_entity_id": "test", "target_entity_id": "disease", "relation_type": "INDICATES", "evidence_text": "attributes the pneumonia finding to that radiograph", "negated": false}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-015",
+      "patient_id": "SYN-R6-DEV-015",
+      "scenario_family_id": "r6dev-family-ambiguous-reference-e",
+      "categories": ["E_hard_variation", "F_insufficient_evidence"],
+      "source_text": "The invented subject reviewed the result after the clinic called. It was abnormal, but the report never names a condition or test.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "invented subject", "occurrence_index": 0}
+      ],
+      "relations": []
+    },
+    {
+      "document_id": "r6dev-doc-016",
+      "patient_id": null,
+      "scenario_family_id": "r6dev-family-structured-distractors-e",
+      "categories": ["E_hard_variation"],
+      "source_text": "Medication list: metformin (current). Assessment: the invented note says the diabetes is being managed with metformin.",
+      "entities": [
+        {"annotation_id": "drug", "entity_type": "Drug", "mention": "metformin", "occurrence_index": 0},
+        {"annotation_id": "disease", "entity_type": "Disease", "mention": "diabetes", "occurrence_index": 0}
+      ],
+      "relations": [
+        {"annotation_id": "rel-treats", "source_entity_id": "drug", "target_entity_id": "disease", "relation_type": "TREATS", "evidence_text": "diabetes is being managed with metformin", "negated": false}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-017",
+      "patient_id": null,
+      "scenario_family_id": "r6dev-family-unsupported-concept-f",
+      "categories": ["F_unsupported_concept"],
+      "source_text": "The fictional research paragraph mentions BRCA1 and a care pathway but makes no patient-level assertion.",
+      "entities": [],
+      "relations": [],
+      "unsupported_mentions": [
+        {"mention": "BRCA1", "occurrence_index": 0, "reason": "Gene is outside the R3 entity schema."},
+        {"mention": "care pathway", "occurrence_index": 0, "reason": "Not a supported R3 entity type."}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-018",
+      "patient_id": null,
+      "scenario_family_id": "r6dev-family-empty-graph-f",
+      "categories": ["F_empty_graph"],
+      "source_text": "Appointment postponed because the scanner is offline.",
+      "entities": [],
+      "relations": []
+    },
+    {
+      "document_id": "r6dev-doc-019",
+      "patient_id": null,
+      "scenario_family_id": "r6dev-family-negated-indicates-f",
+      "categories": ["F_negative_boundary"],
+      "source_text": "The imaging report classifies the chest radiograph result as negative for pneumonia.",
+      "entities": [
+        {"annotation_id": "test", "entity_type": "Test", "mention": "chest radiograph", "occurrence_index": 0},
+        {"annotation_id": "disease", "entity_type": "Disease", "mention": "pneumonia", "occurrence_index": 0, "context": {"assertion": "negative", "negation": "negated", "certainty": "certain", "temporality": "current", "experiencer": "unknown"}}
+      ],
+      "relations": [
+        {"annotation_id": "rel-not-indicates", "source_entity_id": "test", "target_entity_id": "disease", "relation_type": "INDICATES", "evidence_text": "chest radiograph result as negative for pneumonia", "negated": true, "context": {"assertion": "negative", "negation": "negated", "certainty": "certain", "temporality": "current", "experiencer": "unknown"}}
+      ]
+    },
+    {
+      "document_id": "r6dev-doc-020",
+      "patient_id": "SYN-R6-DEV-020",
+      "scenario_family_id": "r6dev-family-negated-takes-f",
+      "categories": ["F_negative_boundary", "C_context"],
+      "source_text": "The fictional participant confirms that insulin was not taken last evening.",
+      "entities": [
+        {"annotation_id": "patient", "entity_type": "Patient", "mention": "fictional participant", "occurrence_index": 0},
+        {"annotation_id": "drug", "entity_type": "Drug", "mention": "insulin", "occurrence_index": 0}
+      ],
+      "relations": [
+        {"annotation_id": "rel-not-takes", "source_entity_id": "patient", "target_entity_id": "drug", "relation_type": "TAKES", "evidence_text": "insulin was not taken last evening", "negated": true, "temporal": "past", "context": {"assertion": "negative", "negation": "negated", "certainty": "certain", "temporality": "past", "experiencer": "patient"}}
+      ]
+    }
+  ]
+}
