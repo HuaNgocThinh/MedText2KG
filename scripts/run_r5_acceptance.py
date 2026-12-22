@@ -207,7 +207,15 @@ def _external_environment(cache_root: Path) -> dict[str, str]:
     cache_root = cache_root.resolve()
     cache_root.mkdir(parents=True, exist_ok=True)
     environment = dict(os.environ)
-    for key in ("PYTHONPATH", "UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"):
+    for key in (
+        "PYTHONPATH",
+        "UV_PROJECT_ENVIRONMENT",
+        "VIRTUAL_ENV",
+        "R5_ACCEPTANCE_PROTOCOL_DOCUMENT",
+        "R5_ACCEPTANCE_PROTOCOL_DOCUMENT_SHA256",
+        "R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT",
+        "R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT_SHA256",
+    ):
         environment.pop(key, None)
     environment.update(
         {
@@ -219,6 +227,69 @@ def _external_environment(cache_root: Path) -> dict[str, str]:
         }
     )
     return environment
+
+
+def _resolve_external_protocol_file(
+    path: Path,
+    expected_sha256: str,
+    *,
+    source_root: Path,
+    source_repository: Path | None = None,
+    label: str,
+) -> dict[str, str]:
+    """Resolve one owner-held protocol input without copying it into the archive."""
+    requested = Path(path).expanduser()
+    if requested.is_symlink():
+        raise AcceptanceError(f"{label} must not be a symlink")
+    if not SHA256_RE.fullmatch(expected_sha256):
+        raise AcceptanceError(f"{label} SHA-256 must be lowercase hexadecimal")
+    try:
+        resolved = requested.resolve(strict=True)
+    except OSError as exc:
+        raise AcceptanceError(f"{label} is not readable: {requested}") from exc
+    if not resolved.is_file():
+        raise AcceptanceError(f"{label} must be a regular file: {resolved}")
+    if _paths_overlap(resolved, source_root.resolve()) or _paths_overlap(
+        resolved, ROOT_DIR.resolve()
+    ):
+        raise AcceptanceError(f"{label} must remain outside both verified source trees")
+    if source_repository is not None and _paths_overlap(resolved, source_repository.resolve()):
+        raise AcceptanceError(f"{label} must remain outside the independent repository")
+    try:
+        actual_sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest()
+    except OSError as exc:
+        raise AcceptanceError(f"{label} is not readable: {resolved}") from exc
+    if actual_sha256 != expected_sha256:
+        raise AcceptanceError(f"{label} SHA-256 mismatch")
+    return {"path": str(resolved), "sha256": actual_sha256}
+
+
+def _resolve_external_protocol_inputs(
+    *,
+    protocol_document: Path,
+    protocol_document_sha256: str,
+    metric_matrix_document: Path,
+    metric_matrix_document_sha256: str,
+    source_root: Path,
+    source_repository: Path | None = None,
+) -> dict[str, dict[str, str]]:
+    """Verify the complete external protocol input set and return safe identities."""
+    return {
+        "protocol_document": _resolve_external_protocol_file(
+            protocol_document,
+            protocol_document_sha256,
+            source_root=source_root,
+            source_repository=source_repository,
+            label="protocol document",
+        ),
+        "metric_matrix_document": _resolve_external_protocol_file(
+            metric_matrix_document,
+            metric_matrix_document_sha256,
+            source_root=source_root,
+            source_repository=source_repository,
+            label="metric matrix document",
+        ),
+    }
 
 
 def _paths_overlap(first: Path, second: Path) -> bool:
@@ -648,6 +719,10 @@ def build_acceptance_commands(
     include_artifact_tests: bool = False,
     include_e2e: bool = True,
     artifact_contract: Path = DEFAULT_ARTIFACT_CONTRACT,
+    protocol_document: Path | None = None,
+    protocol_document_sha256: str | None = None,
+    metric_matrix_document: Path | None = None,
+    metric_matrix_document_sha256: str | None = None,
 ) -> list[CheckSpec]:
     """Return the deterministic command plan used by a real acceptance run."""
     root = root.resolve()
@@ -664,6 +739,37 @@ def build_acceptance_commands(
     else:
         raise AcceptanceError("acceptance caches must be outside the verified source tree")
     environment = _external_environment(cache_root)
+    protocol_values = (
+        protocol_document,
+        protocol_document_sha256,
+        metric_matrix_document,
+        metric_matrix_document_sha256,
+    )
+    if any(value is not None for value in protocol_values):
+        if not all(value is not None for value in protocol_values):
+            raise AcceptanceError("all four external protocol input values are required together")
+        protocol_inputs = _resolve_external_protocol_inputs(
+            protocol_document=protocol_document,
+            protocol_document_sha256=protocol_document_sha256,
+            metric_matrix_document=metric_matrix_document,
+            metric_matrix_document_sha256=metric_matrix_document_sha256,
+            source_root=root,
+            source_repository=repository,
+        )
+        environment.update(
+            {
+                "R5_ACCEPTANCE_PROTOCOL_DOCUMENT": protocol_inputs["protocol_document"]["path"],
+                "R5_ACCEPTANCE_PROTOCOL_DOCUMENT_SHA256": protocol_inputs["protocol_document"][
+                    "sha256"
+                ],
+                "R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT": protocol_inputs["metric_matrix_document"][
+                    "path"
+                ],
+                "R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT_SHA256": protocol_inputs[
+                    "metric_matrix_document"
+                ]["sha256"],
+            }
+        )
     pytest_cache = cache_root / "pytest"
     pytest_cache.mkdir(parents=True, exist_ok=True)
     commands = [
@@ -1119,6 +1225,17 @@ def run_acceptance(args: argparse.Namespace) -> int:
         raise AcceptanceError("source archive SHA-256 must be lowercase hexadecimal")
     if not COMMIT_RE.fullmatch(args.source_commit_sha):
         raise AcceptanceError("source commit SHA must be a 40-character hexadecimal SHA")
+    protocol_values = (
+        args.protocol_document,
+        args.protocol_document_sha256,
+        args.metric_matrix_document,
+        args.metric_matrix_document_sha256,
+    )
+    if not all(value is not None for value in protocol_values):
+        raise AcceptanceError(
+            "real acceptance requires explicit external protocol and metric-matrix paths "
+            "with their SHA-256 values"
+        )
     archive = Path(args.source_archive).expanduser().resolve()
     repository = Path(args.source_repository).expanduser().resolve()
     output_dir = Path(args.output_dir).expanduser().resolve()
@@ -1133,6 +1250,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
     commands: list[CheckSpec] = []
     artifact_root: Path | None = None
     artifact_delivery: dict[str, Any] | None = None
+    protocol_inputs: dict[str, dict[str, str]] | None = None
     artifact_contract = Path(args.artifact_contract)
     if artifact_contract.is_absolute() or ".." in artifact_contract.parts:
         raise AcceptanceError("artifact contract must be a source-relative path")
@@ -1142,6 +1260,24 @@ def run_acceptance(args: argparse.Namespace) -> int:
         workspace_path = Path(workspace)
         workspace_path_for_cleanup = workspace_path
         source_root = _safe_extract(archive, workspace_path / "source")
+        protocol_inputs = _resolve_external_protocol_inputs(
+            protocol_document=args.protocol_document,
+            protocol_document_sha256=args.protocol_document_sha256,
+            metric_matrix_document=args.metric_matrix_document,
+            metric_matrix_document_sha256=args.metric_matrix_document_sha256,
+            source_root=source_root,
+            source_repository=repository,
+        )
+        checks.append(
+            CheckResult(
+                "protocol_input_preflight",
+                "passed",
+                0,
+                ("verify_external_protocol_inputs",),
+                0.0,
+                detail="protocol and metric matrix SHA-256 values verified",
+            )
+        )
         provenance = verify_archive_provenance(
             archive,
             expected_sha256=args.source_archive_sha256,
@@ -1169,6 +1305,10 @@ def run_acceptance(args: argparse.Namespace) -> int:
             include_artifact_tests=True,
             include_e2e=True,
             artifact_contract=artifact_contract,
+            protocol_document=Path(protocol_inputs["protocol_document"]["path"]),
+            protocol_document_sha256=protocol_inputs["protocol_document"]["sha256"],
+            metric_matrix_document=Path(protocol_inputs["metric_matrix_document"]["path"]),
+            metric_matrix_document_sha256=protocol_inputs["metric_matrix_document"]["sha256"],
         )
         artifact_ready = False
         artifact_block_reason = "artifact preflight did not verify all required artifacts"
@@ -1272,6 +1412,37 @@ def run_acceptance(args: argparse.Namespace) -> int:
                 )
         post_started = time.monotonic()
         try:
+            _resolve_external_protocol_inputs(
+                protocol_document=Path(protocol_inputs["protocol_document"]["path"]),
+                protocol_document_sha256=protocol_inputs["protocol_document"]["sha256"],
+                metric_matrix_document=Path(protocol_inputs["metric_matrix_document"]["path"]),
+                metric_matrix_document_sha256=protocol_inputs["metric_matrix_document"]["sha256"],
+                source_root=source_root,
+                source_repository=repository,
+            )
+        except (AcceptanceError, OSError) as exc:
+            checks.append(
+                CheckResult(
+                    "protocol_input_integrity",
+                    "failed",
+                    None,
+                    ("verify_external_protocol_inputs_after_tests",),
+                    time.monotonic() - post_started,
+                    detail=str(exc),
+                )
+            )
+        else:
+            checks.append(
+                CheckResult(
+                    "protocol_input_integrity",
+                    "passed",
+                    0,
+                    ("verify_external_protocol_inputs_after_tests",),
+                    time.monotonic() - post_started,
+                    detail="protocol and metric matrix remained unchanged during acceptance",
+                )
+            )
+        try:
             final_provenance = verify_archive_provenance(
                 archive,
                 expected_sha256=args.source_archive_sha256,
@@ -1344,6 +1515,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
         "artifact_delivery": artifact_delivery,
         "artifact_root": str(artifact_root) if artifact_root is not None else None,
         "artifact_contract": str(artifact_contract),
+        "protocol_inputs": protocol_inputs,
         "sealed_evaluation": {"authorized": False, "accessed": False},
         "cleanup": {
             "temporary_source_removed": workspace_path_for_cleanup is not None
@@ -1364,6 +1536,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-archive-sha256")
     parser.add_argument("--source-commit-sha")
     parser.add_argument("--source-repository", type=Path)
+    parser.add_argument("--protocol-document", type=Path)
+    parser.add_argument("--protocol-document-sha256")
+    parser.add_argument("--metric-matrix-document", type=Path)
+    parser.add_argument("--metric-matrix-document-sha256")
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/r5-acceptance"))
     parser.add_argument("--cache-dir", type=Path)
     parser.add_argument(

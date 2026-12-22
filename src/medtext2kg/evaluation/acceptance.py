@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from enum import StrEnum
@@ -66,6 +67,11 @@ from medtext2kg.validation.ontology_validator import OntologyValidator
 ACCEPTANCE_RESULT_ID = "r5_05_07_acceptance_result_v1"
 ACCEPTANCE_RESULT_VERSION = "1.0.0"
 PROTOCOL_DOCUMENT = Path("docs/r5/r5_05_02_scientific_evaluation_protocol_v1.md")
+METRIC_MATRIX_DOCUMENT = Path("docs/r5/r5_05_02_metric_definition_matrix_v1.md")
+PROTOCOL_DOCUMENT_ENV = "R5_ACCEPTANCE_PROTOCOL_DOCUMENT"
+PROTOCOL_DOCUMENT_SHA256_ENV = "R5_ACCEPTANCE_PROTOCOL_DOCUMENT_SHA256"
+METRIC_MATRIX_DOCUMENT_ENV = "R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT"
+METRIC_MATRIX_DOCUMENT_SHA256_ENV = "R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT_SHA256"
 SOFTWARE_VERDICT = "R5_05_07_SOFTWARE_INTEGRATION_COMPLETE_PENDING_INDEPENDENT_REVIEW"
 SCIENTIFIC_BLOCKED = "R5_05_SCIENTIFIC_ACCEPTANCE_BLOCKED"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -289,8 +295,13 @@ class AcceptancePlan(BaseModel):
     synthetic_fixture: bool = False
     protocol_id: Literal["r5_05_scientific_evaluation_protocol_v1"] = R5_EVALUATION_PROTOCOL_ID
     protocol_version: Literal["1.0.1"] = R5_EVALUATION_PROTOCOL_VERSION
-    protocol_document: str = str(PROTOCOL_DOCUMENT)
-    protocol_document_sha256: str | None = Field(default=None, pattern=_SHA256_RE.pattern)
+    protocol_document: str = Field(
+        default_factory=lambda: str(configured_protocol_input_paths()[0])
+    )
+    protocol_document_sha256: str | None = Field(
+        default_factory=lambda: os.environ.get(PROTOCOL_DOCUMENT_SHA256_ENV),
+        pattern=_SHA256_RE.pattern,
+    )
     protocol_status: Literal["DRAFT_PENDING_OWNER_APPROVAL", "APPROVED"] = (
         "DRAFT_PENDING_OWNER_APPROVAL"
     )
@@ -491,13 +502,70 @@ def _safe_protocol_status(
     return "UNKNOWN"
 
 
+def configured_protocol_input_paths() -> tuple[Path, Path]:
+    """Return the configured protocol inputs after checking any supplied hashes.
+
+    Release acceptance can provide the two owner-held protocol documents from
+    outside the source archive. The configuration is all-or-none and both
+    external files must match their declared SHA-256 values.
+    """
+    values = {
+        PROTOCOL_DOCUMENT_ENV: os.environ.get(PROTOCOL_DOCUMENT_ENV),
+        PROTOCOL_DOCUMENT_SHA256_ENV: os.environ.get(PROTOCOL_DOCUMENT_SHA256_ENV),
+        METRIC_MATRIX_DOCUMENT_ENV: os.environ.get(METRIC_MATRIX_DOCUMENT_ENV),
+        METRIC_MATRIX_DOCUMENT_SHA256_ENV: os.environ.get(METRIC_MATRIX_DOCUMENT_SHA256_ENV),
+    }
+    if all(value is None for value in values.values()):
+        return PROTOCOL_DOCUMENT, METRIC_MATRIX_DOCUMENT
+    if not all(values.values()):
+        raise AcceptanceFailure("PROTOCOL_EXTERNAL_INPUT_CONFIGURATION_INCOMPLETE")
+
+    paths = (
+        Path(values[PROTOCOL_DOCUMENT_ENV] or ""),
+        Path(values[METRIC_MATRIX_DOCUMENT_ENV] or ""),
+    )
+    hashes = (
+        values[PROTOCOL_DOCUMENT_SHA256_ENV] or "",
+        values[METRIC_MATRIX_DOCUMENT_SHA256_ENV] or "",
+    )
+    for path, expected_sha256 in zip(paths, hashes, strict=True):
+        if not _SHA256_RE.fullmatch(expected_sha256):
+            raise AcceptanceFailure("PROTOCOL_EXTERNAL_INPUT_SHA256_INVALID")
+        if path.is_symlink() or not path.is_file():
+            raise AcceptanceFailure("PROTOCOL_EXTERNAL_INPUT_UNAVAILABLE")
+        try:
+            actual_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise AcceptanceFailure("PROTOCOL_EXTERNAL_INPUT_UNAVAILABLE") from exc
+        if actual_sha256 != expected_sha256:
+            raise AcceptanceFailure("PROTOCOL_EXTERNAL_INPUT_CHECKSUM_MISMATCH")
+    return paths
+
+
 def validate_protocol_document(
-    path: str | Path = PROTOCOL_DOCUMENT,
+    path: str | Path | None = None,
     *,
     expected_sha256: str | None = None,
+    metric_matrix_path: str | Path | None = None,
+    metric_matrix_expected_sha256: str | None = None,
 ) -> ProtocolValidation:
     """Validate the pinned R5 protocol header and required contract vocabulary."""
-    document_path = Path(path)
+    configured_inputs = bool(
+        os.environ.get(PROTOCOL_DOCUMENT_ENV)
+        or os.environ.get(PROTOCOL_DOCUMENT_SHA256_ENV)
+        or os.environ.get(METRIC_MATRIX_DOCUMENT_ENV)
+        or os.environ.get(METRIC_MATRIX_DOCUMENT_SHA256_ENV)
+    )
+    if path is None:
+        document_path, configured_matrix_path = configured_protocol_input_paths()
+        if configured_inputs:
+            expected_sha256 = expected_sha256 or os.environ.get(PROTOCOL_DOCUMENT_SHA256_ENV)
+            metric_matrix_expected_sha256 = metric_matrix_expected_sha256 or os.environ.get(
+                METRIC_MATRIX_DOCUMENT_SHA256_ENV
+            )
+    else:
+        document_path = Path(path)
+        configured_matrix_path = document_path.with_name(METRIC_MATRIX_DOCUMENT.name)
     try:
         raw = document_path.read_bytes()
     except (OSError, UnicodeError) as exc:
@@ -506,12 +574,26 @@ def validate_protocol_document(
     if expected_sha256 is not None and digest != expected_sha256:
         raise AcceptanceFailure("PROTOCOL_DOCUMENT_CHECKSUM_MISMATCH")
     text = raw.decode("utf-8")
-    metric_matrix = document_path.with_name("r5_05_02_metric_definition_matrix_v1.md")
+    metric_matrix = (
+        Path(metric_matrix_path) if metric_matrix_path is not None else configured_matrix_path
+    )
     if metric_matrix.is_file() and not metric_matrix.is_symlink():
         try:
-            text += "\n" + metric_matrix.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            pass
+            matrix_raw = metric_matrix.read_bytes()
+            matrix_digest = hashlib.sha256(matrix_raw).hexdigest()
+            if (
+                metric_matrix_expected_sha256 is not None
+                and matrix_digest != metric_matrix_expected_sha256
+            ):
+                raise AcceptanceFailure("METRIC_MATRIX_CHECKSUM_MISMATCH")
+            text += "\n" + matrix_raw.decode("utf-8")
+        except AcceptanceFailure:
+            raise
+        except (OSError, UnicodeError) as exc:
+            if metric_matrix_expected_sha256 is not None:
+                raise AcceptanceFailure("METRIC_MATRIX_UNAVAILABLE") from exc
+    elif metric_matrix_expected_sha256 is not None:
+        raise AcceptanceFailure("METRIC_MATRIX_UNAVAILABLE")
     id_match = re.search(r"^\| Protocol ID \| `([^`]+)` \|$", text, re.MULTILINE)
     version_match = re.search(r"^\| Version \| `([^`]+)` \|$", text, re.MULTILINE)
     status_match = re.search(r"^\| Status \| `([^`]+)` \|$", text, re.MULTILINE)
@@ -606,15 +688,27 @@ def validate_acceptance_plan(
     protocol_validation: ProtocolValidation | None = None,
 ) -> ProtocolValidation:
     """Validate a plan without treating plan content as an authority grant."""
-    protocol = protocol_validation or validate_protocol_document(
-        plan.protocol_document,
-        expected_sha256=plan.protocol_document_sha256,
+    configured_protocol_path, configured_matrix_path = configured_protocol_input_paths()
+    uses_configured_protocol = (
+        Path(plan.protocol_document).expanduser().resolve()
+        == configured_protocol_path.expanduser().resolve()
     )
-    if protocol_validation is not None:
-        checked = validate_protocol_document(
+
+    def validate_plan_document() -> ProtocolValidation:
+        return validate_protocol_document(
             plan.protocol_document,
             expected_sha256=plan.protocol_document_sha256,
+            metric_matrix_path=configured_matrix_path if uses_configured_protocol else None,
+            metric_matrix_expected_sha256=(
+                os.environ.get(METRIC_MATRIX_DOCUMENT_SHA256_ENV)
+                if uses_configured_protocol
+                else None
+            ),
         )
+
+    protocol = protocol_validation or validate_plan_document()
+    if protocol_validation is not None:
+        checked = validate_plan_document()
         if protocol != checked:
             raise AcceptanceFailure("PROTOCOL_VALIDATION_IDENTITY_MISMATCH")
     if not protocol.structural_valid:
@@ -1603,6 +1697,7 @@ __all__ = [
     "REQUIRED_METRICS",
     "SCIENTIFIC_BLOCKED",
     "STATISTICS_POLICY",
+    "configured_protocol_input_paths",
     "execute_acceptance",
     "holm_bonferroni",
     "load_acceptance_plan",

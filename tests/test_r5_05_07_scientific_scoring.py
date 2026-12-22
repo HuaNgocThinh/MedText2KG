@@ -22,6 +22,7 @@ from medtext2kg.evaluation import (
     TrustedComparisonApprovalRecord,
     authorize_scientific_comparison,
     compute_acceptance_plan_identity,
+    configured_protocol_input_paths,
     execute_acceptance,
     execute_scientific_comparison,
     load_verified_condition_run,
@@ -660,7 +661,7 @@ def test_f10_f12_authorized_three_condition_comparison_and_tamper_rejection(tmp_
         freeze, dataset, artifact_path=gold, artifact_root=tmp_path
     ).verified
 
-    protocol_source = repo_root / "docs/r5/r5_05_02_scientific_evaluation_protocol_v1.md"
+    protocol_source, matrix_source = configured_protocol_input_paths()
     protocol = tmp_path / "approved_protocol.md"
     protocol.write_text(
         protocol_source.read_text(encoding="utf-8").replace(
@@ -668,7 +669,6 @@ def test_f10_f12_authorized_three_condition_comparison_and_tamper_rejection(tmp_
         ),
         encoding="utf-8",
     )
-    matrix_source = protocol_source.with_name("r5_05_02_metric_definition_matrix_v1.md")
     (tmp_path / matrix_source.name).write_bytes(matrix_source.read_bytes())
     scope = ScientificEvaluationScope(
         scope_id="synthetic-comparison-scope",

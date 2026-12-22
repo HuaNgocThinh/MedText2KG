@@ -53,12 +53,16 @@ def test_acceptance_environment_does_not_leak_active_project_environment(monkeyp
     monkeypatch.setenv("PYTHONPATH", "/user/worktree/src")
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/user/worktree/.venv")
     monkeypatch.setenv("VIRTUAL_ENV", "/user/worktree/.venv")
+    monkeypatch.setenv("R5_ACCEPTANCE_PROTOCOL_DOCUMENT", "/unverified/protocol.md")
+    monkeypatch.setenv("R5_ACCEPTANCE_PROTOCOL_DOCUMENT_SHA256", "a" * 64)
 
     environment = acceptance._external_environment(tmp_path / "cache")
 
     assert "PYTHONPATH" not in environment
     assert "UV_PROJECT_ENVIRONMENT" not in environment
     assert "VIRTUAL_ENV" not in environment
+    assert "R5_ACCEPTANCE_PROTOCOL_DOCUMENT" not in environment
+    assert "R5_ACCEPTANCE_PROTOCOL_DOCUMENT_SHA256" not in environment
 
 
 def test_acceptance_plan_uses_explicit_external_artifact_root(tmp_path):
@@ -73,6 +77,76 @@ def test_acceptance_plan_uses_explicit_external_artifact_root(tmp_path):
 
     preflight = next(command for command in commands if command.name == "artifact_preflight")
     assert preflight.argv[preflight.argv.index("--root") + 1] == str(artifact_root.resolve())
+
+
+def test_acceptance_plan_passes_checksum_pinned_external_protocol_inputs(tmp_path):
+    protocol = tmp_path / "protocol.md"
+    matrix = tmp_path / "metric-matrix.md"
+    protocol.write_text("protocol", encoding="utf-8")
+    matrix.write_text("matrix", encoding="utf-8")
+    protocol_sha = hashlib.sha256(protocol.read_bytes()).hexdigest()
+    matrix_sha = hashlib.sha256(matrix.read_bytes()).hexdigest()
+
+    commands = acceptance.build_acceptance_commands(
+        tmp_path / "source",
+        cache_root=tmp_path / "cache",
+        include_e2e=False,
+        protocol_document=protocol,
+        protocol_document_sha256=protocol_sha,
+        metric_matrix_document=matrix,
+        metric_matrix_document_sha256=matrix_sha,
+    )
+
+    pytest_command = next(command for command in commands if command.name == "hermetic_pytest")
+    assert pytest_command.environment["R5_ACCEPTANCE_PROTOCOL_DOCUMENT"] == str(protocol.resolve())
+    assert pytest_command.environment["R5_ACCEPTANCE_PROTOCOL_DOCUMENT_SHA256"] == protocol_sha
+    assert pytest_command.environment["R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT"] == str(
+        matrix.resolve()
+    )
+    assert pytest_command.environment["R5_ACCEPTANCE_METRIC_MATRIX_DOCUMENT_SHA256"] == matrix_sha
+
+
+def test_acceptance_rejects_external_protocol_checksum_mismatch(tmp_path):
+    protocol = tmp_path / "protocol.md"
+    protocol.write_text("protocol", encoding="utf-8")
+
+    with pytest.raises(acceptance.AcceptanceError, match="SHA-256 mismatch"):
+        acceptance._resolve_external_protocol_file(
+            protocol,
+            "0" * 64,
+            source_root=tmp_path / "source",
+            label="protocol document",
+        )
+
+
+def test_acceptance_rejects_protocol_input_inside_independent_repository(tmp_path):
+    repository = tmp_path / "independent-repository"
+    repository.mkdir()
+    protocol = repository / "protocol.md"
+    protocol.write_text("protocol", encoding="utf-8")
+    digest = hashlib.sha256(protocol.read_bytes()).hexdigest()
+
+    with pytest.raises(acceptance.AcceptanceError, match="independent repository"):
+        acceptance._resolve_external_protocol_file(
+            protocol,
+            digest,
+            source_root=tmp_path / "source",
+            source_repository=repository,
+            label="protocol document",
+        )
+
+
+def test_acceptance_requires_all_external_protocol_inputs_together(tmp_path):
+    protocol = tmp_path / "protocol.md"
+    protocol.write_text("protocol", encoding="utf-8")
+
+    with pytest.raises(acceptance.AcceptanceError, match="all four"):
+        acceptance.build_acceptance_commands(
+            tmp_path / "source",
+            cache_root=tmp_path / "cache",
+            include_e2e=False,
+            protocol_document=protocol,
+        )
 
 
 def test_acceptance_rejects_artifact_root_overlapping_worktree(tmp_path):
@@ -536,6 +610,10 @@ def _acceptance_fixture_args(
     output_dir: Path,
     cache_dir: Path,
 ):
+    protocol = cache_dir.parent / "protocol.md"
+    matrix = cache_dir.parent / "metric-matrix.md"
+    protocol.write_text("protocol test input", encoding="utf-8")
+    matrix.write_text("matrix test input", encoding="utf-8")
     return acceptance.build_parser().parse_args(
         [
             "--source-archive",
@@ -546,6 +624,14 @@ def _acceptance_fixture_args(
             "a" * 40,
             "--source-repository",
             str(repository),
+            "--protocol-document",
+            str(protocol),
+            "--protocol-document-sha256",
+            hashlib.sha256(protocol.read_bytes()).hexdigest(),
+            "--metric-matrix-document",
+            str(matrix),
+            "--metric-matrix-document-sha256",
+            hashlib.sha256(matrix.read_bytes()).hexdigest(),
             "--artifact-root",
             str(artifact_root),
             "--output-dir",
