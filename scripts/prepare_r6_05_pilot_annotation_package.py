@@ -11,14 +11,15 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from medtext2kg.datasets.r6_05_pilot import (  # noqa: E402
-    R605_V2_OUTPUT_ROOT,
+    R605_PROTOCOL_V2_PATH,
+    R605_V3_OUTPUT_ROOT,
     R605PreparationError,
     prepare_r605_artifacts,
     verify_r605_artifacts,
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-PROTOCOL_PATH = REPOSITORY_ROOT / "configs" / "evaluation" / "r6_05_pilot_protocol_v1.yaml"
+PROTOCOL_PATH = R605_PROTOCOL_V2_PATH
 GUIDELINE_PATH = (
     REPOSITORY_ROOT / "configs" / "benchmarks" / "r6_05_pilot_annotation_guideline_v1.md"
 )
@@ -30,8 +31,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--output-root",
         type=Path,
-        default=R605_V2_OUTPUT_ROOT,
-        help="The owner-approved external artifact directory.",
+        default=R605_V3_OUTPUT_ROOT,
+        help="The owner-approved v3 external artifact directory.",
     )
     return parser.parse_args(argv)
 

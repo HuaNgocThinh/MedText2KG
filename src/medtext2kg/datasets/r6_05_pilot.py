@@ -16,8 +16,11 @@ from typing import Any
 
 import yaml
 
-R605_DATASET_ID = "r6_05_fresh_synthetic_pilot_v1"
-R605_PROTOCOL_ID = "r6_05_pilot_protocol_v1"
+R605_V1_DATASET_ID = "r6_05_fresh_synthetic_pilot_v1"
+R605_DATASET_ID = "r6_05_fresh_synthetic_pilot_v3"
+R605_V1_PROTOCOL_ID = "r6_05_pilot_protocol_v1"
+R605_V2_PROTOCOL_ID = "r6_05_pilot_protocol_v2"
+R605_PROTOCOL_ID = R605_V2_PROTOCOL_ID
 R605_GUIDELINE_ID = "r6_05_pilot_annotation_guideline_v1"
 R605_GUIDELINE_VERSION = "v1"
 R605_ONTOLOGY_ID = "r3_ontology_v1"
@@ -28,13 +31,13 @@ R605_V1_OUTPUT_ROOT = Path(
     "MedText2KG-r6-artifacts/r6-05-pilot-annotation-preparation-v1"
 )
 R605_V2_OUTPUT_ROOT = R605_V1_OUTPUT_ROOT.with_name("r6-05-pilot-annotation-preparation-v2")
-R605_OUTPUT_ROOT = R605_V2_OUTPUT_ROOT
-R605_PROTOCOL_PATH = (
-    Path(__file__).resolve().parents[3]
-    / "configs"
-    / "evaluation"
-    / "r6_05_pilot_protocol_v1.yaml"
+R605_V3_OUTPUT_ROOT = R605_V1_OUTPUT_ROOT.with_name("r6-05-pilot-annotation-preparation-v3")
+R605_OUTPUT_ROOT = R605_V3_OUTPUT_ROOT
+R605_PROTOCOL_V1_PATH = (
+    Path(__file__).resolve().parents[3] / "configs" / "evaluation" / "r6_05_pilot_protocol_v1.yaml"
 )
+R605_PROTOCOL_V2_PATH = R605_PROTOCOL_V1_PATH.with_name("r6_05_pilot_protocol_v2.yaml")
+R605_PROTOCOL_PATH = R605_PROTOCOL_V2_PATH
 
 R605_ENTITY_TYPES = ("Patient", "Disease", "Drug", "Symptom", "Test")
 R605_RELATION_ENDPOINTS = {
@@ -126,48 +129,331 @@ _TESTS = (
     "joint fluid analysis",
 )
 
-# These source-only sentence frames are new R6-05 authoring material. Their
-# relation allocation stays in memory and is never written to registry/packets.
-_FRAMES: dict[str, tuple[str, ...]] = {
-    "HAS_DISEASE": (
-        "In a fictional intake note, the patient is documented as having {disease}.",
-        "The synthetic chart identifies {disease} as a diagnosis held by the fictional patient.",
-        "A made-up follow-up summary states that the patient has {disease}.",
-        "For this invented case, the record lists {disease} among the patient's conditions.",
+# Each row is one family-specific authoring template with two source realizations.
+# Relation type stays in the authoring plan and is not persisted per document.
+_FAMILY_PLANS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "r605-v3-template-001",
+        "HAS_DISEASE",
+        "In the fabricated intake, hypertension is named as a condition the fictional patient has.",
+        "A fictional chart entry says the patient has hypertension.",
     ),
-    "HAS_SYMPTOM": (
-        "The fictional patient reports {symptom} in the visit narrative.",
-        "An invented triage entry records that the patient is experiencing {symptom}.",
-        "The synthetic case note says the patient complains of {symptom}.",
-        "In this fictional encounter, the patient describes {symptom}.",
+    (
+        "r605-v3-template-002",
+        "HAS_DISEASE",
+        "The mock clinic summary lists asthma for its fictional patient.",
+        "Within this invented case, the patient's diagnosis is asthma.",
     ),
-    "TAKES": (
-        "The made-up medication reconciliation states that the patient takes {drug}.",
-        "A synthetic care note records {drug} as a medicine the fictional patient is taking.",
-        "In the invented chart, the patient is currently taking {drug}.",
-        "The fictional patient confirms taking {drug} during the medication review.",
+    (
+        "r605-v3-template-003",
+        "HAS_DISEASE",
+        "A fictional patient is recorded in the sample narrative as having migraine.",
+        "The made-up history note states that the patient has migraine.",
     ),
-    "TREATS": (
-        "The synthetic formulary note states that {drug} treats {disease}.",
-        "In a fictional reference entry, {drug} is described as a treatment for {disease}.",
-        "The invented care summary says clinicians use {drug} to treat {disease}.",
-        "A fictional treatment guide lists {drug} for management of {disease}.",
+    (
+        "r605-v3-template-004",
+        "HAS_DISEASE",
+        "For this invented visit, chronic kidney disease is documented as a condition "
+        "the patient has.",
+        "The synthetic record attributes chronic kidney disease to the fictional patient.",
     ),
-    "UNDERWENT_TEST": (
-        "A made-up encounter log records that the fictional patient underwent {test}.",
-        "The synthetic visit summary says the patient had {test} performed.",
-        "In this invented case, {test} was performed on the fictional patient.",
-        "The fictional chart confirms that the patient underwent {test}.",
+    (
+        "r605-v3-template-005",
+        "HAS_DISEASE",
+        "A training vignette identifies iron deficiency anemia as the patient's diagnosis.",
+        "The fictional note records that its patient has iron deficiency anemia.",
     ),
-    "INDICATES": (
-        "The synthetic report explicitly states that a positive {test} finding "
-        "indicates {disease}.",
-        "In the invented result note, {test} is said to indicate {disease}.",
-        "A fictional diagnostic summary says the result of {test} indicates {disease}.",
-        "The synthetic report links a {test} result to {disease}, stating that "
-        "it indicates the condition.",
+    (
+        "r605-v3-template-006",
+        "HAS_DISEASE",
+        "The mock chart marks osteoarthritis as a condition of the fictional patient.",
+        "A synthetic case description reports osteoarthritis in the patient.",
     ),
-}
+    (
+        "r605-v3-template-007",
+        "HAS_DISEASE",
+        "A fictional follow-up records that the patient has atrial fibrillation.",
+        "The invented assessment names atrial fibrillation as the patient's condition.",
+    ),
+    (
+        "r605-v3-template-008",
+        "HAS_DISEASE",
+        "Hypothyroidism is listed as a diagnosis for the fictional patient in this "
+        "synthetic record.",
+        "The made-up chart states that the patient has hypothyroidism.",
+    ),
+    (
+        "r605-v3-template-009",
+        "HAS_DISEASE",
+        "The artificial outpatient vignette attributes eczema to its fictional patient.",
+        "In the created case note, the patient is described as having eczema.",
+    ),
+    (
+        "r605-v3-template-010",
+        "HAS_SYMPTOM",
+        "The fictional patient describes dizziness during the mock visit.",
+        "A synthetic triage line records dizziness as something the patient is experiencing.",
+    ),
+    (
+        "r605-v3-template-011",
+        "HAS_SYMPTOM",
+        "In this constructed encounter, the patient reports nausea.",
+        "The invented visit note records nausea in the fictional patient's own complaint.",
+    ),
+    (
+        "r605-v3-template-012",
+        "HAS_SYMPTOM",
+        "A mock clinician's note says the fictional patient is experiencing shortness of breath.",
+        "The created scenario includes the patient's report of shortness of breath.",
+    ),
+    (
+        "r605-v3-template-013",
+        "HAS_SYMPTOM",
+        "The fictional case says the patient complains of joint stiffness.",
+        "The synthetic encounter document records joint stiffness as a patient-reported symptom.",
+    ),
+    (
+        "r605-v3-template-014",
+        "HAS_SYMPTOM",
+        "The made-up patient reports blurred vision in the invented appointment.",
+        "The fictional appointment record notes blurred vision among the patient's complaints.",
+    ),
+    (
+        "r605-v3-template-015",
+        "HAS_SYMPTOM",
+        "At synthetic check-in, the fictional patient reports a dry cough.",
+        "The constructed record says a dry cough is being experienced by the patient.",
+    ),
+    (
+        "r605-v3-template-016",
+        "HAS_SYMPTOM",
+        "The mock narrative documents palpitations in the fictional patient's symptom report.",
+        "The invented triage statement says the patient is having palpitations.",
+    ),
+    (
+        "r605-v3-template-017",
+        "HAS_SYMPTOM",
+        "In a fictional visit record, abdominal discomfort is reported by the patient.",
+        "The synthetic case records that its patient feels abdominal discomfort.",
+    ),
+    (
+        "r605-v3-template-018",
+        "HAS_SYMPTOM",
+        "The fabricated clinical vignette records fatigue as a symptom the patient has.",
+        "The created note includes the fictional patient's report of fatigue.",
+    ),
+    (
+        "r605-v3-template-019",
+        "TAKES",
+        "The fictional medication log states that the patient takes amlodipine.",
+        "In the mock reconciliation, amlodipine is confirmed as a medicine the patient takes.",
+    ),
+    (
+        "r605-v3-template-020",
+        "TAKES",
+        "A synthetic care record lists metformin as currently taken by the fictional patient.",
+        "The invented patient says they take metformin in the mock medication review.",
+    ),
+    (
+        "r605-v3-template-021",
+        "TAKES",
+        "The fictional chart states that lisinopril is taken by its patient.",
+        "A constructed medication review confirms the patient takes lisinopril.",
+    ),
+    (
+        "r605-v3-template-022",
+        "TAKES",
+        "The mock clinic record lists levothyroxine among the medicines the fictional "
+        "patient takes.",
+        "In this synthetic scenario, the patient reports taking levothyroxine.",
+    ),
+    (
+        "r605-v3-template-023",
+        "TAKES",
+        "The created reconciliation identifies albuterol as a drug the patient takes.",
+        "A fictional patient is documented as taking albuterol in the mock record.",
+    ),
+    (
+        "r605-v3-template-024",
+        "TAKES",
+        "According to the fabricated medication note, the patient takes omeprazole.",
+        "The synthetic list marks omeprazole as taken by the fictional patient.",
+    ),
+    (
+        "r605-v3-template-025",
+        "TAKES",
+        "The mock review notes the fictional patient takes atorvastatin.",
+        "A made-up chart records atorvastatin as one of the patient's current medicines.",
+    ),
+    (
+        "r605-v3-template-026",
+        "TAKES",
+        "In an invented case file, the patient is recorded taking apixaban.",
+        "The synthetic history explicitly says the fictional patient takes apixaban.",
+    ),
+    (
+        "r605-v3-template-027",
+        "TAKES",
+        "A fictional medicine reconciliation confirms that the patient takes sertraline.",
+        "The constructed patient record includes an explicit statement that sertraline is taken.",
+    ),
+    (
+        "r605-v3-template-028",
+        "TREATS",
+        "A mock treatment guide states that amlodipine treats hypertension.",
+        "In the invented formulary note, hypertension is treated with amlodipine.",
+    ),
+    (
+        "r605-v3-template-029",
+        "TREATS",
+        "The fictional drug reference says metformin treats type 2 diabetes.",
+        "A synthetic care guide identifies type 2 diabetes as treated with metformin.",
+    ),
+    (
+        "r605-v3-template-030",
+        "TREATS",
+        "A mock therapy memo identifies albuterol as a treatment for asthma.",
+        "The constructed clinical handbook says albuterol treats asthma.",
+    ),
+    (
+        "r605-v3-template-031",
+        "TREATS",
+        "A fictional therapy note names levothyroxine for treatment of hypothyroidism.",
+        "In the synthetic reference, hypothyroidism is treated with levothyroxine.",
+    ),
+    (
+        "r605-v3-template-032",
+        "TREATS",
+        "The fabricated drug guide describes sumatriptan as treating migraine.",
+        "A made-up clinical reference states that migraine is treated with sumatriptan.",
+    ),
+    (
+        "r605-v3-template-033",
+        "TREATS",
+        "The invented care summary says naproxen treats osteoarthritis.",
+        "A fictional medication monograph lists naproxen as therapy for osteoarthritis.",
+    ),
+    (
+        "r605-v3-template-034",
+        "TREATS",
+        "A synthetic treatment bulletin states hydroxychloroquine treats rheumatoid arthritis.",
+        "The artificial therapeutic reference describes rheumatoid arthritis as treated "
+        "by hydroxychloroquine.",
+    ),
+    (
+        "r605-v3-template-035",
+        "TREATS",
+        "The mock therapeutic record names mesalamine as a treatment for ulcerative colitis.",
+        "In a fictional drug guide, mesalamine treats ulcerative colitis.",
+    ),
+    (
+        "r605-v3-template-036",
+        "TREATS",
+        "A constructed treatment card states hydrocortisone treats eczema.",
+        "A synthetic clinical reference uses hydrocortisone to treat eczema.",
+    ),
+    (
+        "r605-v3-template-037",
+        "UNDERWENT_TEST",
+        "The fictional encounter log records the patient underwent an electrocardiogram.",
+        "A synthetic visit note says an electrocardiogram was performed on the patient.",
+    ),
+    (
+        "r605-v3-template-038",
+        "UNDERWENT_TEST",
+        "In the fabricated case, the patient completed spirometry.",
+        "The mock procedure record confirms spirometry was performed for the fictional patient.",
+    ),
+    (
+        "r605-v3-template-039",
+        "UNDERWENT_TEST",
+        "A fictional patient is documented as having undergone a complete blood count.",
+        "The invented chart records a complete blood count test on the patient.",
+    ),
+    (
+        "r605-v3-template-040",
+        "UNDERWENT_TEST",
+        "The mock record states that the fictional patient underwent a thyroid function panel.",
+        "In this constructed visit, a thyroid function panel was performed on the patient.",
+    ),
+    (
+        "r605-v3-template-041",
+        "UNDERWENT_TEST",
+        "The synthetic encounter note records a chest radiograph completed for the "
+        "fictional patient.",
+        "A made-up imaging log confirms that the patient underwent a chest radiograph.",
+    ),
+    (
+        "r605-v3-template-042",
+        "UNDERWENT_TEST",
+        "A fictional service record says the patient underwent a bone density scan.",
+        "The constructed visit summary reports a bone density scan was performed on the patient.",
+    ),
+    (
+        "r605-v3-template-043",
+        "UNDERWENT_TEST",
+        "The invented clinical note documents an echocardiogram performed for its patient.",
+        "A mock encounter entry confirms the fictional patient underwent an echocardiogram.",
+    ),
+    (
+        "r605-v3-template-044",
+        "UNDERWENT_TEST",
+        "In the fictional record, the patient had a renal ultrasound performed.",
+        "The created appointment note documents the patient underwent a renal ultrasound.",
+    ),
+    (
+        "r605-v3-template-045",
+        "INDICATES",
+        "A synthetic report states the spirometry result indicates asthma.",
+        "The fictional interpretation says a spirometry finding indicates asthma.",
+    ),
+    (
+        "r605-v3-template-046",
+        "INDICATES",
+        "The mock laboratory summary says a complete blood count result indicates iron "
+        "deficiency anemia.",
+        "A constructed report interprets the complete blood count as indicating iron "
+        "deficiency anemia.",
+    ),
+    (
+        "r605-v3-template-047",
+        "INDICATES",
+        "In the fabricated diagnostic note, the thyroid function panel indicates hypothyroidism.",
+        "The invented report explicitly states that a thyroid function panel result "
+        "indicates hypothyroidism.",
+    ),
+    (
+        "r605-v3-template-048",
+        "INDICATES",
+        "A fictional imaging interpretation states the chest radiograph indicates pneumonia.",
+        "The synthetic report says its chest radiograph result indicates pneumonia.",
+    ),
+    (
+        "r605-v3-template-049",
+        "INDICATES",
+        "The mock diagnostic record reports that hemoglobin A1c indicates type 2 diabetes.",
+        "A constructed lab note says a hemoglobin A1c result indicates type 2 diabetes.",
+    ),
+    (
+        "r605-v3-template-050",
+        "INDICATES",
+        "An invented imaging summary says the bone density scan indicates osteoporosis.",
+        "The fictional report interprets its bone density scan result as indicating osteoporosis.",
+    ),
+    (
+        "r605-v3-template-051",
+        "INDICATES",
+        "The synthetic diagnostic summary says a sleep study finding indicates sleep apnea.",
+        "A mock report explicitly states that a sleep study result indicates sleep apnea.",
+    ),
+    (
+        "r605-v3-template-052",
+        "INDICATES",
+        "The created laboratory interpretation says a urine culture result indicates "
+        "urinary tract infection.",
+        "A fictional report states that the urine culture indicates urinary tract infection.",
+    ),
+)
 
 _BLANK_ANNOTATION_FORM = {
     "entities": [],
@@ -236,14 +522,18 @@ def _parse_protocol_bytes(protocol_bytes: bytes) -> dict[str, Any]:
     sample_size = protocol.get("sample_size_planning")
     annotation = protocol.get("annotation")
     execution = protocol.get("execution")
+    family_grouping = scope.get("scenario_family_grouping") if isinstance(scope, dict) else None
+    template_lineage = scope.get("authoring_template_lineage") if isinstance(scope, dict) else None
     if not isinstance(ontology, dict):
         raise R605PreparationError("R6-05 protocol is missing its ontology object")
     if not isinstance(scope, dict):
         raise R605PreparationError("R6-05 protocol is missing its scope object")
     if not all(isinstance(item, dict) for item in (sample_size, annotation, execution)):
         raise R605PreparationError("R6-05 protocol is missing a required gate object")
+    if not isinstance(family_grouping, dict) or not isinstance(template_lineage, dict):
+        raise R605PreparationError("R6-05 v2 protocol is missing approved lineage definitions")
     if (
-        protocol.get("protocol_id") != R605_PROTOCOL_ID
+        protocol.get("protocol_id") != R605_V2_PROTOCOL_ID
         or ontology.get("id") != R605_ONTOLOGY_ID
         or ontology.get("version") != R605_ONTOLOGY_VERSION
         or tuple(ontology.get("entity_types", ())) != R605_ENTITY_TYPES
@@ -255,10 +545,26 @@ def _parse_protocol_bytes(protocol_bytes: bytes) -> dict[str, Any]:
         or scope.get("human_annotations_created") is not False
         or scope.get("candidate_references_created") is not False
         or scope.get("eligible_human_gold_created") is not False
+        or family_grouping.get("owner_decision_status") != "APPROVED"
+        or family_grouping.get("cluster_id_field") != "scenario_family_id"
+        or not isinstance(family_grouping.get("definition"), str)
+        or "two distinct" not in family_grouping.get("definition", "")
+        or family_grouping.get("source_documents_per_cluster") != 2
+        or family_grouping.get("scenario_family_count") != 52
+        or template_lineage.get("templates_per_scenario_family") != 1
+        or not isinstance(template_lineage.get("definition"), str)
+        or template_lineage.get("source_documents_per_template") != 2
+        or template_lineage.get("template_reuse_across_families") is not False
+        or template_lineage.get("template_id_exposure") != "registry_and_audit_only"
         or protocol.get("conditions") != ["B0", "B1", "C0", "C1"]
         or sample_size.get("approved_sensitivity_scenario") != "d_0_30"
+        or sample_size.get("alpha_two_sided") != 0.05
+        or sample_size.get("power") != 0.80
         or sample_size.get("planning_cluster_size") != 2
+        or sample_size.get("planning_icc") != 0.05
+        or sample_size.get("planned_attrition") != 0.10
         or sample_size.get("target_source_units_to_collect") != R605_SOURCE_COUNT
+        or scope.get("claims") != "descriptive_only"
         or annotation.get("reviewer_assignments") != "pending"
         or execution.get("r7_final_test") != "SEALED"
         or execution.get("r7_access") != "prohibited"
@@ -278,36 +584,53 @@ def _load_protocol(protocol_path: Path) -> tuple[dict[str, Any], bytes]:
 
 
 def _render_sources() -> tuple[tuple[dict[str, str], ...], dict[str, int], dict[str, int]]:
+    if len(_FAMILY_PLANS) != 52:
+        raise R605PreparationError("R6-05 v3 must define exactly 52 family templates")
     relation_counts: Counter[str] = Counter()
     template_counts: Counter[str] = Counter()
     sources: list[dict[str, str]] = []
-    for ordinal in range(R605_SOURCE_COUNT):
-        relation = tuple(R605_RELATION_ENDPOINTS)[ordinal % len(R605_RELATION_ENDPOINTS)]
-        local_index = relation_counts[relation]
-        relation_counts[relation] += 1
-        frame_index = local_index % len(_FRAMES[relation])
-        frame = _FRAMES[relation][frame_index]
-        authoring_template_id = f"r605-{relation.casefold()}-frame-{frame_index + 1:02d}"
-        template_counts[authoring_template_id] += 1
-        disease = _DISEASES[local_index % len(_DISEASES)]
-        drug = _DRUGS[local_index % len(_DRUGS)]
-        symptom = _SYMPTOMS[local_index % len(_SYMPTOMS)]
-        test = _TESTS[local_index % len(_TESTS)]
-        source_text = frame.format(
-            disease=disease,
-            drug=drug,
-            symptom=symptom,
-            test=test,
+    family_ids: set[str] = set()
+    template_ids: set[str] = set()
+    normalized_texts: set[str] = set()
+    template_signatures: set[tuple[str, str]] = set()
+    for family_index, (template_id, relation, first_text, second_text) in enumerate(
+        _FAMILY_PLANS, start=1
+    ):
+        family_id = f"r6-05-v3-family-{family_index:04d}"
+        if relation not in R605_RELATION_ENDPOINTS:
+            raise R605PreparationError(f"unsupported relation in source plan: {relation}")
+        if family_id in family_ids or template_id in template_ids:
+            raise R605PreparationError("family and authoring-template IDs must be unique")
+        family_ids.add(family_id)
+        template_ids.add(template_id)
+        normalized_pair = tuple(
+            " ".join(text.casefold().split()) for text in (first_text, second_text)
         )
-        document_id = f"r6-05-doc-{ordinal + 1:04d}"
-        sources.append(
-            {
-                "document_id": document_id,
-                "source_text": source_text,
-                "source_sha256": _sha256(source_text.encode("utf-8")),
-                "authoring_template_id": authoring_template_id,
-            }
-        )
+        if normalized_pair[0] == normalized_pair[1]:
+            raise R605PreparationError(f"family {family_id} has duplicate source realizations")
+        signature = tuple(sorted(normalized_pair))
+        if signature in template_signatures:
+            raise R605PreparationError("authoring templates must be unique across families")
+        template_signatures.add(signature)
+        for normalized_text in normalized_pair:
+            if normalized_text in normalized_texts:
+                raise R605PreparationError("normalized source text must be unique in v3")
+            normalized_texts.add(normalized_text)
+        relation_counts[relation] += 2
+        template_counts[template_id] = 2
+        for realization_index, source_text in enumerate((first_text, second_text), start=1):
+            document_id = f"r6-05-v3-doc-{(family_index - 1) * 2 + realization_index:04d}"
+            sources.append(
+                {
+                    "document_id": document_id,
+                    "scenario_family_id": family_id,
+                    "authoring_template_id": template_id,
+                    "source_text": source_text,
+                    "source_sha256": _sha256(source_text.encode("utf-8")),
+                }
+            )
+    if len(sources) != R605_SOURCE_COUNT:
+        raise R605PreparationError("52 paired families must produce exactly 104 source units")
     return (
         tuple(sources),
         dict(sorted(relation_counts.items())),
@@ -329,13 +652,13 @@ def _source_registry(
             "guideline_sha256": guideline_sha256,
             "document_id": source["document_id"],
             "source_sha256": source["source_sha256"],
-            "scenario_family_id": f"r6-05-family-{index + 1:04d}",
+            "scenario_family_id": source["scenario_family_id"],
             "authoring_template_id": source["authoring_template_id"],
             "parent_lineage_id": None,
             "transformation_lineage_id": None,
             "lifecycle": "PENDING_INDEPENDENT_HUMAN_ANNOTATION",
         }
-        for index, source in enumerate(sources)
+        for source in sources
     )
 
 
@@ -406,28 +729,70 @@ def _leakage_audit(
     sources: tuple[dict[str, str], ...],
     registry: tuple[dict[str, Any], ...],
     template_counts: dict[str, int],
+    relation_counts: dict[str, int],
     *,
     planning_cluster_size: int,
     source_family_grouping_required: bool,
 ) -> dict[str, Any]:
-    ids = [source["document_id"] for source in sources]
-    families = {record["scenario_family_id"] for record in registry}
+    ids = [source.get("document_id", "") for source in sources]
+    families = {record.get("scenario_family_id") for record in registry}
+    family_counts = Counter(record.get("scenario_family_id") for record in registry)
+    family_templates: dict[str, set[str]] = {}
+    template_families: dict[str, set[str]] = {}
+    for record in registry:
+        family_id = str(record.get("scenario_family_id", ""))
+        template_id = str(record.get("authoring_template_id", ""))
+        family_templates.setdefault(family_id, set()).add(template_id)
+        template_families.setdefault(template_id, set()).add(family_id)
     exact = Counter(source["source_sha256"] for source in sources)
     normalized = Counter(
         _sha256(" ".join(source["source_text"].casefold().split()).encode("utf-8"))
         for source in sources
     )
+    normalized_text_by_family: dict[str, set[str]] = {}
+    for source in sources:
+        normalized_text_by_family.setdefault(source["scenario_family_id"], set()).add(
+            " ".join(source["source_text"].casefold().split())
+        )
+    family_template_bijection = (
+        len(families) == len(template_counts)
+        and all(len(template_ids) == 1 for template_ids in family_templates.values())
+        and all(len(family_ids) == 1 for family_ids in template_families.values())
+    )
     return {
-        "audit_version": "r6_05_source_only_leakage_audit_v2",
+        "audit_version": "r6_05_source_only_leakage_audit_v3",
         "scenario_unit_count": len(sources),
+        "source_document_count": len(sources),
         "source_family_count": len(families),
+        "scenario_family_count": len(families),
         "authoring_template_count": len(template_counts),
         "authoring_template_document_counts": template_counts,
+        "scenario_family_document_counts": dict(sorted(family_counts.items())),
         "maximum_documents_per_authoring_template": max(template_counts.values(), default=0),
+        "relation_type_source_support": relation_counts,
         "source_family_grouping_required": source_family_grouping_required,
+        "source_family_cluster_id_field": "scenario_family_id",
+        "source_family_cluster_size": planning_cluster_size,
+        "scenario_families_with_exactly_two_documents": sum(
+            count == 2 for count in family_counts.values()
+        ),
+        "templates_with_exactly_two_documents": sum(
+            count == 2 for count in template_counts.values()
+        ),
+        "family_template_bijection": family_template_bijection,
+        "templates_reused_across_families": sum(
+            len(family_ids) > 1 for family_ids in template_families.values()
+        ),
+        "families_with_duplicate_normalized_realizations": sum(
+            len(texts) != 2 for texts in normalized_text_by_family.values()
+        ),
+        "scenario_family_realizations_are_distinct": all(
+            len(texts) == 2 for texts in normalized_text_by_family.values()
+        ),
         "unique_document_ids": len(set(ids)),
         "unique_scenario_families": len(families),
         "duplicate_document_ids": len(ids) - len(set(ids)),
+        "missing_document_ids": sum(not document_id for document_id in ids),
         "exact_duplicate_groups": sum(count > 1 for count in exact.values()),
         "normalized_duplicate_groups": sum(count > 1 for count in normalized.values()),
         "reused_parent_lineage_count": 0,
@@ -435,23 +800,15 @@ def _leakage_audit(
         "template_cluster_size_assumption_compatible": all(
             count <= planning_cluster_size for count in template_counts.values()
         ),
-        "grouping_assessment_status": "BLOCKED_OWNER_DECISION_REQUIRED",
+        "grouping_assessment_status": "OWNER_APPROVED_GROUPING_APPLIED",
         "semantic_independence_established": False,
         "grouping_assessment": (
-            "Each source has a unique scenario_family_id, while 24 authoring templates repeat "
-            "across 4 or 5 documents each. R6-04's planning_cluster_size is 2 and its report "
-            "requires a justified cluster definition. If templates define clusters, the observed "
-            "template group sizes exceed that assumption; if they do not, owner approval is needed "
-            "to treat them as non-semantic authoring strata. Unique family IDs do not establish "
-            "semantic independence."
+            "The owner-approved cluster is scenario_family_id, with exactly two source documents "
+            "per family. Each family has one unique authoring template used by those "
+            "two documents. "
+            "This implements the approved grouping and cluster-size rule; identifiers and checksum "
+            "uniqueness alone do not establish semantic independence."
         ),
-        "owner_decision_options": [
-            "Treat authoring_template_id as a clustering key and separately approve updated "
-            "cluster-size/ICC planning before any powered interpretation.",
-            "Approve authoring templates as non-semantic strata and document why "
-            "scenario_family_id remains the relevant cluster, without claiming semantic "
-            "independence from template repetition.",
-        ],
         "r2_historical_overlap": "UNVERIFIED_RESTRICTED_HISTORICAL_SOURCE_NOT_ACCESSED",
         "r3_historical_overlap": "UNVERIFIED_RESTRICTED_HISTORICAL_SOURCE_NOT_ACCESSED",
         "r6_02_fixture_overlap": "UNVERIFIED_NOT_CROSS_COMPARED",
@@ -459,15 +816,21 @@ def _leakage_audit(
         "candidate_references_or_predictions_used": False,
         "within_population_checks_pass": (
             len(ids) == len(set(ids))
-            and len(families) == len(registry)
+            and len(ids) == R605_SOURCE_COUNT
+            and len(families) == 52
+            and all(count == planning_cluster_size == 2 for count in family_counts.values())
+            and all(count == 2 for count in template_counts.values())
+            and family_template_bijection
+            and all(len(texts) == 2 for texts in normalized_text_by_family.values())
+            and not any(not document_id for document_id in ids)
             and all(count == 1 for count in exact.values())
             and all(count == 1 for count in normalized.values())
         ),
         "limitations": [
-            "This audit checks IDs, source-family uniqueness, and exact/normalized duplicates "
-            "within this new population.",
-            "Semantic similarity and overlap with restricted historical R2/R3 material "
-            "remain unverified.",
+            "The audit verifies structural family/template grouping and within-population "
+            "exact/normalized uniqueness.",
+            "It does not establish semantic independence from restricted historical "
+            "R2/R3 material or model pretraining contamination.",
             "The R6-02 fixture specification was reviewed for project context; no fixture text, "
             "labels, or candidate references were used to author this population.",
             "Cross-set overlap with R6-02 was not measured.",
@@ -502,6 +865,7 @@ def _payload_files(
     sources: tuple[dict[str, str], ...],
     registry: tuple[dict[str, Any], ...],
     protocol_bytes: bytes,
+    protocol_filename: str,
     guideline_bytes: bytes,
     relation_counts: dict[str, int],
     template_counts: dict[str, int],
@@ -517,6 +881,7 @@ def _payload_files(
             sources,
             registry,
             template_counts,
+            relation_counts,
             planning_cluster_size=planning_cluster_size,
             source_family_grouping_required=source_family_grouping_required,
         )
@@ -540,7 +905,7 @@ def _payload_files(
         "leakage_audit.json": leakage_bytes,
         "schema_coverage_summary.json": coverage_bytes,
         "review_state.json": review_state_bytes,
-        "protocol/r6_05_pilot_protocol_v1.yaml": protocol_bytes,
+        f"protocol/{protocol_filename}": protocol_bytes,
         "adjudication/blank_adjudication_form.json": adjudication_bytes,
     }
     for packet_name in ("annotator_packet_01", "annotator_packet_02"):
@@ -552,9 +917,9 @@ def _payload_files(
 
 
 def _assert_safe_output_root(output_root: Path, repository_root: Path) -> Path:
-    if output_root != R605_V2_OUTPUT_ROOT:
+    if output_root != R605_V3_OUTPUT_ROOT:
         raise R605PreparationError(
-            f"output root must be the approved v2 external location: {R605_V2_OUTPUT_ROOT}"
+            f"output root must be the approved v3 external location: {R605_V3_OUTPUT_ROOT}"
         )
     if not output_root.is_absolute():
         raise R605PreparationError("output root must be absolute")
@@ -589,7 +954,7 @@ def _write_exclusive(path: Path, payload: bytes) -> None:
 
 def prepare_r605_artifacts(
     *,
-    output_root: Path = R605_V2_OUTPUT_ROOT,
+    output_root: Path = R605_V3_OUTPUT_ROOT,
     repository_root: Path,
     protocol_path: Path = R605_PROTOCOL_PATH,
     guideline_path: Path,
@@ -619,6 +984,7 @@ def prepare_r605_artifacts(
         sources=sources,
         registry=registry,
         protocol_bytes=protocol_bytes,
+        protocol_filename=protocol_path.name,
         guideline_bytes=guideline_bytes,
         relation_counts=relation_counts,
         template_counts=template_counts,
@@ -626,11 +992,12 @@ def prepare_r605_artifacts(
         source_family_grouping_required=scope.get("source_family_grouping_required") is True,
     )
     manifest = {
-        "manifest_version": "r6_05_pilot_annotation_package_manifest_v2",
+        "manifest_version": "r6_05_pilot_annotation_package_manifest_v3",
         "dataset_id": R605_DATASET_ID,
         "protocol_id": protocol["protocol_id"],
         "protocol_sha256": _sha256(protocol_bytes),
         "authoring_template_count": len(template_counts),
+        "protocol_file": f"protocol/{protocol_path.name}",
         "root_mode": "relative_paths_only",
         "entries": [
             {
@@ -729,14 +1096,21 @@ def _verify_manifest_files(output_root: Path, manifest: dict[str, Any]) -> int:
 
 
 def verify_r605_artifacts(
-    output_root: Path = R605_V2_OUTPUT_ROOT,
+    output_root: Path = R605_V3_OUTPUT_ROOT,
     *,
     repository_root: Path,
-    protocol_path: Path = R605_PROTOCOL_PATH,
+    protocol_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Verify either immutable v1 or provenance-bound v2 R6-05 artifacts."""
-    if output_root not in (R605_V1_OUTPUT_ROOT, R605_V2_OUTPUT_ROOT):
+    """Verify immutable v1, v2, or v3 packages against their original protocol."""
+    approved_roots = (R605_V1_OUTPUT_ROOT, R605_V2_OUTPUT_ROOT, R605_V3_OUTPUT_ROOT)
+    if output_root not in approved_roots:
         raise R605PreparationError("artifact verification requires an approved R6-05 root")
+    is_v1 = output_root == R605_V1_OUTPUT_ROOT
+    is_v2 = output_root == R605_V2_OUTPUT_ROOT
+    is_v3 = output_root == R605_V3_OUTPUT_ROOT
+    artifact_version = "v1" if is_v1 else "v2" if is_v2 else "v3"
+    expected_dataset_id = R605_V1_DATASET_ID if not is_v3 else R605_DATASET_ID
+    expected_protocol_id = R605_V1_PROTOCOL_ID if not is_v3 else R605_V2_PROTOCOL_ID
     if not output_root.is_dir() or output_root.is_symlink():
         raise R605PreparationError(f"artifact root is missing or unsafe: {output_root}")
     for component in reversed((output_root, *output_root.parents)):
@@ -755,31 +1129,56 @@ def verify_r605_artifacts(
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise R605PreparationError(f"artifact manifest is unreadable: {exc}") from exc
-    expected_manifest_version = (
-        "r6_05_pilot_annotation_package_manifest_v1"
-        if output_root == R605_V1_OUTPUT_ROOT
-        else "r6_05_pilot_annotation_package_manifest_v2"
-    )
+    expected_manifest_version = f"r6_05_pilot_annotation_package_manifest_{artifact_version}"
     if (
         not isinstance(manifest, dict)
         or manifest.get("manifest_version") != expected_manifest_version
         or manifest.get("root_mode") != "relative_paths_only"
-        or manifest.get("dataset_id") != R605_DATASET_ID
-        or manifest.get("protocol_id") != R605_PROTOCOL_ID
+        or manifest.get("dataset_id") != expected_dataset_id
+        or manifest.get("protocol_id") != expected_protocol_id
     ):
         raise R605PreparationError("artifact manifest has an unsupported structure")
     manifest_entry_count = _verify_manifest_files(output_root, manifest)
+    expected_payload_paths = {
+        "adjudication/blank_adjudication_form.json",
+        "annotator_packet_01/annotation_guideline.md",
+        "annotator_packet_01/blank_annotation_form.json",
+        "annotator_packet_01/documents.jsonl",
+        "annotator_packet_02/annotation_guideline.md",
+        "annotator_packet_02/blank_annotation_form.json",
+        "annotator_packet_02/documents.jsonl",
+        "leakage_audit.json",
+        "review_state.json",
+        "schema_coverage_summary.json",
+        "source_documents.jsonl",
+        "source_registry.jsonl",
+    }
+    if not is_v1:
+        expected_payload_paths.add(
+            f"protocol/{R605_PROTOCOL_V1_PATH.name if is_v2 else R605_PROTOCOL_V2_PATH.name}"
+        )
+    manifest_paths = {
+        entry.get("relative_path")
+        for entry in manifest.get("entries", [])
+        if isinstance(entry, dict)
+    }
+    if manifest_paths != expected_payload_paths:
+        raise R605PreparationError("artifact manifest payload file set is unsupported")
 
     protocol_bytes: bytes | None = None
     protocol_sha256: str | None = None
     protocol: dict[str, Any] | None = None
-    is_v2 = output_root == R605_V2_OUTPUT_ROOT
-    if is_v2:
+    expected_protocol_filename: str | None = None
+    if is_v2 or is_v3:
+        expected_protocol_path = R605_PROTOCOL_V1_PATH if is_v2 else R605_PROTOCOL_V2_PATH
+        expected_protocol_filename = expected_protocol_path.name
+        protocol_path = protocol_path or expected_protocol_path
+        expected_packaged_path = f"protocol/{expected_protocol_filename}"
+        if manifest.get("protocol_file") not in (None, expected_packaged_path):
+            raise R605PreparationError("manifest protocol file does not match artifact version")
         try:
             protocol_bytes = protocol_path.read_bytes()
-            packaged_protocol_bytes = (
-                output_root / "protocol" / "r6_05_pilot_protocol_v1.yaml"
-            ).read_bytes()
+            packaged_protocol_bytes = (output_root / expected_packaged_path).read_bytes()
         except OSError as exc:
             raise R605PreparationError(
                 f"could not read protocol bytes for verification: {exc}"
@@ -787,7 +1186,17 @@ def verify_r605_artifacts(
         protocol_sha256 = _verify_protocol_binding(
             manifest, packaged_protocol_bytes, protocol_bytes
         )
-        protocol = _parse_protocol_bytes(protocol_bytes)
+        try:
+            parsed_protocol = yaml.safe_load(protocol_bytes)
+        except yaml.YAMLError as exc:
+            raise R605PreparationError(f"could not parse bound protocol YAML: {exc}") from exc
+        if not isinstance(parsed_protocol, dict):
+            raise R605PreparationError("bound protocol must be a YAML object")
+        if parsed_protocol.get("protocol_id") != expected_protocol_id:
+            raise R605PreparationError("bound protocol ID does not match artifact version")
+        protocol = _parse_protocol_bytes(protocol_bytes) if is_v3 else parsed_protocol
+    elif "protocol_sha256" in manifest or "protocol_file" in manifest:
+        raise R605PreparationError("legacy v1 manifest must not claim a protocol byte binding")
 
     source_records = _read_jsonl(output_root / "source_documents.jsonl")
     registry = _read_jsonl(output_root / "source_registry.jsonl")
@@ -809,7 +1218,7 @@ def verify_r605_artifacts(
         "transformation_lineage_id",
         "lifecycle",
     }
-    if is_v2:
+    if is_v2 or is_v3:
         registry_keys.add("authoring_template_id")
     if any(set(record) != source_keys for record in source_records):
         raise R605PreparationError(
@@ -833,8 +1242,8 @@ def verify_r605_artifacts(
         if registered.get("source_sha256") != digest:
             raise R605PreparationError(f"source registry checksum mismatch: {document_id}")
         if (
-            registered.get("dataset_id") != R605_DATASET_ID
-            or registered.get("protocol_id") != R605_PROTOCOL_ID
+            registered.get("dataset_id") != expected_dataset_id
+            or registered.get("protocol_id") != expected_protocol_id
             or registered.get("ontology_id") != R605_ONTOLOGY_ID
             or registered.get("ontology_version") != R605_ONTOLOGY_VERSION
             or registered.get("guideline_id") != R605_GUIDELINE_ID
@@ -843,8 +1252,13 @@ def verify_r605_artifacts(
         ):
             raise R605PreparationError(f"registry identity/lifecycle mismatch: {document_id}")
     families = [record.get("scenario_family_id") for record in registry]
-    if len(set(families)) != R605_SOURCE_COUNT or any(not family for family in families):
-        raise R605PreparationError("scenario-family lineage IDs must be present and unique")
+    if any(not isinstance(family, str) or not family for family in families):
+        raise R605PreparationError("scenario-family lineage IDs must be nonempty strings")
+    family_counts = Counter(families)
+    if not is_v3 and len(family_counts) != R605_SOURCE_COUNT:
+        raise R605PreparationError("v1/v2 scenario-family lineage IDs must be unique")
+    if is_v3 and (len(family_counts) != 52 or any(count != 2 for count in family_counts.values())):
+        raise R605PreparationError("v3 must contain 52 scenario families with two documents each")
     if any(
         record.get("parent_lineage_id") is not None
         or record.get("transformation_lineage_id") is not None
@@ -852,14 +1266,34 @@ def verify_r605_artifacts(
     ):
         raise R605PreparationError("fresh source registry must not carry parent lineage")
     template_counts: Counter[str] = Counter()
-    if is_v2:
+    if is_v2 or is_v3:
         for record in registry:
             template_id = record.get("authoring_template_id")
             if not isinstance(template_id, str) or not template_id:
-                raise R605PreparationError("v2 source registry requires authoring template IDs")
+                raise R605PreparationError("source registry requires authoring template IDs")
             template_counts[template_id] += 1
         if manifest.get("authoring_template_count") != len(template_counts):
             raise R605PreparationError("manifest authoring-template count mismatch")
+        if is_v2 and (
+            len(template_counts) != 24 or sorted(template_counts.values()) != [4] * 16 + [5] * 8
+        ):
+            raise R605PreparationError("v2 authoring-template lineage counts are unsupported")
+        if is_v3 and (
+            len(template_counts) != 52 or any(count != 2 for count in template_counts.values())
+        ):
+            raise R605PreparationError("v3 requires 52 templates with two documents each")
+    family_template_sets: dict[str, set[str]] = {}
+    template_family_sets: dict[str, set[str]] = {}
+    if is_v3:
+        for record in registry:
+            family_id = record["scenario_family_id"]
+            template_id = record["authoring_template_id"]
+            family_template_sets.setdefault(family_id, set()).add(template_id)
+            template_family_sets.setdefault(template_id, set()).add(family_id)
+        if any(len(ids) != 1 for ids in family_template_sets.values()) or any(
+            len(ids) != 1 for ids in template_family_sets.values()
+        ):
+            raise R605PreparationError("v3 templates must map one-to-one to scenario families")
     expected_packet_keys = {
         "document_id",
         "source_sha256",
@@ -914,24 +1348,42 @@ def verify_r605_artifacts(
     if (
         coverage.get("source_document_count") != R605_SOURCE_COUNT
         or set(coverage.get("entity_type_opportunity_counts", {})) != set(R605_ENTITY_TYPES)
-        or set(coverage.get("relation_type_opportunity_counts", {}))
-        != set(R605_RELATION_ENDPOINTS)
-        or sum(coverage.get("relation_type_opportunity_counts", {}).values())
-        != R605_SOURCE_COUNT
+        or set(coverage.get("relation_type_opportunity_counts", {})) != set(R605_RELATION_ENDPOINTS)
+        or sum(coverage.get("relation_type_opportunity_counts", {}).values()) != R605_SOURCE_COUNT
         or coverage.get("all_entity_types_included_by_design") is not True
         or coverage.get("all_relation_types_included_by_design") is not True
         or coverage.get("annotation_confirmed_coverage") is not False
         or coverage.get("eligible_gold") != 0
     ):
         raise R605PreparationError("schema coverage summary does not meet the source-only contract")
+    relation_support = coverage.get("relation_type_opportunity_counts", {})
+    if is_v3 and relation_support != {
+        "HAS_DISEASE": 18,
+        "HAS_SYMPTOM": 18,
+        "TAKES": 18,
+        "TREATS": 18,
+        "UNDERWENT_TEST": 16,
+        "INDICATES": 16,
+    }:
+        raise R605PreparationError("v3 relation support allocation differs from approved design")
     leakage = json.loads((output_root / "leakage_audit.json").read_text())
+    unique_family_count = 52 if is_v3 else R605_SOURCE_COUNT
     if (
         leakage.get("within_population_checks_pass") is not True
         or leakage.get("unique_document_ids") != R605_SOURCE_COUNT
-        or leakage.get("unique_scenario_families") != R605_SOURCE_COUNT
+        or leakage.get("unique_scenario_families") != unique_family_count
         or leakage.get("r7_final_test") != "SEALED_NOT_ACCESSED_NOT_HASHED"
     ):
         raise R605PreparationError("within-population leakage audit did not pass")
+    normalized_sources = [
+        " ".join(record["source_text"].casefold().split()) for record in source_records
+    ]
+    source_digests = [record["source_sha256"] for record in source_records]
+    if (
+        len(set(source_digests)) != R605_SOURCE_COUNT
+        or len(set(normalized_sources)) != R605_SOURCE_COUNT
+    ):
+        raise R605PreparationError("source documents contain exact or normalized duplicates")
     if is_v2:
         sample_size = (protocol or {}).get("sample_size_planning", {})
         scope = (protocol or {}).get("scope", {})
@@ -947,14 +1399,46 @@ def verify_r605_artifacts(
             != (scope.get("source_family_grouping_required") is True)
             or leakage.get("grouping_assessment_status") != "BLOCKED_OWNER_DECISION_REQUIRED"
             or leakage.get("semantic_independence_established") is not False
-            or leakage.get("template_cluster_size_assumption_compatible")
-            is not all(
-                count <= sample_size.get("planning_cluster_size", 0)
-                for count in template_counts.values()
-            )
             or manifest.get("authoring_template_count") != len(template_counts)
         ):
             raise R605PreparationError("template lineage or grouping audit mismatch")
+    if is_v3:
+        scope = (protocol or {}).get("scope", {})
+        sample_size = (protocol or {}).get("sample_size_planning", {})
+        expected_family_counts = dict(sorted(family_counts.items()))
+        expected_template_counts = dict(sorted(template_counts.items()))
+        if (
+            manifest.get("protocol_file") != f"protocol/{R605_PROTOCOL_V2_PATH.name}"
+            or manifest.get("authoring_template_count") != 52
+            or leakage.get("scenario_unit_count") != R605_SOURCE_COUNT
+            or leakage.get("source_document_count") != R605_SOURCE_COUNT
+            or leakage.get("source_family_count") != 52
+            or leakage.get("scenario_family_count") != 52
+            or leakage.get("scenario_family_document_counts") != expected_family_counts
+            or leakage.get("authoring_template_count") != 52
+            or leakage.get("authoring_template_document_counts") != expected_template_counts
+            or leakage.get("scenario_families_with_exactly_two_documents") != 52
+            or leakage.get("templates_with_exactly_two_documents") != 52
+            or leakage.get("family_template_bijection") is not True
+            or leakage.get("templates_reused_across_families") != 0
+            or leakage.get("families_with_duplicate_normalized_realizations") != 0
+            or leakage.get("scenario_family_realizations_are_distinct") is not True
+            or leakage.get("duplicate_document_ids") != 0
+            or leakage.get("missing_document_ids") != 0
+            or leakage.get("exact_duplicate_groups") != 0
+            or leakage.get("normalized_duplicate_groups") != 0
+            or leakage.get("r6_04_planning_cluster_size")
+            != sample_size.get("planning_cluster_size")
+            or leakage.get("source_family_grouping_required")
+            is not (scope.get("source_family_grouping_required") is True)
+            or leakage.get("source_family_cluster_id_field") != "scenario_family_id"
+            or leakage.get("source_family_cluster_size") != 2
+            or leakage.get("grouping_assessment_status") != "OWNER_APPROVED_GROUPING_APPLIED"
+            or leakage.get("template_cluster_size_assumption_compatible") is not True
+            or leakage.get("semantic_independence_established") is not False
+            or leakage.get("relation_type_source_support") != relation_support
+        ):
+            raise R605PreparationError("v3 template lineage or grouping audit mismatch")
     review_state = json.loads((output_root / "review_state.json").read_text())
     if (
         review_state.get("human_reviewed") != 0
@@ -981,18 +1465,18 @@ def verify_r605_artifacts(
     return {
         "valid": True,
         "artifact_root": str(output_root),
-        "artifact_version": "v2" if is_v2 else "v1",
+        "artifact_version": artifact_version,
         "source_document_count": len(source_records),
-        "scenario_family_count": len(families),
-        "authoring_template_count": len(template_counts) if is_v2 else None,
+        "scenario_family_count": unique_family_count,
+        "authoring_template_count": len(template_counts) if not is_v1 else None,
         "maximum_documents_per_authoring_template": (
-            max(template_counts.values(), default=0) if is_v2 else None
+            max(template_counts.values(), default=0) if not is_v1 else None
         ),
         "grouping_assessment_status": (
-            leakage.get("grouping_assessment_status") if is_v2 else "NOT_IN_V1_LEGACY"
+            leakage.get("grouping_assessment_status") if not is_v1 else "NOT_IN_V1_LEGACY"
         ),
         "semantic_independence_established": (
-            leakage.get("semantic_independence_established") if is_v2 else None
+            leakage.get("semantic_independence_established") if not is_v1 else None
         ),
         "protocol_sha256": protocol_sha256,
         "packet_count": 2,
@@ -1010,6 +1494,7 @@ def verify_r605_artifacts(
 __all__ = [
     "R605_V1_OUTPUT_ROOT",
     "R605_V2_OUTPUT_ROOT",
+    "R605_V3_OUTPUT_ROOT",
     "R605_OUTPUT_ROOT",
     "R605PreparationError",
     "prepare_r605_artifacts",
