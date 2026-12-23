@@ -1,0 +1,103 @@
+protocol_id: r6_05_pilot_protocol_v1
+status: APPROVED_FOR_PREPARATION_BLOCKED_FOR_ANNOTATION_AND_EXECUTION
+ontology:
+  id: r3_ontology_v1
+  version: 3.0.0
+  entity_types: [Patient, Disease, Drug, Symptom, Test]
+  relation_types:
+    - HAS_DISEASE
+    - HAS_SYMPTOM
+    - TAKES
+    - TREATS
+    - UNDERWENT_TEST
+    - INDICATES
+
+scope:
+  population: fresh_synthetic_only
+  planned_source_units: 104
+  source_unit: source_document
+  source_family_grouping_required: true
+  require_fresh_scenario_families: true
+  prohibit_reuse:
+    - R2 templates, parent lineage, and consumed splits
+    - R3 templates, parent lineage, and consumed splits
+    - R6-02 development fixtures and their candidate references
+    - any sealed or final-test material
+  population_created: false
+  candidate_references_created: false
+  eligible_human_gold_created: false
+  claims: descriptive_only
+  causal_training_or_retrieval_claims: false
+
+conditions: [B0, B1, C0, C1]
+primary_endpoint:
+  metric_id: directed_full_relation_f1
+  scorer: score_graph_pair_r6
+  pairing_unit: source_document
+  require_relation_direction: true
+secondary_endpoints:
+  - full_entity_f1
+  - per_entity_type_and_relation_type_support
+  - generation_success
+  - parse_success
+  - full_schema_ontology_validity
+  - negation_and_temporal_accuracy_when_gold_supports_the_field
+analysis:
+  primary_reporting: paired_descriptive_difference
+  report_denominators_and_coverage: true
+  model_repair_or_retry: prohibited
+  confirmatory_hypothesis_tests: none_in_pilot
+  causal_claims: prohibited
+
+sample_size_planning:
+  approved_sensitivity_scenario: d_0_30
+  effect_size_is_observed_project_result: false
+  alpha_two_sided: 0.05
+  power: 0.80
+  planning_cluster_size: 2
+  planning_icc: 0.05
+  planned_attrition: 0.10
+  unclustered_pairs: 88
+  cluster_adjusted_pairs: 93
+  target_source_units_to_collect: 104
+  calculator: scripts/r6_04_sample_size.py
+  note: >
+    The 104-unit target is a planning value under the approved sensitivity
+    assumptions, not an estimate of an observed effect or a claim of population
+    representativeness.
+
+annotation:
+  independent_initial_annotations_per_unit: 2
+  annotators_blinded_to:
+    - condition labels
+    - model predictions
+    - candidate references
+    - retrieved context
+    - other annotators' initial submissions
+  separate_adjudicator_required: true
+  reviewer_assignments: pending
+  qualifications_and_training: record_and_disclose_without_overstating_expertise
+  ai_review_counts_as_human_review: false
+  candidate_or_prediction_output_can_be_copied_into_initial_annotation: false
+  eligible_gold_requires:
+    - approved guideline checksum
+    - two independent complete annotations
+    - exact source and evidence spans
+    - separate adjudication with reviewer identity, timestamp, decision, and rationale
+    - passing Gold contract and full-schema validation
+  r6_02_fixtures_can_be_promoted: false
+
+tokenizer_provenance:
+  historical_r3_tokenizer_provenance: INCOMPLETE
+  treatment: disclose_gap_and_bind_actual_tokenizer_bytes_in_any_future_run_manifest
+  claim_historical_identity_verified: false
+  execution_gate: blocked_until_runtime_identity_and_disclosed_limitations_are_accepted
+
+execution:
+  model_runtime: NOT_EXECUTED
+  clinical_text_inference: not_authorized_by_this_preparation_protocol
+  training: prohibited
+  calibration: prohibited
+  ablation: prohibited
+  r7_final_test: SEALED
+  r7_access: prohibited
