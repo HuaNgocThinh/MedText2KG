@@ -61,6 +61,8 @@ class SentenceTransformerEmbedder:
         model_name: str,
         *,
         revision: str | None = None,
+        device: str | None = None,
+        local_files_only: bool = False,
         model: Any | None = None,
     ) -> None:
         if not model_name.strip():
@@ -69,6 +71,7 @@ class SentenceTransformerEmbedder:
             raise ValueError("revision must not be blank when provided")
         self.model_name = model_name.strip()
         self.revision = revision.strip() if revision is not None else None
+        self.device = device
         if model is not None:
             self._model = model
             return
@@ -80,7 +83,12 @@ class SentenceTransformerEmbedder:
                 "`uv sync --extra retrieval`"
             ) from exc
         try:
-            self._model = SentenceTransformer(self.model_name, revision=self.revision)
+            self._model = SentenceTransformer(
+                self.model_name,
+                revision=self.revision,
+                device=self.device,
+                local_files_only=local_files_only,
+            )
         except Exception as exc:
             raise EmbeddingProviderError(
                 f"Unable to load SentenceTransformer model {self.model_name!r}: {exc}"

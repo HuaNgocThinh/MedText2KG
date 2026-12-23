@@ -11,10 +11,13 @@ from medtext2kg.evaluation.full_schema import (
     validate_full_schema_graph,
 )
 from medtext2kg.evaluation.scoring import (
+    R5_SCORING_IMPLEMENTATION_VERSION,
+    R6_FULL_SCHEMA_SCORING_VERSION,
     MetricStatus,
     PredictionOutcome,
     ScoringError,
     score_graph_pair,
+    score_graph_pair_r6,
 )
 from medtext2kg.schemas.graph import GraphIR
 
@@ -81,7 +84,7 @@ def test_full_schema_graph_validates_all_entity_types_and_directed_relations():
 
 
 def test_full_schema_scoring_aggregates_test_and_new_relation_categories():
-    score = score_graph_pair(_full_graph(), _full_graph())
+    score = score_graph_pair_r6(_full_graph(), _full_graph())
 
     assert score.outcome is PredictionOutcome.SUCCESS
     assert score.entity_metrics["entity_full_f1_v1"].f1 == pytest.approx(1.0)
@@ -93,7 +96,7 @@ def test_full_schema_scoring_aggregates_test_and_new_relation_categories():
 
 def test_full_schema_relation_direction_is_not_silently_reversed():
     reversed_relation = _full_graph(relation_override="UNDERWENT_TEST")
-    score = score_graph_pair(_full_graph(), reversed_relation)
+    score = score_graph_pair_r6(_full_graph(), reversed_relation)
 
     assert score.outcome is PredictionOutcome.ONTOLOGY_INVALID
     assert score.relation_metrics["relation_full_f1_v1"].counts.model_dump() == {
@@ -114,7 +117,7 @@ def test_unknown_full_schema_type_is_rejected_and_reported():
     assert not result.is_valid
     assert result.errors[0].code == "ENTITY_TYPE_NOT_ALLOWED"
 
-    score = score_graph_pair(GraphIR(document_id="unknown-type"), unknown)
+    score = score_graph_pair_r6(GraphIR(document_id="unknown-type"), unknown)
     assert score.outcome is PredictionOutcome.ONTOLOGY_INVALID
 
 
@@ -123,7 +126,7 @@ def test_zero_support_category_is_not_reported_as_perfect():
         document_id="zero-support",
         entities=[{"id": "patient-1", "type": "Patient", "canonical_name": "Patient"}],
     )
-    score = score_graph_pair(patient_only, patient_only)
+    score = score_graph_pair_r6(patient_only, patient_only)
 
     assert score.entity_category_metrics["Test"].status is MetricStatus.NOT_APPLICABLE
     assert score.relation_category_metrics["INDICATES"].status is MetricStatus.NOT_APPLICABLE
@@ -145,4 +148,25 @@ def test_invalid_gold_graph_is_rejected_before_scoring():
     )
 
     with pytest.raises(ScoringError, match="full R3 schema"):
-        score_graph_pair(invalid_gold, GraphIR(document_id="invalid-gold"))
+        score_graph_pair_r6(invalid_gold, GraphIR(document_id="invalid-gold"))
+
+
+def test_r5_default_keeps_r5_schema_and_explicit_r6_has_its_own_version():
+    graph = _full_graph()
+
+    r5_score = score_graph_pair(graph, graph)
+    r6_score = score_graph_pair_r6(graph, graph)
+
+    assert R5_SCORING_IMPLEMENTATION_VERSION == "r5_05_04_scoring_v1"
+    assert R6_FULL_SCHEMA_SCORING_VERSION == "r6_full_schema_scoring_v1"
+    assert r5_score.outcome is PredictionOutcome.ONTOLOGY_INVALID
+    assert tuple(r5_score.entity_category_metrics) == ("Patient", "Disease", "Drug", "Symptom")
+    assert tuple(r5_score.relation_category_metrics) == (
+        "HAS_DISEASE",
+        "HAS_SYMPTOM",
+        "TAKES",
+        "TREATS",
+    )
+    assert r6_score.outcome is PredictionOutcome.SUCCESS
+    assert "Test" in r6_score.entity_category_metrics
+    assert "INDICATES" in r6_score.relation_category_metrics

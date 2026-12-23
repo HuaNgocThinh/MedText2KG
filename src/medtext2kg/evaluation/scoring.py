@@ -24,7 +24,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from medtext2kg.distillation.semantic import SemanticNormalizationError, compare_graphs
-from medtext2kg.evaluation.full_schema import validate_full_schema_graph, validation_summary
+from medtext2kg.evaluation.full_schema import (
+    FULL_SCHEMA_ENTITY_TYPES,
+    FULL_SCHEMA_RELATION_TYPES,
+    validate_full_schema_graph,
+    validation_summary,
+)
 from medtext2kg.evaluation.gold_contract import (
     GOLD_CONTRACT_ID,
     GOLD_CONTRACT_VERSION,
@@ -38,19 +43,15 @@ from medtext2kg.schemas.entity import MedicalEntity
 from medtext2kg.schemas.graph import GraphIR
 from medtext2kg.schemas.relation import MedicalRelation
 from medtext2kg.student.models import StudentPrediction, StudentPredictionStatus
+from medtext2kg.validation.ontology_validator import OntologyValidator
 
 R5_EVALUATION_PROTOCOL_ID = "r5_05_scientific_evaluation_protocol_v1"
 R5_EVALUATION_PROTOCOL_VERSION = "1.0.1"
 R5_SCORING_IMPLEMENTATION_VERSION = "r5_05_04_scoring_v1"
-ENTITY_CATEGORIES: tuple[str, ...] = ("Patient", "Disease", "Drug", "Symptom", "Test")
-RELATION_CATEGORIES: tuple[str, ...] = (
-    "HAS_DISEASE",
-    "HAS_SYMPTOM",
-    "TAKES",
-    "TREATS",
-    "UNDERWENT_TEST",
-    "INDICATES",
-)
+R6_FULL_SCHEMA_SCORING_VERSION = "r6_full_schema_scoring_v1"
+# These constants and the default public scorer retain the frozen R5 schema.
+ENTITY_CATEGORIES: tuple[str, ...] = ("Patient", "Disease", "Drug", "Symptom")
+RELATION_CATEGORIES: tuple[str, ...] = ("HAS_DISEASE", "HAS_SYMPTOM", "TAKES", "TREATS")
 UNAVAILABLE_GOLD_STATUSES: frozenset[str] = frozenset(
     {"unavailable", "not_applicable", "pending", "disputed"}
 )
@@ -1717,13 +1718,15 @@ def _category_entity_metrics(
     gold: GoldRecord | GraphIR,
     prediction: GraphIR,
     alignment: EntityAlignment,
+    *,
+    categories: tuple[str, ...] = ENTITY_CATEGORIES,
 ) -> dict[str, MetricScore]:
     result: dict[str, MetricScore] = {}
     gold_by_id = {_entity_id(entity): entity for entity in gold.entities}
     prediction_by_id = {_entity_id(entity): entity for entity in prediction.entities}
     gold_unavailable_record = isinstance(gold, GoldRecord) and not _is_gold_record_available(gold)
     gold_partial = isinstance(gold, GoldRecord) and gold.annotation_status == "partial"
-    for category in ENTITY_CATEGORIES:
+    for category in categories:
         gold_entities = [entity for entity in gold.entities if _entity_type(entity) == category]
         prediction_entities = [
             entity for entity in prediction.entities if _entity_type(entity) == category
@@ -1791,6 +1794,8 @@ def _category_relation_metrics(
     gold: GoldRecord | GraphIR,
     prediction: GraphIR,
     alignment: RelationAlignment,
+    *,
+    categories: tuple[str, ...] = RELATION_CATEGORIES,
 ) -> dict[str, MetricScore]:
     result: dict[str, MetricScore] = {}
     gold_ids = {
@@ -1802,7 +1807,7 @@ def _category_relation_metrics(
     }
     gold_unavailable_record = isinstance(gold, GoldRecord) and not _is_gold_record_available(gold)
     gold_partial = isinstance(gold, GoldRecord) and gold.annotation_status == "partial"
-    for category in RELATION_CATEGORIES:
+    for category in categories:
         category_gold_ids = {
             relation_id
             for relation_id, relation in gold_ids.items()
@@ -1862,6 +1867,8 @@ def _uniform_non_evaluable_graph_score(
     status: MetricStatus,
     *,
     include_categories: bool = False,
+    entity_categories: tuple[str, ...] = ENTITY_CATEGORIES,
+    relation_categories: tuple[str, ...] = RELATION_CATEGORIES,
 ) -> GraphPairScore:
     empty = _empty_alignment(type_sensitive=True, concept_tier_enabled=True)
     empty_type = _empty_alignment(type_sensitive=False, concept_tier_enabled=True)
@@ -1954,7 +1961,7 @@ def _uniform_non_evaluable_graph_score(
                 prediction_support=0,
                 status=status,
             )
-            for category in ENTITY_CATEGORIES
+            for category in entity_categories
         }
         if include_categories
         else {}
@@ -1968,7 +1975,7 @@ def _uniform_non_evaluable_graph_score(
                 prediction_support=0,
                 status=status,
             )
-            for category in RELATION_CATEGORIES
+            for category in relation_categories
         }
         if include_categories
         else {}
@@ -2013,6 +2020,7 @@ def _coerce_prediction(
     prediction: StudentPrediction | GraphIR | None,
     *,
     sample_id: str,
+    schema_policy: Literal["r5", "r6_full"] = "r5",
 ) -> tuple[PredictionOutcome, GraphIR | None, bool, bool, bool]:
     """Coerce prediction to (outcome, graph, generation_success, parse_success, ontology_valid).
 
@@ -2023,7 +2031,11 @@ def _coerce_prediction(
     if prediction is None:
         return PredictionOutcome.MISSING_PREDICTION, None, False, False, False
     if isinstance(prediction, GraphIR):
-        validation = validate_full_schema_graph(prediction)
+        validation = (
+            validate_full_schema_graph(prediction)
+            if schema_policy == "r6_full"
+            else OntologyValidator().validate(prediction)
+        )
         is_empty = not prediction.entities and not prediction.relations
         if validation.is_valid:
             outcome = (
@@ -2046,9 +2058,10 @@ def _coerce_prediction(
         return PredictionOutcome.ONTOLOGY_INVALID, prediction.graph, True, True, False
     if prediction.graph is None:
         raise ScoringError("A valid StudentPrediction must contain GraphIR")
-    validation = validate_full_schema_graph(prediction.graph)
-    if not validation.is_valid:
-        return PredictionOutcome.ONTOLOGY_INVALID, prediction.graph, True, True, False
+    if schema_policy == "r6_full":
+        validation = validate_full_schema_graph(prediction.graph)
+        if not validation.is_valid:
+            return PredictionOutcome.ONTOLOGY_INVALID, prediction.graph, True, True, False
     outcome = (
         PredictionOutcome.SUCCESSFUL_EMPTY_GRAPH
         if not prediction.graph.entities and not prediction.graph.relations
@@ -2057,29 +2070,55 @@ def _coerce_prediction(
     return outcome, prediction.graph, True, True, True
 
 
-def score_graph_pair(
+def _score_graph_pair_impl(
     gold: GoldRecord | GraphIR,
     prediction: StudentPrediction | GraphIR | None,
     *,
     sample_id: str | None = None,
+    schema_policy: Literal["r5", "r6_full"] = "r5",
 ) -> GraphPairScore:
     """Score one parsed graph against Gold without using historical comparators."""
 
     resolved_id = sample_id or (
         gold.sample_id if isinstance(gold, GoldRecord) else gold.document_id or "sample"
     )
-    if isinstance(gold, GraphIR):
+    if schema_policy == "r6_full" and isinstance(gold, GraphIR):
         gold_validation = validate_full_schema_graph(gold)
         if not gold_validation.is_valid:
             raise ScoringError(
                 f"Gold GraphIR {resolved_id!r} violates the full R3 schema: "
                 f"{validation_summary(gold_validation)}"
             )
-    outcome, graph, _, _, _ = _coerce_prediction(prediction, sample_id=resolved_id)
+    outcome, graph, _, _, _ = _coerce_prediction(
+        prediction,
+        sample_id=resolved_id,
+        schema_policy=schema_policy,
+    )
     if not _is_gold_record_available(gold):
-        return _unavailable_gold_graph_score(resolved_id, outcome)
+        return _uniform_non_evaluable_graph_score(
+            resolved_id,
+            outcome,
+            MetricStatus.NOT_EVALUABLE,
+            include_categories=True,
+            entity_categories=(
+                FULL_SCHEMA_ENTITY_TYPES if schema_policy == "r6_full" else ENTITY_CATEGORIES
+            ),
+            relation_categories=(
+                FULL_SCHEMA_RELATION_TYPES if schema_policy == "r6_full" else RELATION_CATEGORIES
+            ),
+        )
     if graph is None:
-        return _failed_graph_score(resolved_id, outcome)
+        return _uniform_non_evaluable_graph_score(
+            resolved_id,
+            outcome,
+            MetricStatus.NOT_EVALUABLE_DUE_TO_INFERENCE_FAILURE,
+            entity_categories=(
+                FULL_SCHEMA_ENTITY_TYPES if schema_policy == "r6_full" else ENTITY_CATEGORIES
+            ),
+            relation_categories=(
+                FULL_SCHEMA_RELATION_TYPES if schema_policy == "r6_full" else RELATION_CATEGORIES
+            ),
+        )
     gold_entities = _graph_entities(gold)
     gold_relations = _graph_relations(gold)
     is_partial = isinstance(gold, GoldRecord) and (
@@ -2159,8 +2198,24 @@ def score_graph_pair(
             )
             for name in ("evidence_span_exact_f1_v1", "evidence_attribution_accuracy_v1")
         }
-    entity_category_metrics = _category_entity_metrics(gold, graph, entity_alignment)
-    relation_category_metrics = _category_relation_metrics(gold, graph, relation_alignment)
+    entity_categories = (
+        FULL_SCHEMA_ENTITY_TYPES if schema_policy == "r6_full" else ENTITY_CATEGORIES
+    )
+    relation_categories = (
+        FULL_SCHEMA_RELATION_TYPES if schema_policy == "r6_full" else RELATION_CATEGORIES
+    )
+    entity_category_metrics = _category_entity_metrics(
+        gold,
+        graph,
+        entity_alignment,
+        categories=entity_categories,
+    )
+    relation_category_metrics = _category_relation_metrics(
+        gold,
+        graph,
+        relation_alignment,
+        categories=relation_categories,
+    )
     structural = (
         entity_metrics["entity_full_f1_v1"].f1 == 1.0
         and relation_metrics["relation_full_f1_v1"].f1 == 1.0
@@ -2217,6 +2272,33 @@ def score_graph_pair(
         graph_metrics={"graph_exact_match_v1": graph_exact_metric},
         historical_metrics=historical_metrics,
         graph_exact_match=graph_exact,
+    )
+
+
+def score_graph_pair(
+    gold: GoldRecord | GraphIR,
+    prediction: StudentPrediction | GraphIR | None,
+    *,
+    sample_id: str | None = None,
+) -> GraphPairScore:
+    """Score with the frozen R5 schema and semantics (the compatibility default)."""
+
+    return _score_graph_pair_impl(gold, prediction, sample_id=sample_id, schema_policy="r5")
+
+
+def score_graph_pair_r6(
+    gold: GoldRecord | GraphIR,
+    prediction: StudentPrediction | GraphIR | None,
+    *,
+    sample_id: str | None = None,
+) -> GraphPairScore:
+    """Score a pair under the explicit R6 full R3 ontology schema API."""
+
+    return _score_graph_pair_impl(
+        gold,
+        prediction,
+        sample_id=sample_id,
+        schema_policy="r6_full",
     )
 
 
@@ -3305,6 +3387,7 @@ __all__ = [
     "R5_EVALUATION_PROTOCOL_ID",
     "R5_EVALUATION_PROTOCOL_VERSION",
     "R5_SCORING_IMPLEMENTATION_VERSION",
+    "R6_FULL_SCHEMA_SCORING_VERSION",
     "AlignmentPair",
     "EntityAlignment",
     "EvaluationReport",
@@ -3335,6 +3418,7 @@ __all__ = [
     "score_dataset",
     "score_entity_metrics",
     "score_graph_pair",
+    "score_graph_pair_r6",
     "score_relation_metrics",
     "score_sample",
     "wilson_interval",

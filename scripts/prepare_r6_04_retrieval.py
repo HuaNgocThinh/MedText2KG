@@ -1,10 +1,9 @@
-"""Prepare and verify the R6-04 full-schema retrieval artifact.
+"""Build and verify the R6-04 full-schema ontology-only retrieval index.
 
-This command deliberately does not load an embedding model.  It creates the
-approved, deterministic ontology-document corpus and records the pinned
-embedding contract, but leaves vector-index construction blocked until an
-owner-approved model-loading run is authorized.  It never copies or mutates
-the frozen R3/R5 index bytes.
+The pinned SentenceTransformer runs on CPU and embeds only the five entity and
+six relation documents from the approved R3 ontology. No clinical text, model
+payload, prediction, Teacher, or Student is loaded. Existing R3/R5 indexes are
+checked for preservation and never copied or mutated.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ import importlib.util
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -28,12 +26,19 @@ sys.path.insert(0, str(REPOSITORY_ROOT / "src"))
 from medtext2kg.ontology.r3_schema import load_r3_ontology  # noqa: E402
 from medtext2kg.retrieval.config import load_ontology_retrieval_config  # noqa: E402
 from medtext2kg.retrieval.document_builder import build_ontology_documents  # noqa: E402
+from medtext2kg.retrieval.embedder import (  # noqa: E402
+    EmbeddingProvider,
+    SentenceTransformerEmbedder,
+)
+from medtext2kg.retrieval.index import OntologyVectorIndex  # noqa: E402
+from medtext2kg.retrieval.retriever import OntologyRetriever  # noqa: E402
 
 DEFAULT_OUTPUT_ROOT = REPOSITORY_ROOT.parent / "MedText2KG-r6-artifacts" / (
     "r6-04-full-schema-retrieval-v1"
 )
 ARTIFACT_ID = "r6_full_schema_retrieval_v1"
-ARTIFACT_VERSION = "1.0.0"
+ARTIFACT_VERSION = "1.1.0"
+PREVIOUS_CORPUS_VERSION = "1.0.0"
 ONTOLOGY_PATH = REPOSITORY_ROOT / "configs" / "ontology" / "r3_ontology_v1.yaml"
 RETRIEVAL_CONFIG_PATH = REPOSITORY_ROOT / "configs" / "retrieval" / "r6_04_full_schema_v1.yaml"
 R6_02_MANIFEST = (
@@ -106,20 +111,12 @@ def _require_file(path: Path, label: str) -> Path:
     return path
 
 
-def _git_head() -> str | None:
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=REPOSITORY_ROOT,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
-
-
-def _backend_observation(config: Any) -> dict[str, Any]:
+def _backend_observation(
+    config: Any,
+    *,
+    model_loaded: bool,
+    index_constructed: bool,
+) -> dict[str, Any]:
     package_names = {
         "sentence-transformers": "sentence_transformers",
         "faiss-cpu": "faiss",
@@ -141,9 +138,10 @@ def _backend_observation(config: Any) -> dict[str, Any]:
         "embedding_revision": config.embedding_revision,
         "revision_pinned": config.embedding_revision == PINNED_EMBEDDING_REVISION,
         "packages": packages,
-        "model_loaded": False,
-        "index_constructed": False,
-        "policy": "model_loading_forbidden_in_r6_04_preparation",
+        "device": "cpu",
+        "model_loaded": model_loaded,
+        "index_constructed": index_constructed,
+        "policy": "pinned_cpu_ontology_document_embedding_only",
     }
 
 
@@ -210,27 +208,26 @@ def _source_identities(config_path: Path) -> dict[str, Any]:
     _require_file(R6_02_MANIFEST, "R6-02 dataset manifest")
     _require_file(R6_03B_REGISTRY, "R6-03B model registry")
     return {
-        "repository_head": _git_head(),
         "ontology": {
-            "path": str(ONTOLOGY_PATH),
+            "path": ONTOLOGY_PATH.relative_to(REPOSITORY_ROOT).as_posix(),
             "ontology_id": "r3_ontology_v1",
             "sha256": sha256_file(ONTOLOGY_PATH),
         },
         "retrieval_config": {
-            "path": str(config_path),
+            "path": config_path.relative_to(REPOSITORY_ROOT).as_posix(),
             "sha256": sha256_file(config_path),
         },
         "dependency_lock": {
-            "path": str(REPOSITORY_ROOT / "uv.lock"),
+            "path": "uv.lock",
             "sha256": sha256_file(REPOSITORY_ROOT / "uv.lock"),
         },
         "r6_02_development_manifest": {
-            "path": str(R6_02_MANIFEST),
+            "path": Path(os.path.relpath(R6_02_MANIFEST, REPOSITORY_ROOT)).as_posix(),
             "sha256": sha256_file(R6_02_MANIFEST),
             "eligibility": "DEVELOPMENT_ONLY",
         },
         "r6_03b_model_registry": {
-            "path": str(R6_03B_REGISTRY),
+            "path": Path(os.path.relpath(R6_03B_REGISTRY, REPOSITORY_ROOT)).as_posix(),
             "sha256": sha256_file(R6_03B_REGISTRY),
             "payloads_read": False,
         },
@@ -274,51 +271,160 @@ def _write_text(directory: Path, relative: str, content: str) -> None:
     target.write_text(content, encoding="utf-8")
 
 
-def _artifact_metadata(
-    *, source_identities: dict[str, Any], documents_path: Path
-) -> dict[str, Any]:
-    ontology = load_r3_ontology(ONTOLOGY_PATH)
-    config = load_ontology_retrieval_config(RETRIEVAL_CONFIG_PATH)
+def _verify_manifest(target: Path) -> dict[str, Any]:
+    manifest = _read_json(target / "integrity_manifest.json")
+    files = manifest.get("files")
+    if not isinstance(files, list):
+        raise RetrievalPreparationError("Integrity manifest files must be a list")
+    expected_paths: set[str] = set()
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise RetrievalPreparationError("Integrity manifest contains a malformed entry")
+        relative = entry.get("path")
+        if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
+            raise RetrievalPreparationError("Integrity manifest contains an unsafe path")
+        if relative in expected_paths:
+            raise RetrievalPreparationError(f"Duplicate integrity manifest member: {relative}")
+        expected_paths.add(relative)
+        path = target / relative
+        if not path.is_file():
+            raise RetrievalPreparationError(f"Integrity manifest member is missing: {relative}")
+        actual = sha256_file(path)
+        if actual != entry.get("sha256") or path.stat().st_size != entry.get("size"):
+            raise RetrievalPreparationError(f"Integrity mismatch for {relative}")
+    observed_paths = {
+        path.relative_to(target).as_posix()
+        for path in target.rglob("*")
+        if path.is_file() and path.name != "integrity_manifest.json"
+    }
+    if observed_paths != expected_paths:
+        raise RetrievalPreparationError("Integrity manifest does not enumerate the exact artifact")
+    return manifest
+
+
+def _verify_previous_corpus(output_root: Path) -> dict[str, Any]:
+    target = output_root / ARTIFACT_ID / PREVIOUS_CORPUS_VERSION
+    if not target.is_dir():
+        raise RetrievalPreparationError(f"preserved R6-04 ontology corpus is missing: {target}")
+    metadata = _read_json(target / "artifact_metadata.json")
+    if (
+        metadata.get("artifact_id") != ARTIFACT_ID
+        or metadata.get("artifact_version") != PREVIOUS_CORPUS_VERSION
+        or metadata.get("index_ready") is not False
+        or metadata.get("construction_status") != "BLOCKED_MODEL_LOAD_FORBIDDEN"
+        or metadata.get("document_counts") != {"entities": 5, "relations": 6, "total": 11}
+    ):
+        raise RetrievalPreparationError("the preserved 1.0.0 ontology corpus metadata changed")
+    manifest = _verify_manifest(target)
+    return {
+        "artifact_version": PREVIOUS_CORPUS_VERSION,
+        "index_ready": False,
+        "manifest_sha256": sha256_file(target / "integrity_manifest.json"),
+        "corpus_sha256": sha256_file(target / "ontology_documents.jsonl"),
+        "mutation": "none",
+        "manifest_file_count": len(manifest["files"]),
+    }
+
+
+class _OntologyOnlyEmbedder:
+    """Guard the model boundary so only the expected 11 ontology documents are encoded."""
+
+    def __init__(self, embedder: EmbeddingProvider, expected_groups: list[list[str]]) -> None:
+        self.embedder = embedder
+        self.model_name = embedder.model_name
+        self.revision = embedder.revision
+        self.expected_groups = expected_groups
+        self.calls = 0
+        self.document_count = 0
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        values = list(texts)
+        if self.calls >= len(self.expected_groups):
+            raise RetrievalPreparationError("unexpected non-ontology embedding request")
+        expected = self.expected_groups[self.calls]
+        if values != expected:
+            raise RetrievalPreparationError(
+                "embedding input did not exactly match the next ontology document group"
+            )
+        self.calls += 1
+        self.document_count += len(values)
+        return self.embedder.encode(values)
+
+
+def _load_pinned_cpu_embedder(config: Any) -> SentenceTransformerEmbedder:
+    if (
+        config.embedding_model != "sentence-transformers/all-MiniLM-L6-v2"
+        or config.embedding_revision != PINNED_EMBEDDING_REVISION
+    ):
+        raise RetrievalPreparationError("R6-04 model identity is not the approved pinned revision")
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    os.environ["TOKENIZERS_PARALLELISM"] = "false"
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    os.environ.setdefault("MKL_NUM_THREADS", "1")
+    try:
+        import torch
+
+        torch.set_num_threads(1)
+    except ImportError as exc:
+        raise RetrievalPreparationError("BLOCKED: CPU PyTorch is unavailable") from exc
+    try:
+        return SentenceTransformerEmbedder(
+            config.embedding_model,
+            revision=config.embedding_revision,
+            device="cpu",
+            local_files_only=True,
+        )
+    except Exception as local_error:
+        try:
+            return SentenceTransformerEmbedder(
+                config.embedding_model,
+                revision=config.embedding_revision,
+                device="cpu",
+                local_files_only=False,
+            )
+        except Exception as official_source_error:
+            raise RetrievalPreparationError(
+                "BLOCKED: exact pinned SentenceTransformer weights are unavailable locally "
+                "and could not be loaded from the official Hugging Face source; no alternate "
+                "embedder or vector data was created. "
+                f"Local error: {local_error}; official source error: {official_source_error}"
+            ) from official_source_error
+
+
+def _stable_provenance(source_identities: dict[str, Any], corpus_sha256: str) -> dict[str, Any]:
+    source_payload = json.dumps(source_identities, sort_keys=True, separators=(",", ":"))
     return {
         "artifact_id": ARTIFACT_ID,
         "artifact_version": ARTIFACT_VERSION,
-        "schema": "r6_full_schema_retrieval_artifact_v1",
-        "construction_status": "BLOCKED_MODEL_LOAD_FORBIDDEN",
-        "readiness": "NOT_READY",
-        "index_ready": False,
-        "index_files": [],
-        "documents_path": documents_path.as_posix(),
-        "document_counts": {
-            "entities": len(ontology.entity_types),
-            "relations": len(ontology.relation_types),
-            "total": len(ontology.entity_types) + len(ontology.relation_types),
-        },
-        "entity_vocabulary": [item.name for item in ontology.entity_types],
-        "relation_vocabulary": [item.name for item in ontology.relation_types],
-        "relation_endpoints": [
-            {"relation": item.name, "domain": item.domain, "range": item.range}
-            for item in ontology.relation_types
-        ],
-        "ontology_id": ontology.ontology_id,
-        "ontology_version": ontology.version,
-        "retrieval_config": config.model_dump(mode="json"),
-        "embedding_backend": _backend_observation(config),
-        "source_identities": source_identities,
-        "prohibitions": {
-            "clinical_or_patient_records": False,
-            "r2_r3_payloads": False,
-            "historical_predictions": False,
-            "student_model_loaded": False,
-            "teacher_or_llm_called": False,
-            "existing_index_mutated": False,
-        },
-        "blockers": [
-            "R6-04 preparation policy forbids loading any embedding model; "
-            "vector files were not fabricated.",
-            "An owner-approved CPU build must load the pinned embedding revision "
-            "before this artifact can be runtime-ready.",
-        ],
+        "ontology_document_corpus_sha256": corpus_sha256,
+        "source_identities_sha256": hashlib.sha256(source_payload.encode("utf-8")).hexdigest(),
+        "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+        "embedding_revision": PINNED_EMBEDDING_REVISION,
+        "device": "cpu",
+        "embedding_scope": "exactly_11_r3_ontology_documents_only",
     }
+
+
+def _build_retriever(
+    *,
+    ontology: Any,
+    config: Any,
+    embedder: EmbeddingProvider,
+    documents: Any,
+) -> tuple[OntologyRetriever, _OntologyOnlyEmbedder]:
+    guarded = _OntologyOnlyEmbedder(
+        embedder,
+        [
+            [document.embedding_text for document in documents.entities],
+            [document.embedding_text for document in documents.relations],
+        ],
+    )
+    retriever = OntologyRetriever.build(ontology=ontology, config=config, embedder=guarded)
+    if guarded.calls != 2 or guarded.document_count != 11:
+        raise RetrievalPreparationError(
+            "embedding scope did not consume exactly five entity and six relation documents"
+        )
+    return retriever, guarded
 
 
 def _write_artifact(output_root: Path) -> Path:
@@ -327,18 +433,123 @@ def _write_artifact(output_root: Path) -> Path:
         verify_artifact(output_root)
         return target
     output_root.mkdir(parents=True, exist_ok=True)
+    previous_corpus = _verify_previous_corpus(output_root)
     source_identities = _source_identities(RETRIEVAL_CONFIG_PATH)
+    source_identities["preserved_r6_04_ontology_document_corpus"] = previous_corpus
     ontology = load_r3_ontology(ONTOLOGY_PATH)
     config = load_ontology_retrieval_config(RETRIEVAL_CONFIG_PATH)
+    if len(ontology.entity_types) != 5 or len(ontology.relation_types) != 6:
+        raise RetrievalPreparationError("R6-04 requires exactly five entities and six relations")
+    documents = build_ontology_documents(ontology, config)
+    if len(documents.entities) != 5 or len(documents.relations) != 6:
+        raise RetrievalPreparationError("ontology document builder did not produce the 5/6 schema")
     documents_text = _document_lines(ontology, config)
+    corpus_sha256 = hashlib.sha256(documents_text.encode("utf-8")).hexdigest()
+    provenance = _stable_provenance(source_identities, corpus_sha256)
+    embedder = _load_pinned_cpu_embedder(config)
     staging = Path(tempfile.mkdtemp(prefix=".r6-04-retrieval-", dir=output_root))
     try:
         documents_relative = "ontology_documents.jsonl"
         _write_text(staging, documents_relative, documents_text)
-        metadata = _artifact_metadata(
-            source_identities=source_identities,
-            documents_path=Path(documents_relative),
+        retriever, guarded = _build_retriever(
+            ontology=ontology,
+            config=config,
+            embedder=embedder,
+            documents=documents,
         )
+        index_root = staging / "vector_index"
+        index_metadata = retriever.save(index_root, provenance=provenance)
+        index_members = [
+            "vector_index/entities.faiss",
+            "vector_index/entities.json",
+            "vector_index/metadata.json",
+            "vector_index/relations.faiss",
+            "vector_index/relations.json",
+        ]
+
+        with tempfile.TemporaryDirectory(prefix="r6-04-repro-") as temporary_directory:
+            reproducibility_retriever, reproducibility_guard = _build_retriever(
+                ontology=ontology,
+                config=config,
+                embedder=embedder,
+                documents=documents,
+            )
+            reproducibility_root = Path(temporary_directory) / "vector_index"
+            reproducibility_retriever.save(reproducibility_root, provenance=provenance)
+            first_hashes = {
+                member: sha256_file(staging / member) for member in index_members
+            }
+            second_hashes = {
+                member: sha256_file(reproducibility_root / Path(member).name)
+                for member in index_members
+            }
+            if first_hashes != second_hashes:
+                raise RetrievalPreparationError(
+                    "same-process CPU rebuild did not reproduce the saved index bytes"
+                )
+            if reproducibility_guard.document_count != 11:
+                raise RetrievalPreparationError(
+                    "reproducibility build used an unexpected input scope"
+                )
+
+        metadata = {
+            "artifact_id": ARTIFACT_ID,
+            "artifact_version": ARTIFACT_VERSION,
+            "schema": "r6_full_schema_retrieval_artifact_v1",
+            "construction_status": "READY",
+            "readiness": "INDEX_READY",
+            "index_ready": True,
+            "index_files": index_members,
+            "documents_path": documents_relative,
+            "document_counts": {
+                "entities": len(documents.entities),
+                "relations": len(documents.relations),
+                "total": len(documents.entities) + len(documents.relations),
+            },
+            "entity_vocabulary": [item.name for item in documents.entities],
+            "relation_vocabulary": [item.name for item in documents.relations],
+            "relation_endpoints": [
+                {"relation": item.name, "domain": item.domain, "range": item.range}
+                for item in documents.relations
+            ],
+            "ontology_id": ontology.ontology_id,
+            "ontology_version": ontology.version,
+            "retrieval_config": config.model_dump(mode="json"),
+            "embedding_backend": _backend_observation(
+                config,
+                model_loaded=True,
+                index_constructed=True,
+            ),
+            "embedding_scope": {
+                "input_kind": "r3_ontology_documents",
+                "entity_documents_embedded": len(documents.entities),
+                "relation_documents_embedded": len(documents.relations),
+                "total_documents_embedded_per_build": guarded.document_count,
+                "clinical_text_embedded": False,
+                "query_text_embedded": False,
+                "reproducibility_build_repeated_same_11_documents": (
+                    reproducibility_guard.document_count == 11
+                ),
+            },
+            "embedding_dimension": index_metadata.embedding_dimension,
+            "source_identities": source_identities,
+            "prohibitions": {
+                "patient_or_clinical_records_loaded": False,
+                "r2_r3_model_payloads_loaded": False,
+                "historical_predictions_loaded": False,
+                "student_model_loaded": False,
+                "teacher_or_llm_called": False,
+                "inference_on_clinical_text": False,
+                "existing_r3_r5_indexes_mutated": False,
+            },
+            "reproducibility": {
+                "status": "PASSED",
+                "method": "two same-process CPU builds of the same 11 ontology documents",
+                "index_member_sha256_first_build": first_hashes,
+                "index_member_sha256_rebuild": second_hashes,
+            },
+            "blockers": [],
+        }
         _write_text(
             staging,
             "artifact_metadata.json",
@@ -347,21 +558,12 @@ def _write_artifact(output_root: Path) -> Path:
         _write_text(
             staging,
             "README.md",
-            "# R6-04 full-schema retrieval artifact\n\n"
-            "This external artifact contains only the 5-entity/6-relation ontology "
-            "document corpus. Vector index construction is explicitly blocked in "
-            "this preparation task because loading an embedding model is not authorized. "
-            "See `BLOCKER.md` and `artifact_metadata.json`.\n",
-        )
-        _write_text(
-            staging,
-            "BLOCKER.md",
-            "# Construction blocker\n\n"
-            "`BLOCKED_MODEL_LOAD_FORBIDDEN`: the pinned SentenceTransformer backend and "
-            "revision are recorded, but this task forbids loading or running any model. "
-            "No FAISS files or substitute vectors were created. An owner-approved future "
-            "run must load the pinned revision, build both entity and relation indexes "
-            "through the existing backend, and update the checksum manifest atomically.\n",
+            "# R6-04 full-schema ontology vector index\n\n"
+            "Version 1.1.0 adds real FAISS entity and relation indexes built by the "
+            "pinned `sentence-transformers/all-MiniLM-L6-v2` revision on CPU. Only "
+            "the 11 approved ontology documents were embedded. Version 1.0.0 remains "
+            "the separately preserved ontology-document corpus and has no vectors. "
+            "See `artifact_metadata.json` for scope, identity, and replay hashes.\n",
         )
         manifest = {
             "manifest_id": f"{ARTIFACT_ID}_integrity_v1",
@@ -390,28 +592,49 @@ def verify_artifact(output_root: Path) -> Path:
     if not target.is_dir():
         raise RetrievalPreparationError(f"R6-04 artifact directory is missing: {target}")
     metadata = _read_json(target / "artifact_metadata.json")
-    manifest = _read_json(target / "integrity_manifest.json")
+    _verify_manifest(target)
     if (
         metadata.get("artifact_id") != ARTIFACT_ID
         or metadata.get("artifact_version") != ARTIFACT_VERSION
+        or metadata.get("construction_status") != "READY"
+        or metadata.get("index_ready") is not True
+        or metadata.get("document_counts") != {"entities": 5, "relations": 6, "total": 11}
+        or metadata.get("reproducibility", {}).get("status") != "PASSED"
+    ):
+        raise RetrievalPreparationError("R6-04 vector artifact metadata is incomplete or not ready")
+    config = load_ontology_retrieval_config(RETRIEVAL_CONFIG_PATH)
+    if (
+        config.embedding_model != "sentence-transformers/all-MiniLM-L6-v2"
+        or config.embedding_revision != PINNED_EMBEDDING_REVISION
     ):
         raise RetrievalPreparationError(
-            "R6-04 artifact identity does not match the expected version"
+            "R6-04 artifact is not bound to the approved model revision"
         )
-    if metadata.get("index_ready") is not False or metadata.get("index_files") != []:
-        raise RetrievalPreparationError("R6-04 blocked artifact must not claim a vector index")
-    for entry in manifest.get("files", []):
-        if not isinstance(entry, dict):
-            raise RetrievalPreparationError("Integrity manifest contains a malformed entry")
-        relative = entry.get("path")
-        if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
-            raise RetrievalPreparationError("Integrity manifest contains an unsafe path")
-        path = target / relative
-        if not path.is_file():
-            raise RetrievalPreparationError(f"Integrity manifest member is missing: {relative}")
-        actual = sha256_file(path)
-        if actual != entry.get("sha256") or path.stat().st_size != entry.get("size"):
-            raise RetrievalPreparationError(f"Integrity mismatch for {relative}")
+    ontology = load_r3_ontology(ONTOLOGY_PATH)
+    documents = build_ontology_documents(ontology, config)
+    expected_documents = _document_lines(ontology, config)
+    if (target / "ontology_documents.jsonl").read_text(encoding="utf-8") != expected_documents:
+        raise RetrievalPreparationError("ontology-document corpus does not match its sources")
+    index_root = target / "vector_index"
+    entity_index = OntologyVectorIndex.load(
+        index_root / "entities.faiss",
+        index_root / "entities.json",
+    )
+    relation_index = OntologyVectorIndex.load(
+        index_root / "relations.faiss",
+        index_root / "relations.json",
+    )
+    if len(entity_index.documents) != 5 or len(relation_index.documents) != 6:
+        raise RetrievalPreparationError(
+            "entity/relation vector index is not complete for 5/6 types"
+        )
+    if list(entity_index.documents) != documents.entities:
+        raise RetrievalPreparationError("entity index documents differ from the ontology corpus")
+    if list(relation_index.documents) != documents.relations:
+        raise RetrievalPreparationError("relation index documents differ from the ontology corpus")
+    if entity_index.dimension != relation_index.dimension:
+        raise RetrievalPreparationError("entity and relation index dimensions differ")
+    _verify_previous_corpus(output_root)
     _verify_all_preserved_indexes()
     return target
 

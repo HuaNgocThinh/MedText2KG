@@ -29,6 +29,20 @@ DEFAULT_CONTRACT_PATH = (
     REPOSITORY_ROOT / "configs" / "evaluation" / "r6_04_condition_contract_v1.yaml"
 )
 EXPECTED_CONDITION_IDS: tuple[ConditionId, ...] = ("B0", "B1", "C0", "C1")
+EXPECTED_RETRIEVAL_ARTIFACT_VERSION = "1.1.0"
+EXPECTED_RETRIEVAL_INDEX_FILES = frozenset(
+    {
+        "vector_index/entities.faiss",
+        "vector_index/entities.json",
+        "vector_index/metadata.json",
+        "vector_index/relations.faiss",
+        "vector_index/relations.json",
+    }
+)
+R3_PRIMARY_CHECKPOINTS: dict[str, tuple[str, int]] = {
+    "R3-B-ROBUST-TEXT-ONLY": ("checkpoint-1180", 1180),
+    "R3-C-ROBUST-ONTOLOGY-AWARE": ("checkpoint-1185", 1185),
+}
 
 
 class R6RunnerError(RuntimeError):
@@ -84,8 +98,13 @@ class ConditionPlan(BaseModel):
     qualification: str
     base_model: str
     base_revision: str
-    adapter_config_sha256: str
-    adapter_weight_sha256: str
+    adapter_config_sha256: str | None
+    adapter_weight_sha256: str | None
+    selected_checkpoint: str | None
+    selected_step: int | None
+    parent_condition_id: str | None
+    parent_adapter_config_sha256: str | None
+    parent_adapter_weight_sha256: str | None
     tokenizer_provenance: str
     runtime_status: str
     readiness: ConditionReadiness
@@ -128,6 +147,12 @@ def sha256_file(path: Path) -> str:
     except OSError as exc:
         raise R6RunnerError(f"Unable to hash identity file {path}: {exc}") from exc
     return digest.hexdigest()
+
+
+def _is_sha256(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(
+        character in "0123456789abcdef" for character in value
+    )
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -225,6 +250,12 @@ class R6ConditionRunner:
         metadata = _read_json(metadata_path)
         if metadata.get("artifact_id") != "r6_full_schema_retrieval_v1":
             blockers.append("retrieval artifact identity is not r6_full_schema_retrieval_v1")
+        if metadata.get("artifact_version") != EXPECTED_RETRIEVAL_ARTIFACT_VERSION:
+            blockers.append(
+                "retrieval artifact version is "
+                f"{metadata.get('artifact_version', '<missing>')!r}; expected "
+                f"{EXPECTED_RETRIEVAL_ARTIFACT_VERSION!r}"
+            )
         if metadata.get("index_ready") is not True:
             blockers.append(
                 "full-schema retrieval index is not runtime-ready; "
@@ -235,6 +266,26 @@ class R6ConditionRunner:
                 "retrieval construction status is "
                 f"{metadata.get('construction_status', '<missing>')!r}"
             )
+        index_files = metadata.get("index_files")
+        if (
+            not isinstance(index_files, list)
+            or not all(isinstance(item, str) for item in index_files)
+            or set(index_files) != EXPECTED_RETRIEVAL_INDEX_FILES
+        ):
+            blockers.append(
+                "retrieval artifact does not declare the complete entity/relation index"
+            )
+        if metadata.get("document_counts") != {"entities": 5, "relations": 6, "total": 11}:
+            blockers.append("retrieval artifact document counts do not match the full R3 schema")
+        retrieval_config = metadata.get("retrieval_config", {})
+        if (
+            not isinstance(retrieval_config, dict)
+            or retrieval_config.get("embedding_model")
+            != "sentence-transformers/all-MiniLM-L6-v2"
+            or retrieval_config.get("embedding_revision")
+            != "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+        ):
+            blockers.append("retrieval artifact embedding identity is not the pinned revision")
         return metadata, blockers
 
     @staticmethod
@@ -298,6 +349,51 @@ class R6ConditionRunner:
                     f"{definition.registry_condition_id} full condition status is "
                     f"{r2.get('full_condition_status', '<missing>')!r}"
                 )
+            r3_config_hash = r3.get("adapter_config_sha256")
+            r3_weight_hash = r3.get("adapter_weight_sha256")
+            r2_config_hash = r2.get("adapter_config_sha256")
+            r2_weight_hash = r2.get("adapter_weight_sha256")
+            for label, value in (
+                ("R3 adapter config", r3_config_hash),
+                ("R3 adapter weights", r3_weight_hash),
+                ("R2 parent adapter config", r2_config_hash),
+                ("R2 parent adapter weights", r2_weight_hash),
+            ):
+                if not _is_sha256(value):
+                    local_blockers.append(f"{label} SHA-256 is missing or malformed")
+            expected_checkpoint = R3_PRIMARY_CHECKPOINTS.get(definition.r3_primary_condition_id)
+            selected_checkpoint = r3.get("selected_checkpoint")
+            selected_step = r3.get("selected_step")
+            if expected_checkpoint is None:
+                local_blockers.append(
+                    f"no pinned checkpoint mapping for {definition.r3_primary_condition_id}"
+                )
+            elif (selected_checkpoint, selected_step) != expected_checkpoint:
+                local_blockers.append(
+                    f"{definition.r3_primary_condition_id} selected checkpoint/step is "
+                    f"{selected_checkpoint!r}/{selected_step!r}; expected "
+                    f"{expected_checkpoint[0]!r}/{expected_checkpoint[1]}"
+                )
+            if r3.get("status") != "RECOVERED_SELECTION_SUPPORTED":
+                local_blockers.append(
+                    f"{definition.r3_primary_condition_id} recovery status is "
+                    f"{r3.get('status', '<missing>')!r}"
+                )
+            if r3.get("parent_r2_condition") != definition.registry_condition_id:
+                local_blockers.append(
+                    f"{definition.r3_primary_condition_id} parent R2 condition is "
+                    f"{r3.get('parent_r2_condition', '<missing>')!r}; expected "
+                    f"{definition.registry_condition_id!r}"
+                )
+            if (
+                isinstance(r3.get("parent_adapter_sha256"), str)
+                and isinstance(r2_weight_hash, str)
+                and r3["parent_adapter_sha256"] != r2_weight_hash
+            ):
+                local_blockers.append(
+                    f"{definition.r3_primary_condition_id} parent adapter SHA-256 does not "
+                    f"match {definition.registry_condition_id} weights"
+                )
             tokenizer_provenance = str(r3.get("tokenizer_provenance", "<missing>"))
             if tokenizer_provenance != "COMPLETE" and not owner_accepts_incomplete_tokenizer:
                 local_blockers.append(
@@ -321,8 +417,21 @@ class R6ConditionRunner:
                     qualification=definition.qualification,
                     base_model=base_name,
                     base_revision=base_revision,
-                    adapter_config_sha256=str(r2.get("adapter_config_sha256", "0" * 64)),
-                    adapter_weight_sha256=str(r2.get("adapter_weight_sha256", "0" * 64)),
+                    adapter_config_sha256=(r3_config_hash if _is_sha256(r3_config_hash) else None),
+                    adapter_weight_sha256=(r3_weight_hash if _is_sha256(r3_weight_hash) else None),
+                    selected_checkpoint=(
+                        selected_checkpoint if isinstance(selected_checkpoint, str) else None
+                    ),
+                    selected_step=selected_step if isinstance(selected_step, int) else None,
+                    parent_condition_id=(
+                        r2.get("condition_id") if isinstance(r2.get("condition_id"), str) else None
+                    ),
+                    parent_adapter_config_sha256=(
+                        r2_config_hash if _is_sha256(r2_config_hash) else None
+                    ),
+                    parent_adapter_weight_sha256=(
+                        r2_weight_hash if _is_sha256(r2_weight_hash) else None
+                    ),
                     tokenizer_provenance=tokenizer_provenance,
                     runtime_status=str(r3.get("runtime_status", "<missing>")),
                     readiness=condition_readiness,

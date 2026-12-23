@@ -3,7 +3,7 @@ registry_path: ../MedText2KG-r6-artifacts/r6-03b-r3-checkpoint-recovery-v1/model
 registry_sha256: 98e44b7c77a3e95ca925082ded372adc2970fe5065f7a950e03ed8a2818ca27d
 mapping_source: docs/r6/R6_03_MODEL_BASELINE_REPORT.md
 mapping_source_sha256: 5e31c1064f80f7a1e63c1a8c3bbdada1e03d7dcf8330656a6f03702a8b9d5bee
-retrieval_artifact_path: ../MedText2KG-r6-artifacts/r6-04-full-schema-retrieval-v1/r6_full_schema_retrieval_v1/1.0.0
+retrieval_artifact_path: ../MedText2KG-r6-artifacts/r6-04-full-schema-retrieval-v1/r6_full_schema_retrieval_v1/1.1.0
 
 # This mapping is copied from the R6-03 feasibility table.  It is a declared
 # deployment-input comparison, not a causal training x retrieval factorial.
