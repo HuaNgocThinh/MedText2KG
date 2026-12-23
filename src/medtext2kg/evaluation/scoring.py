@@ -24,6 +24,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from medtext2kg.distillation.semantic import SemanticNormalizationError, compare_graphs
+from medtext2kg.evaluation.full_schema import validate_full_schema_graph, validation_summary
 from medtext2kg.evaluation.gold_contract import (
     GOLD_CONTRACT_ID,
     GOLD_CONTRACT_VERSION,
@@ -37,17 +38,18 @@ from medtext2kg.schemas.entity import MedicalEntity
 from medtext2kg.schemas.graph import GraphIR
 from medtext2kg.schemas.relation import MedicalRelation
 from medtext2kg.student.models import StudentPrediction, StudentPredictionStatus
-from medtext2kg.validation.ontology_validator import OntologyValidator
 
 R5_EVALUATION_PROTOCOL_ID = "r5_05_scientific_evaluation_protocol_v1"
 R5_EVALUATION_PROTOCOL_VERSION = "1.0.1"
 R5_SCORING_IMPLEMENTATION_VERSION = "r5_05_04_scoring_v1"
-ENTITY_CATEGORIES: tuple[str, ...] = ("Patient", "Disease", "Drug", "Symptom")
+ENTITY_CATEGORIES: tuple[str, ...] = ("Patient", "Disease", "Drug", "Symptom", "Test")
 RELATION_CATEGORIES: tuple[str, ...] = (
     "HAS_DISEASE",
     "HAS_SYMPTOM",
     "TAKES",
     "TREATS",
+    "UNDERWENT_TEST",
+    "INDICATES",
 )
 UNAVAILABLE_GOLD_STATUSES: frozenset[str] = frozenset(
     {"unavailable", "not_applicable", "pending", "disputed"}
@@ -2021,7 +2023,7 @@ def _coerce_prediction(
     if prediction is None:
         return PredictionOutcome.MISSING_PREDICTION, None, False, False, False
     if isinstance(prediction, GraphIR):
-        validation = OntologyValidator().validate(prediction)
+        validation = validate_full_schema_graph(prediction)
         is_empty = not prediction.entities and not prediction.relations
         if validation.is_valid:
             outcome = (
@@ -2044,6 +2046,9 @@ def _coerce_prediction(
         return PredictionOutcome.ONTOLOGY_INVALID, prediction.graph, True, True, False
     if prediction.graph is None:
         raise ScoringError("A valid StudentPrediction must contain GraphIR")
+    validation = validate_full_schema_graph(prediction.graph)
+    if not validation.is_valid:
+        return PredictionOutcome.ONTOLOGY_INVALID, prediction.graph, True, True, False
     outcome = (
         PredictionOutcome.SUCCESSFUL_EMPTY_GRAPH
         if not prediction.graph.entities and not prediction.graph.relations
@@ -2063,6 +2068,13 @@ def score_graph_pair(
     resolved_id = sample_id or (
         gold.sample_id if isinstance(gold, GoldRecord) else gold.document_id or "sample"
     )
+    if isinstance(gold, GraphIR):
+        gold_validation = validate_full_schema_graph(gold)
+        if not gold_validation.is_valid:
+            raise ScoringError(
+                f"Gold GraphIR {resolved_id!r} violates the full R3 schema: "
+                f"{validation_summary(gold_validation)}"
+            )
     outcome, graph, _, _, _ = _coerce_prediction(prediction, sample_id=resolved_id)
     if not _is_gold_record_available(gold):
         return _unavailable_gold_graph_score(resolved_id, outcome)

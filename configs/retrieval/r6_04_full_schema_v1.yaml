@@ -1,0 +1,49 @@
+embedding_model: sentence-transformers/all-MiniLM-L6-v2
+embedding_revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+
+entity_top_k: 3
+relation_top_k: 3
+include_relation_endpoints: true
+
+fallback:
+  enabled: true
+  include_core_entities:
+    - Patient
+
+entities:
+  Patient:
+    description: >
+      A person whose explicitly stated medical conditions, symptoms,
+      medications, and diagnostic tests are represented in the graph.
+  Disease:
+    description: >
+      An explicitly stated disease, diagnosis, disorder, or clinical condition.
+  Drug:
+    description: >
+      An explicitly stated medication or pharmaceutical drug.
+  Symptom:
+    description: >
+      An explicitly stated symptom, complaint, or clinical manifestation.
+  Test:
+    description: >
+      An explicitly stated diagnostic or clinical test or examination.
+
+relations:
+  HAS_DISEASE:
+    description: >
+      Indicates that a patient is explicitly stated to have a disease.
+  HAS_SYMPTOM:
+    description: >
+      Indicates that a patient explicitly has or reports a symptom.
+  TAKES:
+    description: >
+      Indicates that a patient explicitly takes or receives a drug.
+  TREATS:
+    description: >
+      Indicates that the text explicitly links a drug to treatment of a disease.
+  UNDERWENT_TEST:
+    description: >
+      Indicates that a patient explicitly underwent a diagnostic or clinical test.
+  INDICATES:
+    description: >
+      Indicates that the text explicitly states that a test indicates a disease.
