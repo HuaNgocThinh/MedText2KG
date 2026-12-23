@@ -23,7 +23,8 @@ scope:
     - R3 templates, parent lineage, and consumed splits
     - R6-02 development fixtures and their candidate references
     - any sealed or final-test material
-  population_created: false
+  source_population_created: true
+  human_annotations_created: false
   candidate_references_created: false
   eligible_human_gold_created: false
   claims: descriptive_only
