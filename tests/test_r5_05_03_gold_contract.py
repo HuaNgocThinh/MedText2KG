@@ -8,7 +8,16 @@ from pathlib import Path
 
 import pytest
 
-from medtext2kg.evaluation.gold_contract import GoldDataset
+from medtext2kg.evaluation.gold_contract import (
+    GOLD_CONTRACT_ID,
+    GOLD_CONTRACT_V2_ID,
+    GOLD_CONTRACT_V2_VERSION,
+    GOLD_CONTRACT_VERSION,
+    GoldDataset,
+    GoldDatasetV2,
+    GoldRecord,
+    GoldRecordV2,
+)
 from medtext2kg.evaluation.gold_validator import (
     CONCEPT_ID_SEMANTICALLY_UNVERIFIED,
     CONTRADICTORY_ANNOTATION_STATUS,
@@ -20,6 +29,7 @@ from medtext2kg.evaluation.gold_validator import (
     EMPTY_SPAN,
     INVALID_ADJUDICATION,
     INVALID_CONCEPT_ID,
+    INVALID_CONCEPT_STATUS,
     INVALID_CONTEXT,
     INVALID_ENTITY_TYPE,
     INVALID_LINEAGE,
@@ -43,6 +53,8 @@ from medtext2kg.evaluation.gold_validator import (
     SPAN_TEXT_MISMATCH,
     TRAINING_DATA_NOT_GOLD,
     UNAPPROVED_FINAL_GOLD,
+    UNSUPPORTED_CONTRACT_ID,
+    UNSUPPORTED_CONTRACT_VERSION,
     GoldDatasetValidator,
 )
 from medtext2kg.schemas.graph import GraphIR
@@ -83,12 +95,150 @@ def validate(payload: dict):
     return GoldDatasetValidator().validate(payload)
 
 
+def _v2_payload_with_not_assessed() -> dict:
+    payload = valid_payload()
+    payload["contract_id"] = GOLD_CONTRACT_V2_ID
+    payload["contract_version"] = GOLD_CONTRACT_V2_VERSION
+    for record in payload["records"]:
+        for entity in record["entities"]:
+            entity["concept_mapping"] = {
+                "status": "not_assessed",
+                "concept_id": None,
+                "ontology_id": None,
+                "ontology_version": None,
+                "provenance": None,
+            }
+    return payload
+
+
 def test_valid_fully_annotated_fixture_parses_and_validates():
     result = validate(valid_payload())
 
     assert result.valid is True
     assert result.errors == []
     assert {warning.code for warning in result.warnings} == {CONCEPT_ID_SEMANTICALLY_UNVERIFIED}
+
+
+def test_gold_contract_v1_rejects_not_assessed_without_widening_its_schema():
+    payload = _v2_payload_with_not_assessed()
+    payload["contract_id"] = GOLD_CONTRACT_ID
+    payload["contract_version"] = GOLD_CONTRACT_VERSION
+
+    result = validate(payload)
+
+    assert result.valid is False
+    assert any(error.code == SCHEMA_VALIDATION_ERROR for error in result.errors)
+
+
+def test_gold_contract_v2_accepts_not_assessed_with_all_mapping_fields_null():
+    payload = _v2_payload_with_not_assessed()
+
+    result = validate(payload)
+
+    assert result.valid is True
+    assert result.errors == []
+    dataset = GoldDatasetV2.model_validate(payload)
+    assert dataset.records[0].entities[0].concept_mapping.status == "not_assessed"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("concept_id", "SYN:C001"),
+        ("ontology_id", "synthetic_ontology"),
+        ("ontology_version", "1.0"),
+        (
+            "provenance",
+            {
+                "annotation_id": "mapping-provenance",
+                "source_type": "human",
+                "independence": "unknown",
+                "annotator_id": "annotator-synthetic",
+                "guideline_version": "v2",
+                "review_status": "unreviewed",
+            },
+        ),
+    ],
+)
+def test_gold_contract_v2_rejects_not_assessed_with_mapping_data(field, value):
+    payload = _v2_payload_with_not_assessed()
+    payload["records"][0]["entities"][0]["concept_mapping"][field] = value
+
+    result = validate(payload)
+
+    assert result.valid is False
+    assert INVALID_CONCEPT_STATUS in {error.code for error in result.errors}
+
+
+@pytest.mark.parametrize(
+    "status", ["mapped", "no_mapping", "unavailable", "uncertain", "disputed", "adjudicated"]
+)
+def test_gold_contract_v2_preserves_existing_concept_status_validation(status):
+    v1_payload = valid_payload()
+    mapped = copy.deepcopy(v1_payload["records"][0]["entities"][1]["concept_mapping"])
+    if status == "mapped":
+        mapping = mapped
+    elif status == "adjudicated":
+        mapping = {**mapped, "status": "adjudicated"}
+    else:
+        mapping = {"status": status}
+    for entity in v1_payload["records"][0]["entities"]:
+        entity["concept_mapping"] = copy.deepcopy(mapping)
+
+    v2_payload = copy.deepcopy(v1_payload)
+    v2_payload["contract_id"] = GOLD_CONTRACT_V2_ID
+    v2_payload["contract_version"] = GOLD_CONTRACT_V2_VERSION
+    v1_result = validate(v1_payload)
+    v2_result = validate(v2_payload)
+
+    assert v2_result.valid is v1_result.valid
+    assert [error.code for error in v2_result.errors] == [
+        error.code for error in v1_result.errors
+    ]
+    assert [warning.code for warning in v2_result.warnings] == [
+        warning.code for warning in v1_result.warnings
+    ]
+
+
+def test_gold_contract_v2_validate_record_dispatches_and_rejects_model_mismatch():
+    payload = _v2_payload_with_not_assessed()
+    record = GoldRecordV2.model_validate(payload["records"][0])
+
+    assert GoldDatasetValidator().validate_record(record).valid is True
+
+    dataset = GoldDatasetV2.model_validate(payload)
+    v1_record = GoldRecord.model_validate(payload["records"][0] | {
+        "entities": [
+            {
+                **payload["records"][0]["entities"][0],
+                "concept_mapping": {"status": "no_mapping"},
+            }
+        ]
+    })
+    mismatch = GoldDatasetValidator().validate_record(v1_record, dataset=dataset)
+    assert mismatch.valid is False
+    assert SCHEMA_VALIDATION_ERROR in {error.code for error in mismatch.errors}
+
+
+@pytest.mark.parametrize(
+    ("contract_id", "contract_version", "expected_code"),
+    [
+        (GOLD_CONTRACT_ID, GOLD_CONTRACT_V2_VERSION, UNSUPPORTED_CONTRACT_VERSION),
+        (GOLD_CONTRACT_V2_ID, GOLD_CONTRACT_VERSION, UNSUPPORTED_CONTRACT_VERSION),
+        ("unknown", GOLD_CONTRACT_V2_VERSION, UNSUPPORTED_CONTRACT_ID),
+    ],
+)
+def test_gold_contract_dispatch_fails_closed_for_identity_mismatch(
+    contract_id, contract_version, expected_code
+):
+    payload = valid_payload()
+    payload["contract_id"] = contract_id
+    payload["contract_version"] = contract_version
+
+    result = validate(payload)
+
+    assert result.valid is False
+    assert expected_code in {error.code for error in result.errors}
 
 
 def test_contract_round_trips_json_with_iso_temporal_values():

@@ -14,6 +14,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 GUIDELINE_PATH = (
     REPOSITORY_ROOT / "configs" / "benchmarks" / "r6_05_pilot_annotation_guideline_v1.md"
 )
+GUIDELINE_V2_PATH = pilot.R605_GUIDELINE_V2_PATH
 
 
 def _prepare_temporary_v3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -30,6 +31,150 @@ def _prepare_temporary_v3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     assert result["scenario_family_count"] == 52
     assert result["authoring_template_count"] == 52
     return output_root
+
+
+def _prepare_temporary_v4(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    v3_root = _prepare_temporary_v3(tmp_path, monkeypatch)
+    v4_root = tmp_path / "r6-05-v4"
+    monkeypatch.setattr(pilot, "R605_V4_OUTPUT_ROOT", v4_root)
+    result = pilot.prepare_r605_artifacts_v4(
+        output_root=v4_root,
+        repository_root=REPOSITORY_ROOT,
+    )
+    assert result["valid"] is True
+    assert result["artifact_version"] == "v4"
+    assert (v3_root / "source_documents.jsonl").read_bytes() == (
+        v4_root / "source_documents.jsonl"
+    ).read_bytes()
+    return v4_root
+
+
+def test_v4_binds_deferred_mapping_policies_and_exact_v3_source_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    v4_root = _prepare_temporary_v4(tmp_path, monkeypatch)
+    manifest_bytes = (v4_root / "artifact_manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    protocol_bytes = pilot.R605_PROTOCOL_V3_PATH.read_bytes()
+    guideline_bytes = GUIDELINE_V2_PATH.read_bytes()
+    contract_bytes = pilot.R605_GOLD_CONTRACT_V2_PATH.read_bytes()
+    ontology_bytes = pilot.R605_ONTOLOGY_PATH.read_bytes()
+    protocol = yaml.safe_load((v4_root / manifest["protocol_file"]).read_bytes())
+    source_records = pilot._read_jsonl(v4_root / "source_documents.jsonl")
+    registry = pilot._read_jsonl(v4_root / "source_registry.jsonl")
+
+    assert manifest["protocol_id"] == pilot.R605_V3_PROTOCOL_ID
+    assert manifest["protocol_sha256"] == hashlib.sha256(protocol_bytes).hexdigest()
+    assert manifest["guideline_id"] == pilot.R605_V2_GUIDELINE_ID
+    assert manifest["guideline_version"] == "v2"
+    assert manifest["guideline_sha256"] == hashlib.sha256(guideline_bytes).hexdigest()
+    assert manifest["gold_contract_id"] == "r5_05_gold_validation_contract_v2"
+    assert manifest["gold_contract_version"] == "2.0.0"
+    assert manifest["gold_contract_sha256"] == hashlib.sha256(contract_bytes).hexdigest()
+    assert manifest["ontology_id"] == pilot.R605_ONTOLOGY_ID
+    assert manifest["ontology_version"] == pilot.R605_ONTOLOGY_VERSION
+    assert manifest["ontology_sha256"] == hashlib.sha256(ontology_bytes).hexdigest()
+    assert protocol["gold_contract"]["concept_mapping_status"] == "not_assessed"
+    assert protocol["annotation"]["concept_mapping"]["metric"] == "not_applicable_to_r6_05"
+    assert manifest["source_documents_sha256"] == hashlib.sha256(
+        (v4_root / "source_documents.jsonl").read_bytes()
+    ).hexdigest()
+    assert len(source_records) == len(registry) == 104
+    assert len({record["document_id"] for record in source_records}) == 104
+    assert (v4_root / "protocol" / pilot.R605_PROTOCOL_V3_PATH.name).read_bytes() == protocol_bytes
+    for packet in ("annotator_packet_01", "annotator_packet_02"):
+        assert (v4_root / packet / "annotation_guideline.md").read_bytes() == guideline_bytes
+        packet_text = (v4_root / packet / "documents.jsonl").read_text()
+        assert "scenario_family_id" not in packet_text
+        assert "authoring_template_id" not in packet_text
+        form = json.loads((v4_root / packet / "blank_annotation_form.json").read_text())
+        assert form["concept_mapping_default"]["status"] == "not_assessed"
+    review_state = json.loads((v4_root / "review_state.json").read_text())
+    assert review_state["human_reviewed"] == 0
+    assert review_state["adjudicated"] == 0
+    assert review_state["eligible_gold"] == 0
+    assert review_state["reviewer_assignments"] == "PENDING_UNASSIGNED"
+    assert hashlib.sha256(manifest_bytes).hexdigest() == pilot.verify_r605_artifacts(
+        v4_root, repository_root=REPOSITORY_ROOT
+    )["manifest_sha256"]
+
+
+def test_v4_verifier_rejects_guideline_tampering_even_with_payload_hash_updated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    v4_root = _prepare_temporary_v4(tmp_path, monkeypatch)
+    guideline_path = v4_root / "annotator_packet_01" / "annotation_guideline.md"
+    guideline_path.write_bytes(guideline_path.read_bytes() + b"\nchanged\n")
+    manifest_path = v4_root / "artifact_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    changed = guideline_path.read_bytes()
+    for entry in manifest["entries"]:
+        if entry["relative_path"] == "annotator_packet_01/annotation_guideline.md":
+            entry["size_bytes"] = len(changed)
+            entry["sha256"] = hashlib.sha256(changed).hexdigest()
+    manifest_path.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n")
+
+    with pytest.raises(
+        pilot.R605PreparationError, match="guideline checksum differs from registry"
+    ):
+        pilot.verify_r605_artifacts(v4_root, repository_root=REPOSITORY_ROOT)
+
+
+def test_prepare_v4_refuses_existing_root_without_modifying_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    v4_root = _prepare_temporary_v4(tmp_path, monkeypatch)
+    manifest_path = v4_root / "artifact_manifest.json"
+    before = manifest_path.read_bytes()
+
+    with pytest.raises(pilot.R605PreparationError, match="refusing overwrite"):
+        pilot.prepare_r605_artifacts_v4(output_root=v4_root, repository_root=REPOSITORY_ROOT)
+
+    assert manifest_path.read_bytes() == before
+
+
+def test_v4_prepare_cleans_its_staging_directory_after_mid_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_temporary_v3(tmp_path, monkeypatch)
+    v4_root = tmp_path / "r6-05-v4-failure"
+    monkeypatch.setattr(pilot, "R605_V4_OUTPUT_ROOT", v4_root)
+    original_write = pilot._write_exclusive
+    write_count = 0
+
+    def fail_second_write(path: Path, payload: bytes) -> None:
+        nonlocal write_count
+        write_count += 1
+        if write_count == 2:
+            raise OSError("injected v4 staging failure")
+        original_write(path, payload)
+
+    monkeypatch.setattr(pilot, "_write_exclusive", fail_second_write)
+    with pytest.raises(OSError, match="injected v4 staging failure"):
+        pilot.prepare_r605_artifacts_v4(output_root=v4_root, repository_root=REPOSITORY_ROOT)
+
+    assert not v4_root.exists()
+    assert list(tmp_path.glob(f".{v4_root.name}.staging-*")) == []
+
+
+def test_external_v3_manifest_remains_unchanged_and_verifiable() -> None:
+    if not pilot.R605_V3_OUTPUT_ROOT.is_dir():
+        pytest.skip("external immutable v3 artifact is not mounted")
+    manifest_path = pilot.R605_V3_OUTPUT_ROOT / "artifact_manifest.json"
+    before = manifest_path.read_bytes()
+    assert hashlib.sha256(before).hexdigest() == (
+        "ed8a52c6d12a249f93ca93ea2b35ab08bbf8525b52631e73116d0be8c68004b4"
+    )
+
+    result = pilot.verify_r605_artifacts(
+        pilot.R605_V3_OUTPUT_ROOT,
+        repository_root=REPOSITORY_ROOT,
+    )
+
+    assert result["valid"] is True
+    assert result["artifact_version"] == "v3"
+    assert result["manifest_sha256"] == hashlib.sha256(before).hexdigest()
+    assert manifest_path.read_bytes() == before
 
 
 def test_v3_protocol_checksum_binds_exact_v2_bytes(

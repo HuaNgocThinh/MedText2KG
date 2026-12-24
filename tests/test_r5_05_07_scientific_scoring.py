@@ -33,8 +33,11 @@ from medtext2kg.evaluation import (
     verify_scientific_comparison_artifacts,
 )
 from medtext2kg.evaluation.gold_contract import (
+    GOLD_CONTRACT_V2_ID,
+    GOLD_CONTRACT_V2_VERSION,
     AnnotationProvenance,
     GoldDataset,
+    GoldDatasetV2,
     GoldEntity,
     GoldRecord,
     GoldRelation,
@@ -62,6 +65,7 @@ from medtext2kg.evaluation.scientific_scoring import (
     ScientificScopeError,
     score_scientific_dataset,
 )
+from medtext2kg.evaluation.scoring import ScoringError
 from medtext2kg.schemas.graph import GraphIR
 from medtext2kg.student.models import StudentPrediction, StudentPredictionStatus
 from medtext2kg.validation.ontology_validator import OntologyValidator
@@ -240,6 +244,23 @@ def _dataset(records: list[GoldRecord]) -> GoldDataset:
         gold_provenance=_prov("dataset"),
         records=records,
     )
+
+
+def test_r5_scientific_scorer_rejects_gold_contract_v2_without_reinterpreting_mapping():
+    payload = _dataset([_record("v2-not-scored")]).model_dump(mode="json")
+    payload["contract_id"] = GOLD_CONTRACT_V2_ID
+    payload["contract_version"] = GOLD_CONTRACT_V2_VERSION
+    payload["records"][0]["entities"][0]["concept_mapping"] = {
+        "status": "not_assessed",
+        "concept_id": None,
+        "ontology_id": None,
+        "ontology_version": None,
+        "provenance": None,
+    }
+    gold = GoldDatasetV2.model_validate(payload)
+
+    with pytest.raises(ScoringError, match="contract v2 concept mapping is deferred"):
+        score_scientific_dataset(gold, {}, scope=_scope())
 
 
 def _scope(*, exhaustive_entities=("Symptom",), partial_entities=(), exhaustive_relations=()):

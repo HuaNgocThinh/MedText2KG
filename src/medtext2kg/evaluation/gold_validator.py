@@ -17,14 +17,19 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from medtext2kg.evaluation.gold_contract import (
     GOLD_CONTRACT_ID,
+    GOLD_CONTRACT_V2_ID,
+    GOLD_CONTRACT_V2_VERSION,
     GOLD_CONTRACT_VERSION,
     AnnotationProvenance,
     ClinicalContext,
     ConceptMapping,
+    ConceptMappingV2,
     EvidenceAnnotation,
     GoldDataset,
+    GoldDatasetV2,
     GoldEntity,
     GoldRecord,
+    GoldRecordV2,
     GoldRelation,
     SentenceBoundary,
     SourceDocument,
@@ -32,6 +37,9 @@ from medtext2kg.evaluation.gold_contract import (
 )
 from medtext2kg.ontology.loader import load_ontology
 from medtext2kg.ontology.models import Ontology
+
+GoldContractDataset = GoldDataset | GoldDatasetV2
+GoldContractRecord = GoldRecord | GoldRecordV2
 
 
 class GoldValidationSeverity(str, Enum):
@@ -147,13 +155,78 @@ class GoldDatasetValidator:
         self._entity_types = {item.name for item in self.ontology.entity_types}
         self._relations = {item.name: item for item in self.ontology.relation_types}
 
-    def validate(self, payload: GoldDataset | Mapping[str, Any]) -> GoldValidationResult:
+    @staticmethod
+    def _parse_dataset_mapping(payload: Mapping[str, Any]) -> GoldContractDataset | None:
+        contract_id = payload.get("contract_id")
+        contract_version = payload.get("contract_version")
+        if contract_id == GOLD_CONTRACT_ID:
+            # Keep v1's historical parse/diagnostic behavior: the model parses
+            # the envelope, then identity validation reports an unsupported v1
+            # version alongside any other schema diagnostics.
+            return GoldDataset.model_validate(payload)
+        if contract_id == GOLD_CONTRACT_V2_ID and contract_version == GOLD_CONTRACT_V2_VERSION:
+            return GoldDatasetV2.model_validate(payload)
+        if contract_id is None:
+            return GoldDataset.model_validate(payload)
+        return None
+
+    @staticmethod
+    def _unsupported_contract_result(
+        contract_id: Any,
+        contract_version: Any,
+    ) -> GoldValidationResult:
+        diagnostics: list[GoldValidationError] = []
+        supported_versions = {
+            GOLD_CONTRACT_ID: GOLD_CONTRACT_VERSION,
+            GOLD_CONTRACT_V2_ID: GOLD_CONTRACT_V2_VERSION,
+        }
+        if contract_id not in supported_versions:
+            diagnostics.append(
+                GoldValidationError(
+                    code=UNSUPPORTED_CONTRACT_ID,
+                    message="contract_id is not supported by this validator.",
+                    location="contract_id",
+                    field="contract_id",
+                )
+            )
+        expected_version = supported_versions.get(contract_id)
+        if expected_version is not None and contract_version != expected_version:
+            diagnostics.append(
+                GoldValidationError(
+                    code=UNSUPPORTED_CONTRACT_VERSION,
+                    message="contract_version is not supported for this contract_id.",
+                    location="contract_version",
+                    field="contract_version",
+                    details={"supported": expected_version},
+                )
+            )
+        return GoldValidationResult.from_diagnostics(diagnostics)
+
+    def validate(self, payload: GoldContractDataset | Mapping[str, Any]) -> GoldValidationResult:
         """Parse and validate a dataset payload, returning safe structured errors."""
 
         try:
-            dataset = (
-                payload if isinstance(payload, GoldDataset) else GoldDataset.model_validate(payload)
-            )
+            if isinstance(payload, GoldDatasetV2):
+                dataset = payload
+            elif isinstance(payload, GoldDataset):
+                dataset = payload
+            elif isinstance(payload, Mapping):
+                dataset = self._parse_dataset_mapping(payload)
+                if dataset is None:
+                    return self._unsupported_contract_result(
+                        payload.get("contract_id"),
+                        payload.get("contract_version"),
+                    )
+            else:
+                return GoldValidationResult.from_diagnostics(
+                    [
+                        GoldValidationError(
+                            code=SCHEMA_VALIDATION_ERROR,
+                            message="Gold dataset payload must be a contract model or object.",
+                            location="$",
+                        )
+                    ]
+                )
         except ValidationError as exc:
             diagnostics = [
                 GoldValidationError(
@@ -226,9 +299,9 @@ class GoldDatasetValidator:
 
     def validate_record(
         self,
-        record: GoldRecord,
+        record: GoldContractRecord,
         *,
-        dataset: GoldDataset | None = None,
+        dataset: GoldContractDataset | None = None,
     ) -> GoldValidationResult:
         """Validate ``record`` without discarding a supplied dataset context.
 
@@ -242,9 +315,13 @@ class GoldDatasetValidator:
         """
 
         if dataset is None:
-            envelope = GoldDataset(
-                contract_id=GOLD_CONTRACT_ID,
-                contract_version=GOLD_CONTRACT_VERSION,
+            is_v2_record = isinstance(record, GoldRecordV2)
+            envelope_type = GoldDatasetV2 if is_v2_record else GoldDataset
+            envelope = envelope_type(
+                contract_id=GOLD_CONTRACT_V2_ID if is_v2_record else GOLD_CONTRACT_ID,
+                contract_version=(
+                    GOLD_CONTRACT_V2_VERSION if is_v2_record else GOLD_CONTRACT_VERSION
+                ),
                 dataset_id="standalone_gold",
                 dataset_version="1.0.0",
                 split="validation",
@@ -252,6 +329,22 @@ class GoldDatasetValidator:
                 records=[record.model_copy(deep=True)],
             )
             return self.validate(envelope)
+
+        if isinstance(dataset, GoldDatasetV2) != isinstance(record, GoldRecordV2):
+            return GoldValidationResult.from_diagnostics(
+                [
+                    GoldValidationError(
+                        code=SCHEMA_VALIDATION_ERROR,
+                        message=(
+                            "record model version does not match the supplied Gold dataset "
+                            "contract version."
+                        ),
+                        location="records",
+                        sample_id=record.sample_id,
+                        field="contract_version",
+                    )
+                ]
+            )
 
         matching_indices = [
             index
@@ -304,23 +397,28 @@ class GoldDatasetValidator:
 
     def _validate_dataset_identity(
         self,
-        dataset: GoldDataset,
+        dataset: GoldContractDataset,
         diagnostics: list[GoldValidationError],
     ) -> None:
-        if dataset.contract_id != GOLD_CONTRACT_ID:
+        is_v2_model = isinstance(dataset, GoldDatasetV2)
+        expected_contract_id = GOLD_CONTRACT_V2_ID if is_v2_model else GOLD_CONTRACT_ID
+        expected_contract_version = (
+            GOLD_CONTRACT_V2_VERSION if is_v2_model else GOLD_CONTRACT_VERSION
+        )
+        if dataset.contract_id != expected_contract_id:
             self._error(
                 diagnostics,
                 UNSUPPORTED_CONTRACT_ID,
                 "contract_id is not supported by this validator.",
                 field="contract_id",
             )
-        if dataset.contract_version != GOLD_CONTRACT_VERSION:
+        if dataset.contract_version != expected_contract_version:
             self._error(
                 diagnostics,
                 UNSUPPORTED_CONTRACT_VERSION,
                 "contract_version is not supported by this validator.",
                 field="contract_version",
-                details={"supported": GOLD_CONTRACT_VERSION},
+                details={"supported": expected_contract_version},
             )
         if dataset.split == "train" and dataset.eligibility == "ELIGIBLE_VALIDATION":
             self._error(
@@ -767,6 +865,7 @@ class GoldDatasetValidator:
                 source_document_id=record.source_document_id,
                 annotation_id=entity.annotation_id,
                 entity_id=entity.annotation_id,
+                contract_id=dataset.contract_id,
                 final_gold=dataset.eligibility == "ELIGIBLE_VALIDATION",
             )
         if entity.context is not None:
@@ -1039,7 +1138,7 @@ class GoldDatasetValidator:
 
     def _validate_concept_mapping(
         self,
-        mapping: ConceptMapping,
+        mapping: ConceptMapping | ConceptMappingV2,
         diagnostics: list[GoldValidationError],
         *,
         location: str,
@@ -1047,8 +1146,33 @@ class GoldDatasetValidator:
         source_document_id: str | None = None,
         annotation_id: str,
         entity_id: str | None = None,
+        contract_id: str = GOLD_CONTRACT_ID,
         final_gold: bool = False,
     ) -> None:
+        if mapping.status == "not_assessed":
+            if contract_id != GOLD_CONTRACT_V2_ID or any(
+                item is not None
+                for item in (
+                    mapping.concept_id,
+                    mapping.ontology_id,
+                    mapping.ontology_version,
+                    mapping.provenance,
+                )
+            ):
+                self._error(
+                    diagnostics,
+                    INVALID_CONCEPT_STATUS,
+                    (
+                        "not_assessed is supported only by Gold contract v2 and requires null "
+                        "concept and provenance fields."
+                    ),
+                    location=location,
+                    sample_id=sample_id,
+                    source_document_id=source_document_id,
+                    annotation_id=annotation_id,
+                    entity_id=entity_id,
+                )
+            return
         if mapping.provenance is not None:
             self._validate_provenance(
                 mapping.provenance,
@@ -1544,7 +1668,7 @@ class GoldDatasetValidator:
 
 
 def validate_gold_dataset(
-    payload: GoldDataset | Mapping[str, Any],
+    payload: GoldContractDataset | Mapping[str, Any],
     *,
     ontology: Ontology | None = None,
     concept_id_validator: Callable[[str, str, str], bool] | None = None,
