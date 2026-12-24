@@ -11,15 +11,22 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from medtext2kg.datasets.r6_05_pilot import (  # noqa: E402
+    R605_PROTOCOL_V2_PATH,
     R605_PROTOCOL_V3_PATH,
+    R605_V3_OUTPUT_ROOT,
     R605_V4_OUTPUT_ROOT,
     R605PreparationError,
+    prepare_r605_artifacts,
     prepare_r605_artifacts_v4,
     verify_r605_artifacts,
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+PROTOCOL_V2_PATH = R605_PROTOCOL_V2_PATH
 PROTOCOL_V3_PATH = R605_PROTOCOL_V3_PATH
+GUIDELINE_V1_PATH = (
+    REPOSITORY_ROOT / "configs" / "benchmarks" / "r6_05_pilot_annotation_guideline_v1.md"
+)
 GUIDELINE_V2_PATH = (
     REPOSITORY_ROOT / "configs" / "benchmarks" / "r6_05_pilot_annotation_guideline_v2.md"
 )
@@ -39,9 +46,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    output_root = args.output_root or R605_V4_OUTPUT_ROOT
+    default_root = R605_V4_OUTPUT_ROOT if args.command.endswith("-v4") else R605_V3_OUTPUT_ROOT
+    output_root = args.output_root or default_root
     try:
-        if args.command in {"prepare", "prepare-v4"}:
+        if args.command == "prepare":
+            result = prepare_r605_artifacts(
+                output_root=output_root,
+                repository_root=REPOSITORY_ROOT,
+                protocol_path=PROTOCOL_V2_PATH,
+                guideline_path=GUIDELINE_V1_PATH,
+            )
+        elif args.command == "prepare-v4":
             result = prepare_r605_artifacts_v4(
                 output_root=output_root,
                 repository_root=REPOSITORY_ROOT,
@@ -53,6 +68,11 @@ def main(argv: list[str] | None = None) -> int:
                 output_root,
                 repository_root=REPOSITORY_ROOT,
             )
+            if args.command == "verify-v4" and result.get("artifact_version") != "v4":
+                raise R605PreparationError(
+                    "verify-v4 requires artifact version v4; "
+                    f"the selected artifact is {result.get('artifact_version')!r}."
+                )
     except (OSError, ValueError, R605PreparationError) as exc:
         print(f"R6-05 annotation package {args.command} failed: {exc}", file=sys.stderr)
         return 1
