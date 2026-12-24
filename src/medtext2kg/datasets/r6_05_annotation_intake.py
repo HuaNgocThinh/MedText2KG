@@ -10,6 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+import sys
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -29,8 +32,8 @@ from medtext2kg.ontology.r3_schema import DEFAULT_R3_ONTOLOGY_PATH, load_r3_onto
 
 R605_SUBMISSION_FORMAT_ID = "r6_05_initial_annotation_submission"
 R605_SUBMISSION_FORMAT_VERSION = "1.0.0"
-R605_HANDOFF_MANIFEST_VERSION = "r6_05_annotation_handoff_manifest_v1"
-R605_HANDOFF_STATUS_VERSION = "r6_05_annotation_handoff_status_v1"
+R605_HANDOFF_MANIFEST_VERSION = "r6_05_annotation_handoff_manifest_v2"
+R605_HANDOFF_STATUS_VERSION = "r6_05_annotation_handoff_status_v2"
 R605_DEFAULT_HANDOFF_ROOT = r6_05_pilot.R605_V3_OUTPUT_ROOT.parent / ("r6-05-annotation-intake-v1")
 
 _HANDOFF_PAYLOAD_PATHS = {
@@ -138,6 +141,7 @@ class R605HandoffVerification(BaseModel):
     handoff_root: str
     handoff_manifest_sha256: str
     source_document_count: int
+    dual_submission_coverage: int
     human_reviewed: int
     adjudicated: int
     eligible_gold: int
@@ -774,7 +778,12 @@ def validate_submission_bytes(
     )
 
 
-def _ensure_safe_handoff_root(output_root: Path, repository_root: Path) -> None:
+def _ensure_safe_handoff_location(
+    output_root: Path,
+    *,
+    repository_root: Path,
+    artifact_root: Path,
+) -> None:
     if not output_root.is_absolute():
         raise R605IntakeError("handoff root must be an absolute external path")
     for component in reversed((output_root, *output_root.parents)):
@@ -782,14 +791,81 @@ def _ensure_safe_handoff_root(output_root: Path, repository_root: Path) -> None:
             raise R605IntakeError(f"refusing symlink in handoff output path: {component}")
     resolved_root = output_root.resolve(strict=False)
     resolved_repository = repository_root.resolve()
+    resolved_artifact = artifact_root.resolve()
     if resolved_root == resolved_repository or resolved_repository in resolved_root.parents:
         raise R605IntakeError("handoff output must be outside the repository")
+    if resolved_root == resolved_artifact or resolved_artifact in resolved_root.parents:
+        raise R605IntakeError("handoff output must be outside the immutable artifact v3 root")
+
+
+def _ensure_safe_handoff_root(
+    output_root: Path,
+    *,
+    repository_root: Path,
+    artifact_root: Path,
+) -> None:
+    _ensure_safe_handoff_location(
+        output_root,
+        repository_root=repository_root,
+        artifact_root=artifact_root,
+    )
     if not output_root.parent.is_dir():
         raise R605IntakeError(f"handoff parent directory is not mounted: {output_root.parent}")
     if not os.access(output_root.parent, os.W_OK):
         raise R605IntakeError(f"handoff parent directory is not writable: {output_root.parent}")
     if output_root.exists():
         raise R605IntakeError(f"handoff root already exists; refusing overwrite: {output_root}")
+
+
+def _rename_directory_without_replacement(source: Path, destination: Path) -> None:
+    """Atomically publish a same-filesystem directory without replacing a target."""
+
+    if sys.platform == "darwin":
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        rename_exclusive = getattr(libc, "renamex_np", None)
+        if rename_exclusive is not None:
+            rename_exclusive.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+            rename_exclusive.restype = ctypes.c_int
+            result = rename_exclusive(
+                os.fsencode(source),
+                os.fsencode(destination),
+                0x00000004,  # RENAME_EXCL
+            )
+            if result == 0:
+                return
+            error_number = ctypes.get_errno()
+            raise OSError(error_number, os.strerror(error_number), str(destination))
+    elif sys.platform.startswith("linux"):
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        rename_at_two = getattr(libc, "renameat2", None)
+        if rename_at_two is not None:
+            rename_at_two.argtypes = (
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_uint,
+            )
+            rename_at_two.restype = ctypes.c_int
+            result = rename_at_two(
+                -100,  # AT_FDCWD
+                os.fsencode(source),
+                -100,
+                os.fsencode(destination),
+                0x00000001,  # RENAME_NOREPLACE
+            )
+            if result == 0:
+                return
+            error_number = ctypes.get_errno()
+            raise OSError(error_number, os.strerror(error_number), str(destination))
+
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"handoff root already exists; refusing overwrite: {destination}")
+    os.rename(source, destination)
 
 
 def _adjudication_metadata(
@@ -813,12 +889,17 @@ def _adjudication_metadata(
         "ontology_version": context.ontology_version,
         "ontology_sha256": context.ontology_sha256,
         "source_document_count": len(context.source_documents),
+        "dual_submission_coverage": len(context.source_documents),
+        "dual_submission_coverage_definition": (
+            "Distinct source documents with one valid complete initial submission from each of "
+            "the two submitters; this does not represent owner-confirmed human review."
+        ),
         "submission_count": 2,
         "initial_annotation_record_count": sum(report.record_count for report in reports),
-        "human_reviewed": len(context.source_documents),
+        "human_reviewed": 0,
         "human_reviewed_definition": (
-            "Distinct source documents with complete human-declared initial submissions; "
-            "this count does not establish inter-annotator independence."
+            "Remains zero until a separate owner-approved attestation process records verified "
+            "human review; the intake tool does not provide that process."
         ),
         "human_authorship_attestation": "SELF_DECLARED_PENDING_OWNER_CONFIRMATION",
         "adjudicated": 0,
@@ -957,7 +1038,11 @@ def prepare_adjudication_handoff(
             )
         )
 
-    _ensure_safe_handoff_root(output_root, repository_root)
+    _ensure_safe_handoff_root(
+        output_root,
+        repository_root=repository_root,
+        artifact_root=context.artifact_root,
+    )
     metadata = _adjudication_metadata(context, reports, submissions)
     files = {
         "source/source_documents.jsonl": context.source_documents_bytes,
@@ -965,20 +1050,36 @@ def prepare_adjudication_handoff(
         "submissions/annotator_02.json": submission_b_bytes,
         "adjudication/adjudication_metadata.json": _canonical_json_bytes(metadata),
     }
-    output_root.mkdir(mode=0o700)
-    for relative_path, payload in sorted(files.items()):
-        destination = output_root / PurePosixPath(relative_path)
-        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _write_exclusive(destination, payload)
-    manifest_bytes = _canonical_json_bytes(_manifest_for_files(files))
-    _write_exclusive(output_root / "handoff_manifest.json", manifest_bytes)
-    verification = verify_adjudication_handoff(
-        output_root,
-        repository_root=repository_root,
-        context=context,
-    )
+    staging_root: Path | None = None
+    try:
+        staging_root = Path(
+            tempfile.mkdtemp(
+                prefix=f".{output_root.name}.staging-",
+                dir=output_root.parent,
+            )
+        )
+        for relative_path, payload in sorted(files.items()):
+            destination = staging_root / PurePosixPath(relative_path)
+            destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _write_exclusive(destination, payload)
+        manifest_bytes = _canonical_json_bytes(_manifest_for_files(files))
+        _write_exclusive(staging_root / "handoff_manifest.json", manifest_bytes)
+        verification = verify_adjudication_handoff(
+            staging_root,
+            repository_root=repository_root,
+            context=context,
+        )
+        _rename_directory_without_replacement(staging_root, output_root)
+    except BaseException as exc:
+        if staging_root is not None and staging_root.exists():
+            try:
+                shutil.rmtree(staging_root)
+            except OSError as cleanup_error:
+                exc.add_note(f"could not remove this run's staging directory: {cleanup_error}")
+        raise
     return R605HandoffResult(
-        **verification.model_dump(),
+        **verification.model_dump(exclude={"handoff_root"}),
+        handoff_root=str(output_root),
         submission_ids=(submission_a.submission_id, submission_b.submission_id),
         annotator_ids=(submission_a.annotator_id, submission_b.annotator_id),
     )
@@ -993,6 +1094,11 @@ def verify_adjudication_handoff(
     """Verify handoff file set, hashes, source binding, and pending lifecycle."""
 
     context = context or load_r605_artifact_context(repository_root=repository_root)
+    _ensure_safe_handoff_location(
+        handoff_root,
+        repository_root=repository_root,
+        artifact_root=context.artifact_root,
+    )
     if not handoff_root.is_absolute() or not handoff_root.is_dir() or handoff_root.is_symlink():
         raise R605IntakeError(f"handoff root is missing or unsafe: {handoff_root}")
     for component in reversed((handoff_root, *handoff_root.parents)):
@@ -1087,7 +1193,8 @@ def verify_adjudication_handoff(
         handoff_root=str(handoff_root),
         handoff_manifest_sha256=_sha256(manifest_bytes),
         source_document_count=len(context.source_documents),
-        human_reviewed=metadata["human_reviewed"],
+        dual_submission_coverage=metadata["dual_submission_coverage"],
+        human_reviewed=0,
         adjudicated=metadata["adjudicated"],
         eligible_gold=metadata["eligible_gold"],
         independence_status=metadata["independence_status"],
@@ -1101,6 +1208,7 @@ def empty_intake_status() -> dict[str, Any]:
         "handoff_package_present": False,
         "submission_count": 0,
         "initial_annotation_record_count": 0,
+        "dual_submission_coverage": 0,
         "human_reviewed": 0,
         "adjudicated": 0,
         "eligible_gold": 0,
@@ -1129,6 +1237,7 @@ def read_intake_status(
         "handoff_package_present": True,
         "submission_count": 2,
         "initial_annotation_record_count": 2 * verification.source_document_count,
+        "dual_submission_coverage": verification.dual_submission_coverage,
         "human_reviewed": verification.human_reviewed,
         "adjudicated": verification.adjudicated,
         "eligible_gold": verification.eligible_gold,

@@ -6,13 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from medtext2kg.datasets import r6_05_pilot
+from medtext2kg.datasets import r6_05_annotation_intake, r6_05_pilot
 from medtext2kg.datasets.r6_05_annotation_intake import (
+    R605_DEFAULT_HANDOFF_ROOT,
     R605IntakeError,
     R605IntakeRejected,
     empty_intake_status,
     load_r605_artifact_context,
     prepare_adjudication_handoff,
+    read_intake_status,
     validate_submission_bytes,
     verify_adjudication_handoff,
 )
@@ -307,7 +309,8 @@ def test_handoff_waits_until_both_submissions_are_complete_and_preserves_raw_byt
 
     assert result.valid is True
     assert result.source_document_count == 104
-    assert result.human_reviewed == 104
+    assert result.dual_submission_coverage == 104
+    assert result.human_reviewed == 0
     assert result.adjudicated == 0
     assert result.eligible_gold == 0
     assert result.independence_status == "NOT_ESTABLISHED_BY_INTAKE"
@@ -317,13 +320,24 @@ def test_handoff_waits_until_both_submissions_are_complete_and_preserves_raw_byt
         output_root / "source/source_documents.jsonl"
     ).read_bytes() == artifact_context.source_documents_bytes
     metadata = json.loads((output_root / "adjudication/adjudication_metadata.json").read_text())
-    assert metadata["human_reviewed"] == 104
+    assert metadata["status_version"] == "r6_05_annotation_handoff_status_v2"
+    assert metadata["human_reviewed"] == 0
+    assert metadata["dual_submission_coverage"] == 104
     assert metadata["adjudicated"] == 0
     assert metadata["eligible_gold"] == 0
     assert metadata["independence_status"] == "NOT_ESTABLISHED_BY_INTAKE"
     assert metadata["adjudicator"]["assigned"] is False
     assert metadata["protocol_sha256"] == artifact_context.protocol_sha256
     assert metadata["guideline_sha256"] == artifact_context.guideline_sha256
+    manifest = json.loads((output_root / "handoff_manifest.json").read_text())
+    assert manifest["manifest_version"] == "r6_05_annotation_handoff_manifest_v2"
+    status = read_intake_status(
+        output_root,
+        repository_root=REPOSITORY_ROOT,
+        context=artifact_context,
+    )
+    assert status["dual_submission_coverage"] == 104
+    assert status["human_reviewed"] == 0
     assert (
         verify_adjudication_handoff(
             output_root,
@@ -351,6 +365,112 @@ def test_handoff_is_not_written_if_either_submission_is_invalid(tmp_path: Path, 
         )
 
     assert not output_root.exists()
+
+
+def test_handoff_cannot_be_created_or_verified_inside_artifact_v3(
+    tmp_path: Path,
+    artifact_context,
+):
+    raw_a = _submission_bytes(artifact_context, "annotator-a", "submission-a")
+    raw_b = _submission_bytes(artifact_context, "annotator-b", "submission-b")
+    manifest_path = artifact_context.artifact_root / "artifact_manifest.json"
+    manifest_before = manifest_path.read_bytes()
+    verification_before = r6_05_pilot.verify_r605_artifacts(
+        artifact_context.artifact_root,
+        repository_root=REPOSITORY_ROOT,
+    )
+    assert verification_before["valid"] is True
+
+    for forbidden_root in (
+        artifact_context.artifact_root,
+        artifact_context.artifact_root / "handoff-child",
+    ):
+        with pytest.raises(R605IntakeError, match="outside the immutable artifact v3 root"):
+            prepare_adjudication_handoff(
+                raw_a,
+                raw_b,
+                output_root=forbidden_root,
+                repository_root=REPOSITORY_ROOT,
+                context=artifact_context,
+            )
+        with pytest.raises(R605IntakeError, match="outside the immutable artifact v3 root"):
+            verify_adjudication_handoff(
+                forbidden_root,
+                repository_root=REPOSITORY_ROOT,
+                context=artifact_context,
+            )
+
+    verification_after = r6_05_pilot.verify_r605_artifacts(
+        artifact_context.artifact_root,
+        repository_root=REPOSITORY_ROOT,
+    )
+    assert verification_after["valid"] is True
+    assert manifest_path.read_bytes() == manifest_before
+    assert (
+        verification_after["manifest_sha256"]
+        == verification_before["manifest_sha256"]
+    )
+    assert not (artifact_context.artifact_root / "handoff-child").exists()
+
+
+def test_default_handoff_path_is_an_external_sibling_and_allowed(tmp_path: Path, artifact_context):
+    configured_artifact_root = R605_DEFAULT_HANDOFF_ROOT.parent / (
+        "r6-05-pilot-annotation-preparation-v3"
+    )
+    assert R605_DEFAULT_HANDOFF_ROOT.parent == configured_artifact_root.parent
+    assert R605_DEFAULT_HANDOFF_ROOT != configured_artifact_root
+    assert configured_artifact_root not in R605_DEFAULT_HANDOFF_ROOT.parents
+
+    sibling_root = tmp_path / "handoff-sibling"
+    r6_05_annotation_intake._ensure_safe_handoff_root(
+        sibling_root,
+        repository_root=REPOSITORY_ROOT,
+        artifact_root=artifact_context.artifact_root,
+    )
+
+
+def test_mid_write_failure_cleans_only_staging_and_can_be_retried(
+    tmp_path: Path,
+    artifact_context,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    raw_a = _submission_bytes(artifact_context, "annotator-a", "submission-a")
+    raw_b = _submission_bytes(artifact_context, "annotator-b", "submission-b")
+    output_root = tmp_path / "retryable-handoff"
+    original_write = r6_05_annotation_intake._write_exclusive
+    write_count = 0
+
+    def fail_once(path: Path, payload: bytes) -> None:
+        nonlocal write_count
+        write_count += 1
+        if write_count == 2:
+            raise OSError("injected staging write failure")
+        original_write(path, payload)
+
+    monkeypatch.setattr(r6_05_annotation_intake, "_write_exclusive", fail_once)
+    with pytest.raises(OSError, match="injected staging write failure"):
+        prepare_adjudication_handoff(
+            raw_a,
+            raw_b,
+            output_root=output_root,
+            repository_root=REPOSITORY_ROOT,
+            context=artifact_context,
+        )
+
+    assert not output_root.exists()
+    assert list(tmp_path.glob(f".{output_root.name}.staging-*")) == []
+
+    monkeypatch.setattr(r6_05_annotation_intake, "_write_exclusive", original_write)
+    result = prepare_adjudication_handoff(
+        raw_a,
+        raw_b,
+        output_root=output_root,
+        repository_root=REPOSITORY_ROOT,
+        context=artifact_context,
+    )
+    assert result.valid is True
+    assert result.dual_submission_coverage == 104
+    assert result.human_reviewed == 0
 
 
 def test_handoff_verifier_detects_tampering_and_refuses_repository_output(
@@ -390,6 +510,7 @@ def test_status_is_zero_without_real_submissions():
         "handoff_package_present": False,
         "submission_count": 0,
         "initial_annotation_record_count": 0,
+        "dual_submission_coverage": 0,
         "human_reviewed": 0,
         "adjudicated": 0,
         "eligible_gold": 0,
