@@ -1,0 +1,23 @@
+contract_id: r5_05_gold_validation_contract_v2
+contract_version: 2.0.0
+supersedes: r5_05_gold_validation_contract_v1@1.0.0
+backward_compatibility:
+  contract_v1_model_and_validation_behavior_unchanged: true
+concept_mapping:
+  statuses:
+    mapped: existing_v1_semantics_and_validation
+    no_mapping: existing_v1_semantics_and_validation
+    unavailable: existing_v1_semantics_and_validation
+    uncertain: existing_v1_semantics_and_validation
+    disputed: existing_v1_semantics_and_validation
+    adjudicated: existing_v1_semantics_and_validation
+    not_assessed:
+      meaning: >-
+        Concept mapping was not performed within the R6-05 pilot. This status does not
+        assert that no suitable concept exists.
+      allowed_in_r6_05_initial_annotation: true
+      concept_id: null
+      ontology_id: null
+      ontology_version: null
+      provenance: null
+      concept_mapping_accuracy_claim: false

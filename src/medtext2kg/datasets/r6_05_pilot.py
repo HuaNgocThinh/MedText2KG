@@ -10,6 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+import sys
+import tempfile
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -20,24 +23,48 @@ R605_V1_DATASET_ID = "r6_05_fresh_synthetic_pilot_v1"
 R605_DATASET_ID = "r6_05_fresh_synthetic_pilot_v3"
 R605_V1_PROTOCOL_ID = "r6_05_pilot_protocol_v1"
 R605_V2_PROTOCOL_ID = "r6_05_pilot_protocol_v2"
+R605_V3_PROTOCOL_ID = "r6_05_pilot_protocol_v3"
 R605_PROTOCOL_ID = R605_V2_PROTOCOL_ID
 R605_GUIDELINE_ID = "r6_05_pilot_annotation_guideline_v1"
 R605_GUIDELINE_VERSION = "v1"
+R605_V2_GUIDELINE_ID = "r6_05_pilot_annotation_guideline_v2"
+R605_V2_GUIDELINE_VERSION = "v2"
 R605_ONTOLOGY_ID = "r3_ontology_v1"
 R605_ONTOLOGY_VERSION = "3.0.0"
 R605_SOURCE_COUNT = 104
+R605_V4_DATASET_ID = "r6_05_fresh_synthetic_pilot_v4"
 R605_V1_OUTPUT_ROOT = Path(
     "/Users/huangocthinh/Library/Mobile Documents/com~apple~CloudDocs/Workspace/"
     "MedText2KG-r6-artifacts/r6-05-pilot-annotation-preparation-v1"
 )
 R605_V2_OUTPUT_ROOT = R605_V1_OUTPUT_ROOT.with_name("r6-05-pilot-annotation-preparation-v2")
 R605_V3_OUTPUT_ROOT = R605_V1_OUTPUT_ROOT.with_name("r6-05-pilot-annotation-preparation-v3")
+R605_V4_OUTPUT_ROOT = R605_V1_OUTPUT_ROOT.with_name("r6-05-pilot-annotation-preparation-v4")
 R605_OUTPUT_ROOT = R605_V3_OUTPUT_ROOT
 R605_PROTOCOL_V1_PATH = (
     Path(__file__).resolve().parents[3] / "configs" / "evaluation" / "r6_05_pilot_protocol_v1.yaml"
 )
 R605_PROTOCOL_V2_PATH = R605_PROTOCOL_V1_PATH.with_name("r6_05_pilot_protocol_v2.yaml")
+R605_PROTOCOL_V3_PATH = R605_PROTOCOL_V1_PATH.with_name("r6_05_pilot_protocol_v3.yaml")
 R605_PROTOCOL_PATH = R605_PROTOCOL_V2_PATH
+R605_GUIDELINE_V1_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "configs"
+    / "benchmarks"
+    / "r6_05_pilot_annotation_guideline_v1.md"
+)
+R605_GUIDELINE_V2_PATH = R605_GUIDELINE_V1_PATH.with_name(
+    "r6_05_pilot_annotation_guideline_v2.md"
+)
+R605_GOLD_CONTRACT_V2_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "configs"
+    / "evaluation"
+    / "r5_05_gold_validation_contract_v2.yaml"
+)
+R605_ONTOLOGY_PATH = (
+    Path(__file__).resolve().parents[3] / "configs" / "ontology" / "r3_ontology_v1.yaml"
+)
 
 R605_ENTITY_TYPES = ("Patient", "Disease", "Drug", "Symptom", "Test")
 R605_RELATION_ENDPOINTS = {
@@ -460,6 +487,18 @@ _BLANK_ANNOTATION_FORM = {
     "relations": [],
     "uncertainties_or_scope_notes": "",
 }
+_BLANK_ANNOTATION_FORM_V2 = {
+    "entities": [],
+    "relations": [],
+    "concept_mapping_default": {
+        "status": "not_assessed",
+        "concept_id": None,
+        "ontology_id": None,
+        "ontology_version": None,
+        "provenance": None,
+    },
+    "uncertainties_or_scope_notes": "",
+}
 _FORBIDDEN_PACKET_KEYS = frozenset(
     {
         "candidate",
@@ -510,7 +549,11 @@ def _jsonl_bytes(records: tuple[dict[str, Any], ...]) -> bytes:
     return b"".join(_canonical_json_bytes(record) for record in records)
 
 
-def _parse_protocol_bytes(protocol_bytes: bytes) -> dict[str, Any]:
+def _parse_protocol_bytes(
+    protocol_bytes: bytes,
+    *,
+    expected_protocol_id: str = R605_V2_PROTOCOL_ID,
+) -> dict[str, Any]:
     try:
         protocol = yaml.safe_load(protocol_bytes)
     except yaml.YAMLError as exc:
@@ -533,7 +576,7 @@ def _parse_protocol_bytes(protocol_bytes: bytes) -> dict[str, Any]:
     if not isinstance(family_grouping, dict) or not isinstance(template_lineage, dict):
         raise R605PreparationError("R6-05 v2 protocol is missing approved lineage definitions")
     if (
-        protocol.get("protocol_id") != R605_V2_PROTOCOL_ID
+        protocol.get("protocol_id") != expected_protocol_id
         or ontology.get("id") != R605_ONTOLOGY_ID
         or ontology.get("version") != R605_ONTOLOGY_VERSION
         or tuple(ontology.get("entity_types", ())) != R605_ENTITY_TYPES
@@ -916,10 +959,16 @@ def _payload_files(
     return files
 
 
-def _assert_safe_output_root(output_root: Path, repository_root: Path) -> Path:
-    if output_root != R605_V3_OUTPUT_ROOT:
+def _assert_safe_output_root(
+    output_root: Path,
+    repository_root: Path,
+    *,
+    approved_root: Path | None = None,
+) -> Path:
+    approved_root = approved_root or R605_V3_OUTPUT_ROOT
+    if output_root != approved_root:
         raise R605PreparationError(
-            f"output root must be the approved v3 external location: {R605_V3_OUTPUT_ROOT}"
+            f"output root must be the approved external location: {approved_root}"
         )
     if not output_root.is_absolute():
         raise R605PreparationError("output root must be absolute")
@@ -950,6 +999,55 @@ def _write_exclusive(path: Path, payload: bytes) -> None:
         target.write(payload)
         target.flush()
         os.fsync(target.fileno())
+
+
+def _publish_directory_without_replacement(source: Path, destination: Path) -> None:
+    """Atomically publish a verified same-filesystem directory without replacing a target."""
+
+    if sys.platform == "darwin":
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        rename_exclusive = getattr(libc, "renamex_np", None)
+        if rename_exclusive is not None:
+            rename_exclusive.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+            rename_exclusive.restype = ctypes.c_int
+            result = rename_exclusive(
+                os.fsencode(source), os.fsencode(destination), 0x00000004
+            )
+            if result == 0:
+                return
+            error_number = ctypes.get_errno()
+            raise OSError(error_number, os.strerror(error_number), str(destination))
+    elif sys.platform.startswith("linux"):
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        rename_at_two = getattr(libc, "renameat2", None)
+        if rename_at_two is not None:
+            rename_at_two.argtypes = (
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_uint,
+            )
+            rename_at_two.restype = ctypes.c_int
+            result = rename_at_two(
+                -100,
+                os.fsencode(source),
+                -100,
+                os.fsencode(destination),
+                0x00000001,
+            )
+            if result == 0:
+                return
+            error_number = ctypes.get_errno()
+            raise OSError(error_number, os.strerror(error_number), str(destination))
+
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"artifact root already exists; refusing overwrite: {destination}")
+    os.rename(source, destination)
 
 
 def prepare_r605_artifacts(
@@ -1022,6 +1120,240 @@ def prepare_r605_artifacts(
         repository_root=repository_root,
         protocol_path=protocol_path,
     )
+
+
+def prepare_r605_artifacts_v4(
+    *,
+    output_root: Path = R605_V4_OUTPUT_ROOT,
+    repository_root: Path,
+    protocol_path: Path = R605_PROTOCOL_V3_PATH,
+    guideline_path: Path = R605_GUIDELINE_V2_PATH,
+    gold_contract_path: Path = R605_GOLD_CONTRACT_V2_PATH,
+    ontology_path: Path = R605_ONTOLOGY_PATH,
+) -> dict[str, Any]:
+    """Create an immutable v4 packet bound to deferred concept mapping policy."""
+
+    _assert_safe_output_root(
+        output_root,
+        repository_root,
+        approved_root=R605_V4_OUTPUT_ROOT,
+    )
+    parent_verification = verify_r605_artifacts(
+        R605_V3_OUTPUT_ROOT,
+        repository_root=repository_root,
+    )
+    source_bytes = (R605_V3_OUTPUT_ROOT / "source_documents.jsonl").read_bytes()
+    source_records = _read_jsonl(R605_V3_OUTPUT_ROOT / "source_documents.jsonl")
+    source_registry = _read_jsonl(R605_V3_OUTPUT_ROOT / "source_registry.jsonl")
+    coverage = json.loads(
+        (R605_V3_OUTPUT_ROOT / "schema_coverage_summary.json").read_text(encoding="utf-8")
+    )
+    try:
+        protocol_bytes = protocol_path.read_bytes()
+        guideline_bytes = guideline_path.read_bytes()
+        contract_bytes = gold_contract_path.read_bytes()
+        ontology_bytes = ontology_path.read_bytes()
+    except OSError as exc:
+        raise R605PreparationError(f"could not read a v4 policy binding file: {exc}") from exc
+
+    protocol = _parse_protocol_bytes(
+        protocol_bytes,
+        expected_protocol_id=R605_V3_PROTOCOL_ID,
+    )
+    contract = yaml.safe_load(contract_bytes)
+    if not isinstance(contract, dict) or not isinstance(protocol.get("gold_contract"), dict):
+        raise R605PreparationError("v4 protocol and Gold contract bindings must be objects")
+    concept_mapping = protocol.get("annotation", {}).get("concept_mapping", {})
+    if (
+        contract.get("contract_id") != "r5_05_gold_validation_contract_v2"
+        or contract.get("contract_version") != "2.0.0"
+        or protocol["gold_contract"].get("id") != contract.get("contract_id")
+        or protocol["gold_contract"].get("version") != contract.get("contract_version")
+        or protocol["gold_contract"].get("concept_mapping_status") != "not_assessed"
+        or protocol["gold_contract"].get("concept_mapping_accuracy_claim") is not False
+        or concept_mapping.get("initial_status") != "not_assessed"
+        or concept_mapping.get("concept_id_required") is not False
+        or concept_mapping.get("external_concept_lookup") != "prohibited"
+        or concept_mapping.get("metric") != "not_applicable_to_r6_05"
+    ):
+        raise R605PreparationError("v4 protocol and Gold contract do not bind deferred mapping")
+    try:
+        guideline_text = guideline_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise R605PreparationError("v4 annotation guideline must be UTF-8") from exc
+    if (
+        "Guideline v2" not in guideline_text
+        or "r6_05_pilot_protocol_v3" not in guideline_text
+        or '"status": "not_assessed"' not in guideline_text
+        or "Concept-mapping accuracy is not an R6-05 outcome." not in guideline_text
+    ):
+        raise R605PreparationError(
+            "v4 annotation guideline does not state the approved mapping policy"
+        )
+    if not source_registry or len(source_records) != R605_SOURCE_COUNT:
+        raise R605PreparationError("v3 parent artifact does not contain its 104 source records")
+
+    registry_by_id = {record["document_id"]: record for record in source_registry}
+    if len(registry_by_id) != R605_SOURCE_COUNT or set(registry_by_id) != {
+        record["document_id"] for record in source_records
+    }:
+        raise R605PreparationError("v3 source and registry document IDs do not match")
+    sources = tuple(
+        {
+            **source,
+            "scenario_family_id": registry_by_id[source["document_id"]]["scenario_family_id"],
+            "authoring_template_id": registry_by_id[source["document_id"]][
+                "authoring_template_id"
+            ],
+        }
+        for source in source_records
+    )
+    generated_source_bytes = _jsonl_bytes(_source_document_records(sources))
+    if generated_source_bytes != source_bytes:
+        raise R605PreparationError("v4 source serialization differs from immutable v3 bytes")
+
+    relation_counts = coverage.get("relation_type_opportunity_counts")
+    if not isinstance(relation_counts, dict):
+        raise R605PreparationError("v3 source coverage summary is malformed")
+    template_counts = dict(sorted(Counter(
+        record["authoring_template_id"] for record in source_registry
+    ).items()))
+    if (
+        len(template_counts) != 52
+        or set(template_counts.values()) != {2}
+        or coverage.get("relation_type_opportunity_counts")
+        != {
+            "HAS_DISEASE": 18,
+            "HAS_SYMPTOM": 18,
+            "TAKES": 18,
+            "TREATS": 18,
+            "UNDERWENT_TEST": 16,
+            "INDICATES": 16,
+        }
+    ):
+        raise R605PreparationError("v3 parent family/template or relation support is unsupported")
+
+    guideline_sha256 = _sha256(guideline_bytes)
+    updated_registry = tuple(
+        {
+            **record,
+            "dataset_id": R605_V4_DATASET_ID,
+            "protocol_id": R605_V3_PROTOCOL_ID,
+            "guideline_id": R605_V2_GUIDELINE_ID,
+            "guideline_version": R605_V2_GUIDELINE_VERSION,
+            "guideline_sha256": guideline_sha256,
+        }
+        for record in source_registry
+    )
+    files = _payload_files(
+        sources=sources,
+        registry=updated_registry,
+        protocol_bytes=protocol_bytes,
+        protocol_filename=protocol_path.name,
+        guideline_bytes=guideline_bytes,
+        relation_counts=relation_counts,
+        template_counts=template_counts,
+        planning_cluster_size=protocol["sample_size_planning"]["planning_cluster_size"],
+        source_family_grouping_required=(
+            protocol["scope"].get("source_family_grouping_required") is True
+        ),
+    )
+    files["source_documents.jsonl"] = source_bytes
+    files["source_registry.jsonl"] = _jsonl_bytes(updated_registry)
+    for packet_name in ("annotator_packet_01", "annotator_packet_02"):
+        documents_path = f"{packet_name}/documents.jsonl"
+        packet_records = [json.loads(line) for line in files[documents_path].splitlines()]
+        for record in packet_records:
+            record["guideline_id"] = R605_V2_GUIDELINE_ID
+            record["guideline_version"] = R605_V2_GUIDELINE_VERSION
+            record["blank_annotation_form"] = _BLANK_ANNOTATION_FORM_V2
+        files[documents_path] = _jsonl_bytes(tuple(packet_records))
+        files[f"{packet_name}/blank_annotation_form.json"] = _canonical_json_bytes(
+            _BLANK_ANNOTATION_FORM_V2
+        )
+    files["review_state.json"] = _canonical_json_bytes(
+        {
+            "protocol_id": R605_V3_PROTOCOL_ID,
+            "gold_contract_id": contract["contract_id"],
+            "gold_contract_version": contract["contract_version"],
+            "reviewer_assignments": "PENDING_UNASSIGNED",
+            "human_reviewed": 0,
+            "adjudicated": 0,
+            "eligible_gold": 0,
+            "model_runtime": "NOT_EXECUTED",
+            "tokenizer_provenance": "INCOMPLETE",
+            "r7_final_test": "SEALED_NOT_ACCESSED",
+        }
+    )
+    adjudication = _adjudication_form()
+    adjudication["protocol_id"] = R605_V3_PROTOCOL_ID
+    adjudication["guideline_version"] = R605_V2_GUIDELINE_VERSION
+    files["adjudication/blank_adjudication_form.json"] = _canonical_json_bytes(adjudication)
+    leakage = json.loads(files["leakage_audit.json"])
+    leakage["audit_version"] = "r6_05_source_only_leakage_audit_v4"
+    files["leakage_audit.json"] = _canonical_json_bytes(leakage)
+    files[f"gold_contract/{gold_contract_path.name}"] = contract_bytes
+    files[f"ontology/{ontology_path.name}"] = ontology_bytes
+
+    manifest = {
+        "manifest_version": "r6_05_pilot_annotation_package_manifest_v4",
+        "dataset_id": R605_V4_DATASET_ID,
+        "parent_artifact_version": "v3",
+        "parent_manifest_sha256": parent_verification["manifest_sha256"],
+        "source_documents_sha256": _sha256(source_bytes),
+        "protocol_id": R605_V3_PROTOCOL_ID,
+        "protocol_file": f"protocol/{protocol_path.name}",
+        "protocol_sha256": _sha256(protocol_bytes),
+        "guideline_id": R605_V2_GUIDELINE_ID,
+        "guideline_version": R605_V2_GUIDELINE_VERSION,
+        "guideline_file": "annotator_packet_01/annotation_guideline.md",
+        "guideline_sha256": guideline_sha256,
+        "gold_contract_id": contract["contract_id"],
+        "gold_contract_version": contract["contract_version"],
+        "gold_contract_file": f"gold_contract/{gold_contract_path.name}",
+        "gold_contract_sha256": _sha256(contract_bytes),
+        "ontology_id": R605_ONTOLOGY_ID,
+        "ontology_version": R605_ONTOLOGY_VERSION,
+        "ontology_file": f"ontology/{ontology_path.name}",
+        "ontology_sha256": _sha256(ontology_bytes),
+        "authoring_template_count": 52,
+        "root_mode": "relative_paths_only",
+        "entries": [
+            {
+                "relative_path": relative_path,
+                "size_bytes": len(payload),
+                "sha256": _sha256(payload),
+                "required": True,
+                "producer": "r6_05_source_only_preparation_cli_v4",
+            }
+            for relative_path, payload in sorted(files.items())
+        ],
+    }
+    files["artifact_manifest.json"] = _canonical_json_bytes(manifest)
+
+    staging_root: Path | None = None
+    try:
+        staging_root = Path(
+            tempfile.mkdtemp(
+                prefix=f".{output_root.name}.staging-",
+                dir=output_root.parent,
+            )
+        )
+        for relative_path, payload in sorted(files.items()):
+            destination = staging_root / PurePosixPath(relative_path)
+            destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _write_exclusive(destination, payload)
+        verification = verify_r605_artifacts(staging_root, repository_root=repository_root)
+        _publish_directory_without_replacement(staging_root, output_root)
+    except BaseException as exc:
+        if staging_root is not None and staging_root.exists():
+            try:
+                shutil.rmtree(staging_root)
+            except OSError as cleanup_error:
+                exc.add_note(f"could not remove this run's staging directory: {cleanup_error}")
+        raise
+    verification["artifact_root"] = str(output_root)
+    return verification
 
 
 def _reject_forbidden_packet_keys(value: Any, *, location: str) -> None:
@@ -1101,16 +1433,39 @@ def verify_r605_artifacts(
     repository_root: Path,
     protocol_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Verify immutable v1, v2, or v3 packages against their original protocol."""
-    approved_roots = (R605_V1_OUTPUT_ROOT, R605_V2_OUTPUT_ROOT, R605_V3_OUTPUT_ROOT)
-    if output_root not in approved_roots:
+    """Verify immutable v1-v4 packages against their original policy versions."""
+    v4_staging_prefix = f".{R605_V4_OUTPUT_ROOT.name}.staging-"
+    is_v4_staging = (
+        output_root.parent == R605_V4_OUTPUT_ROOT.parent
+        and output_root.name.startswith(v4_staging_prefix)
+    )
+    approved_roots = (
+        R605_V1_OUTPUT_ROOT,
+        R605_V2_OUTPUT_ROOT,
+        R605_V3_OUTPUT_ROOT,
+        R605_V4_OUTPUT_ROOT,
+    )
+    if output_root not in approved_roots and not is_v4_staging:
         raise R605PreparationError("artifact verification requires an approved R6-05 root")
     is_v1 = output_root == R605_V1_OUTPUT_ROOT
     is_v2 = output_root == R605_V2_OUTPUT_ROOT
     is_v3 = output_root == R605_V3_OUTPUT_ROOT
-    artifact_version = "v1" if is_v1 else "v2" if is_v2 else "v3"
-    expected_dataset_id = R605_V1_DATASET_ID if not is_v3 else R605_DATASET_ID
-    expected_protocol_id = R605_V1_PROTOCOL_ID if not is_v3 else R605_V2_PROTOCOL_ID
+    is_v4 = output_root == R605_V4_OUTPUT_ROOT or is_v4_staging
+    artifact_version = (
+        "v1" if is_v1 else "v2" if is_v2 else "v3" if is_v3 else "v4"
+    )
+    expected_dataset_id = (
+        R605_V4_DATASET_ID if is_v4 else R605_DATASET_ID if is_v3 else R605_V1_DATASET_ID
+    )
+    expected_protocol_id = (
+        R605_V3_PROTOCOL_ID
+        if is_v4
+        else R605_V2_PROTOCOL_ID
+        if is_v3
+        else R605_V1_PROTOCOL_ID
+    )
+    expected_guideline_id = R605_V2_GUIDELINE_ID if is_v4 else R605_GUIDELINE_ID
+    expected_guideline_version = R605_V2_GUIDELINE_VERSION if is_v4 else R605_GUIDELINE_VERSION
     if not output_root.is_dir() or output_root.is_symlink():
         raise R605PreparationError(f"artifact root is missing or unsafe: {output_root}")
     for component in reversed((output_root, *output_root.parents)):
@@ -1154,8 +1509,20 @@ def verify_r605_artifacts(
         "source_registry.jsonl",
     }
     if not is_v1:
-        expected_payload_paths.add(
-            f"protocol/{R605_PROTOCOL_V1_PATH.name if is_v2 else R605_PROTOCOL_V2_PATH.name}"
+        protocol_filename = (
+            R605_PROTOCOL_V1_PATH.name
+            if is_v2
+            else R605_PROTOCOL_V2_PATH.name
+            if is_v3
+            else R605_PROTOCOL_V3_PATH.name
+        )
+        expected_payload_paths.add(f"protocol/{protocol_filename}")
+    if is_v4:
+        expected_payload_paths.update(
+            {
+                f"gold_contract/{R605_GOLD_CONTRACT_V2_PATH.name}",
+                f"ontology/{R605_ONTOLOGY_PATH.name}",
+            }
         )
     manifest_paths = {
         entry.get("relative_path")
@@ -1169,8 +1536,14 @@ def verify_r605_artifacts(
     protocol_sha256: str | None = None
     protocol: dict[str, Any] | None = None
     expected_protocol_filename: str | None = None
-    if is_v2 or is_v3:
-        expected_protocol_path = R605_PROTOCOL_V1_PATH if is_v2 else R605_PROTOCOL_V2_PATH
+    if is_v2 or is_v3 or is_v4:
+        expected_protocol_path = (
+            R605_PROTOCOL_V1_PATH
+            if is_v2
+            else R605_PROTOCOL_V2_PATH
+            if is_v3
+            else R605_PROTOCOL_V3_PATH
+        )
         expected_protocol_filename = expected_protocol_path.name
         protocol_path = protocol_path or expected_protocol_path
         expected_packaged_path = f"protocol/{expected_protocol_filename}"
@@ -1194,7 +1567,14 @@ def verify_r605_artifacts(
             raise R605PreparationError("bound protocol must be a YAML object")
         if parsed_protocol.get("protocol_id") != expected_protocol_id:
             raise R605PreparationError("bound protocol ID does not match artifact version")
-        protocol = _parse_protocol_bytes(protocol_bytes) if is_v3 else parsed_protocol
+        protocol = (
+            _parse_protocol_bytes(
+                protocol_bytes,
+                expected_protocol_id=expected_protocol_id,
+            )
+            if is_v3 or is_v4
+            else parsed_protocol
+        )
     elif "protocol_sha256" in manifest or "protocol_file" in manifest:
         raise R605PreparationError("legacy v1 manifest must not claim a protocol byte binding")
 
@@ -1218,7 +1598,7 @@ def verify_r605_artifacts(
         "transformation_lineage_id",
         "lifecycle",
     }
-    if is_v2 or is_v3:
+    if is_v2 or is_v3 or is_v4:
         registry_keys.add("authoring_template_id")
     if any(set(record) != source_keys for record in source_records):
         raise R605PreparationError(
@@ -1246,8 +1626,8 @@ def verify_r605_artifacts(
             or registered.get("protocol_id") != expected_protocol_id
             or registered.get("ontology_id") != R605_ONTOLOGY_ID
             or registered.get("ontology_version") != R605_ONTOLOGY_VERSION
-            or registered.get("guideline_id") != R605_GUIDELINE_ID
-            or registered.get("guideline_version") != R605_GUIDELINE_VERSION
+            or registered.get("guideline_id") != expected_guideline_id
+            or registered.get("guideline_version") != expected_guideline_version
             or registered.get("lifecycle") != "PENDING_INDEPENDENT_HUMAN_ANNOTATION"
         ):
             raise R605PreparationError(f"registry identity/lifecycle mismatch: {document_id}")
@@ -1255,10 +1635,14 @@ def verify_r605_artifacts(
     if any(not isinstance(family, str) or not family for family in families):
         raise R605PreparationError("scenario-family lineage IDs must be nonempty strings")
     family_counts = Counter(families)
-    if not is_v3 and len(family_counts) != R605_SOURCE_COUNT:
+    if not is_v3 and not is_v4 and len(family_counts) != R605_SOURCE_COUNT:
         raise R605PreparationError("v1/v2 scenario-family lineage IDs must be unique")
-    if is_v3 and (len(family_counts) != 52 or any(count != 2 for count in family_counts.values())):
-        raise R605PreparationError("v3 must contain 52 scenario families with two documents each")
+    if (is_v3 or is_v4) and (
+        len(family_counts) != 52 or any(count != 2 for count in family_counts.values())
+    ):
+        raise R605PreparationError(
+            "v3/v4 must contain 52 scenario families with two documents each"
+        )
     if any(
         record.get("parent_lineage_id") is not None
         or record.get("transformation_lineage_id") is not None
@@ -1266,7 +1650,7 @@ def verify_r605_artifacts(
     ):
         raise R605PreparationError("fresh source registry must not carry parent lineage")
     template_counts: Counter[str] = Counter()
-    if is_v2 or is_v3:
+    if is_v2 or is_v3 or is_v4:
         for record in registry:
             template_id = record.get("authoring_template_id")
             if not isinstance(template_id, str) or not template_id:
@@ -1282,9 +1666,13 @@ def verify_r605_artifacts(
             len(template_counts) != 52 or any(count != 2 for count in template_counts.values())
         ):
             raise R605PreparationError("v3 requires 52 templates with two documents each")
+        if is_v4 and (
+            len(template_counts) != 52 or any(count != 2 for count in template_counts.values())
+        ):
+            raise R605PreparationError("v4 requires 52 templates with two documents each")
     family_template_sets: dict[str, set[str]] = {}
     template_family_sets: dict[str, set[str]] = {}
-    if is_v3:
+    if is_v3 or is_v4:
         for record in registry:
             family_id = record["scenario_family_id"]
             template_id = record["authoring_template_id"]
@@ -1293,7 +1681,7 @@ def verify_r605_artifacts(
         if any(len(ids) != 1 for ids in family_template_sets.values()) or any(
             len(ids) != 1 for ids in template_family_sets.values()
         ):
-            raise R605PreparationError("v3 templates must map one-to-one to scenario families")
+            raise R605PreparationError("v3/v4 templates must map one-to-one to scenario families")
     expected_packet_keys = {
         "document_id",
         "source_sha256",
@@ -1305,6 +1693,7 @@ def verify_r605_artifacts(
         "blank_annotation_form",
     }
     expected_source_ids = set(sources_by_id)
+    expected_form = _BLANK_ANNOTATION_FORM_V2 if is_v4 else _BLANK_ANNOTATION_FORM
 
     for packet_name in ("annotator_packet_01", "annotator_packet_02"):
         packet_path = output_root / packet_name / "documents.jsonl"
@@ -1326,13 +1715,13 @@ def verify_r605_artifacts(
                 raise R605PreparationError(f"{packet_name} source mismatch: {document_id}")
             if record.get("source_sha256") != source.get("source_sha256"):
                 raise R605PreparationError(f"{packet_name} checksum mismatch: {document_id}")
-            if record.get("blank_annotation_form") != _BLANK_ANNOTATION_FORM:
+            if record.get("blank_annotation_form") != expected_form:
                 raise R605PreparationError(f"{packet_name} contains a nonblank annotation form")
             if (
                 record.get("ontology_id") != R605_ONTOLOGY_ID
                 or record.get("ontology_version") != R605_ONTOLOGY_VERSION
-                or record.get("guideline_id") != R605_GUIDELINE_ID
-                or record.get("guideline_version") != R605_GUIDELINE_VERSION
+                or record.get("guideline_id") != expected_guideline_id
+                or record.get("guideline_version") != expected_guideline_version
             ):
                 raise R605PreparationError(
                     f"{packet_name} has mismatched ontology/guideline identity"
@@ -1341,7 +1730,7 @@ def verify_r605_artifacts(
         if len(packet_ids) != R605_SOURCE_COUNT or packet_ids != expected_source_ids:
             raise R605PreparationError(f"{packet_name} does not contain every source exactly once")
         form = json.loads((output_root / packet_name / "blank_annotation_form.json").read_text())
-        if form != _BLANK_ANNOTATION_FORM:
+        if form != expected_form:
             raise R605PreparationError(f"{packet_name} top-level annotation form is not blank")
 
     coverage = json.loads((output_root / "schema_coverage_summary.json").read_text())
@@ -1357,7 +1746,7 @@ def verify_r605_artifacts(
     ):
         raise R605PreparationError("schema coverage summary does not meet the source-only contract")
     relation_support = coverage.get("relation_type_opportunity_counts", {})
-    if is_v3 and relation_support != {
+    if (is_v3 or is_v4) and relation_support != {
         "HAS_DISEASE": 18,
         "HAS_SYMPTOM": 18,
         "TAKES": 18,
@@ -1365,9 +1754,116 @@ def verify_r605_artifacts(
         "UNDERWENT_TEST": 16,
         "INDICATES": 16,
     }:
-        raise R605PreparationError("v3 relation support allocation differs from approved design")
+        raise R605PreparationError("v3/v4 relation support allocation differs from approved design")
+
+    guideline_sha256: str | None = None
+    gold_contract_sha256: str | None = None
+    ontology_sha256: str | None = None
+    if is_v4:
+        try:
+            source_bytes = (output_root / "source_documents.jsonl").read_bytes()
+            guideline_bytes = (
+                output_root / "annotator_packet_01" / "annotation_guideline.md"
+            ).read_bytes()
+            guideline_02_bytes = (
+                output_root / "annotator_packet_02" / "annotation_guideline.md"
+            ).read_bytes()
+            contract_path = (
+                output_root / "gold_contract" / R605_GOLD_CONTRACT_V2_PATH.name
+            )
+            contract_bytes = contract_path.read_bytes()
+            ontology_path = output_root / "ontology" / R605_ONTOLOGY_PATH.name
+            ontology_bytes = ontology_path.read_bytes()
+            approved_contract_bytes = R605_GOLD_CONTRACT_V2_PATH.read_bytes()
+            approved_ontology_bytes = R605_ONTOLOGY_PATH.read_bytes()
+        except OSError as exc:
+            raise R605PreparationError(f"could not read v4 policy/source bindings: {exc}") from exc
+
+        try:
+            contract = yaml.safe_load(contract_bytes)
+            ontology_config = yaml.safe_load(ontology_bytes)
+            approved_protocol = yaml.safe_load(protocol_bytes or b"")
+        except yaml.YAMLError as exc:
+            raise R605PreparationError(f"could not parse v4 policy binding: {exc}") from exc
+        if not all(
+            isinstance(value, dict) for value in (contract, ontology_config, approved_protocol)
+        ):
+            raise R605PreparationError("v4 policy bindings must be YAML objects")
+        contract_ref = approved_protocol.get("gold_contract")
+        mapping_policy = approved_protocol.get("annotation", {}).get("concept_mapping")
+        if not isinstance(contract_ref, dict) or not isinstance(mapping_policy, dict):
+            raise R605PreparationError("v4 protocol is missing deferred mapping policy")
+        guideline_sha256 = _sha256(guideline_bytes)
+        gold_contract_sha256 = _sha256(contract_bytes)
+        ontology_sha256 = _sha256(ontology_bytes)
+        if (
+            guideline_bytes != R605_GUIDELINE_V2_PATH.read_bytes()
+            or guideline_02_bytes != guideline_bytes
+            or manifest.get("guideline_file") != "annotator_packet_01/annotation_guideline.md"
+            or manifest.get("guideline_id") != R605_V2_GUIDELINE_ID
+            or manifest.get("guideline_version") != R605_V2_GUIDELINE_VERSION
+            or manifest.get("guideline_sha256") != guideline_sha256
+            or contract_bytes != approved_contract_bytes
+            or manifest.get("gold_contract_file")
+            != f"gold_contract/{R605_GOLD_CONTRACT_V2_PATH.name}"
+            or manifest.get("gold_contract_id") != "r5_05_gold_validation_contract_v2"
+            or manifest.get("gold_contract_version") != "2.0.0"
+            or manifest.get("gold_contract_sha256") != gold_contract_sha256
+            or contract.get("contract_id") != manifest.get("gold_contract_id")
+            or contract.get("contract_version") != manifest.get("gold_contract_version")
+            or contract_ref.get("id") != manifest.get("gold_contract_id")
+            or contract_ref.get("version") != manifest.get("gold_contract_version")
+            or contract_ref.get("concept_mapping_status") != "not_assessed"
+            or contract_ref.get("concept_mapping_accuracy_claim") is not False
+            or contract.get("concept_mapping", {}).get("not_assessed", {}).get("concept_id")
+            is not None
+            or contract.get("concept_mapping", {}).get("not_assessed", {}).get("ontology_id")
+            is not None
+            or contract.get("concept_mapping", {}).get("not_assessed", {}).get(
+                "ontology_version"
+            )
+            is not None
+            or contract.get("concept_mapping", {}).get("not_assessed", {}).get("provenance")
+            is not None
+            or ontology_bytes != approved_ontology_bytes
+            or manifest.get("ontology_file") != f"ontology/{R605_ONTOLOGY_PATH.name}"
+            or manifest.get("ontology_id") != R605_ONTOLOGY_ID
+            or manifest.get("ontology_version") != R605_ONTOLOGY_VERSION
+            or manifest.get("ontology_sha256") != ontology_sha256
+            or ontology_config.get("ontology_id") != R605_ONTOLOGY_ID
+            or ontology_config.get("version") != R605_ONTOLOGY_VERSION
+            or manifest.get("source_documents_sha256") != _sha256(source_bytes)
+        ):
+            raise R605PreparationError("v4 manifest and policy/source bindings do not agree")
+        if (
+            mapping_policy.get("initial_status") != "not_assessed"
+            or mapping_policy.get("concept_id_required") is not False
+            or mapping_policy.get("external_concept_lookup") != "prohibited"
+            or mapping_policy.get("metric") != "not_applicable_to_r6_05"
+        ):
+            raise R605PreparationError("v4 protocol does not bind deferred concept mapping")
+        parent_verification = verify_r605_artifacts(
+            R605_V3_OUTPUT_ROOT,
+            repository_root=repository_root,
+        )
+        try:
+            parent_source_bytes = (
+                R605_V3_OUTPUT_ROOT / "source_documents.jsonl"
+            ).read_bytes()
+        except OSError as exc:
+            raise R605PreparationError(
+                f"could not read immutable v3 source payload: {exc}"
+            ) from exc
+        if (
+            manifest.get("parent_artifact_version") != "v3"
+            or manifest.get("parent_manifest_sha256")
+            != parent_verification.get("manifest_sha256")
+            or source_bytes != parent_source_bytes
+        ):
+            raise R605PreparationError("v4 sources or parent binding differ from immutable v3")
+
     leakage = json.loads((output_root / "leakage_audit.json").read_text())
-    unique_family_count = 52 if is_v3 else R605_SOURCE_COUNT
+    unique_family_count = 52 if is_v3 or is_v4 else R605_SOURCE_COUNT
     if (
         leakage.get("within_population_checks_pass") is not True
         or leakage.get("unique_document_ids") != R605_SOURCE_COUNT
@@ -1402,13 +1898,14 @@ def verify_r605_artifacts(
             or manifest.get("authoring_template_count") != len(template_counts)
         ):
             raise R605PreparationError("template lineage or grouping audit mismatch")
-    if is_v3:
+    if is_v3 or is_v4:
         scope = (protocol or {}).get("scope", {})
         sample_size = (protocol or {}).get("sample_size_planning", {})
         expected_family_counts = dict(sorted(family_counts.items()))
         expected_template_counts = dict(sorted(template_counts.items()))
         if (
-            manifest.get("protocol_file") != f"protocol/{R605_PROTOCOL_V2_PATH.name}"
+            manifest.get("protocol_file")
+            != f"protocol/{R605_PROTOCOL_V3_PATH.name if is_v4 else R605_PROTOCOL_V2_PATH.name}"
             or manifest.get("authoring_template_count") != 52
             or leakage.get("scenario_unit_count") != R605_SOURCE_COUNT
             or leakage.get("source_document_count") != R605_SOURCE_COUNT
@@ -1438,7 +1935,9 @@ def verify_r605_artifacts(
             or leakage.get("semantic_independence_established") is not False
             or leakage.get("relation_type_source_support") != relation_support
         ):
-            raise R605PreparationError("v3 template lineage or grouping audit mismatch")
+            raise R605PreparationError(
+                f"{artifact_version} template lineage or grouping audit mismatch"
+            )
     review_state = json.loads((output_root / "review_state.json").read_text())
     if (
         review_state.get("human_reviewed") != 0
@@ -1447,6 +1946,15 @@ def verify_r605_artifacts(
         or review_state.get("reviewer_assignments") != "PENDING_UNASSIGNED"
         or review_state.get("tokenizer_provenance") != "INCOMPLETE"
         or review_state.get("r7_final_test") != "SEALED_NOT_ACCESSED"
+        or (
+            is_v4
+            and (
+                review_state.get("protocol_id") != R605_V3_PROTOCOL_ID
+                or review_state.get("gold_contract_id")
+                != "r5_05_gold_validation_contract_v2"
+                or review_state.get("gold_contract_version") != "2.0.0"
+            )
+        )
     ):
         raise R605PreparationError("review state does not match the pending/blocked protocol")
     adjudication = json.loads(
@@ -1479,6 +1987,11 @@ def verify_r605_artifacts(
             leakage.get("semantic_independence_established") if not is_v1 else None
         ),
         "protocol_sha256": protocol_sha256,
+        "guideline_sha256": guideline_sha256,
+        "gold_contract_id": manifest.get("gold_contract_id") if is_v4 else None,
+        "gold_contract_version": manifest.get("gold_contract_version") if is_v4 else None,
+        "gold_contract_sha256": gold_contract_sha256,
+        "ontology_sha256": ontology_sha256,
         "packet_count": 2,
         "packet_document_count_each": R605_SOURCE_COUNT,
         "manifest_entry_count": manifest_entry_count,
@@ -1495,8 +2008,10 @@ __all__ = [
     "R605_V1_OUTPUT_ROOT",
     "R605_V2_OUTPUT_ROOT",
     "R605_V3_OUTPUT_ROOT",
+    "R605_V4_OUTPUT_ROOT",
     "R605_OUTPUT_ROOT",
     "R605PreparationError",
     "prepare_r605_artifacts",
+    "prepare_r605_artifacts_v4",
     "verify_r605_artifacts",
 ]

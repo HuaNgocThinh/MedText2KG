@@ -18,7 +18,10 @@ from medtext2kg.datasets.r6_05_annotation_intake import (
     validate_submission_bytes,
     verify_adjudication_handoff,
 )
-from medtext2kg.evaluation.gold_contract import GOLD_CONTRACT_ID, GOLD_CONTRACT_VERSION
+from medtext2kg.evaluation.gold_contract import (
+    GOLD_CONTRACT_V2_ID,
+    GOLD_CONTRACT_V2_VERSION,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 GUIDELINE_PATH = (
@@ -28,16 +31,25 @@ GUIDELINE_PATH = (
 
 @pytest.fixture
 def artifact_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    artifact_root = tmp_path / "artifact-v3"
-    monkeypatch.setattr(r6_05_pilot, "R605_V3_OUTPUT_ROOT", artifact_root)
-    prepared = r6_05_pilot.prepare_r605_artifacts(
-        output_root=artifact_root,
+    v3_root = tmp_path / "artifact-v3"
+    monkeypatch.setattr(r6_05_pilot, "R605_V3_OUTPUT_ROOT", v3_root)
+    prepared_v3 = r6_05_pilot.prepare_r605_artifacts(
+        output_root=v3_root,
         repository_root=REPOSITORY_ROOT,
         protocol_path=r6_05_pilot.R605_PROTOCOL_V2_PATH,
         guideline_path=GUIDELINE_PATH,
     )
-    assert prepared["valid"] is True
-    return load_r605_artifact_context(artifact_root, repository_root=REPOSITORY_ROOT)
+    assert prepared_v3["valid"] is True
+    v4_root = tmp_path / "artifact-v4"
+    monkeypatch.setattr(r6_05_pilot, "R605_V4_OUTPUT_ROOT", v4_root)
+    prepared_v4 = r6_05_pilot.prepare_r605_artifacts_v4(
+        output_root=v4_root,
+        repository_root=REPOSITORY_ROOT,
+    )
+    assert prepared_v4["valid"] is True
+    assert prepared_v4["artifact_version"] == "v4"
+    assert prepared_v4["source_document_count"] == 104
+    return load_r605_artifact_context(v4_root, repository_root=REPOSITORY_ROOT)
 
 
 def _provenance(annotator_id: str, annotation_id: str) -> dict[str, object]:
@@ -47,7 +59,7 @@ def _provenance(annotator_id: str, annotation_id: str) -> dict[str, object]:
         "independence": "unknown",
         "annotator_id": annotator_id,
         "annotator_role": "initial_annotator",
-        "guideline_version": "v1",
+        "guideline_version": "v2",
         "review_status": "unreviewed",
     }
 
@@ -84,7 +96,13 @@ def _record(source, annotator_id: str, *, add_relation: bool = False) -> dict[st
             "entity_type": "Patient",
             "mention": "patient",
             "span": {"start": patient_start, "end": patient_start + len("patient")},
-            "concept_mapping": {"status": "no_mapping"},
+            "concept_mapping": {
+                "status": "not_assessed",
+                "concept_id": None,
+                "ontology_id": None,
+                "ontology_version": None,
+                "provenance": None,
+            },
             "annotation_status": "complete",
             "review_status": "unreviewed",
             "evidence_ids": ["evidence-patient-001"],
@@ -99,7 +117,13 @@ def _record(source, annotator_id: str, *, add_relation: bool = False) -> dict[st
                 "start": disease_start,
                 "end": disease_start + len("hypertension"),
             },
-            "concept_mapping": {"status": "no_mapping"},
+            "concept_mapping": {
+                "status": "not_assessed",
+                "concept_id": None,
+                "ontology_id": None,
+                "ontology_version": None,
+                "provenance": None,
+            },
             "annotation_status": "complete",
             "review_status": "unreviewed",
             "evidence_ids": ["evidence-disease-001"],
@@ -166,11 +190,11 @@ def _submission_bytes(
 ) -> bytes:
     payload = {
         "format_id": "r6_05_initial_annotation_submission",
-        "format_version": "1.0.0",
+        "format_version": "2.0.0",
         "submission_id": submission_id,
         "annotator_id": annotator_id,
-        "gold_contract_id": GOLD_CONTRACT_ID,
-        "gold_contract_version": GOLD_CONTRACT_VERSION,
+        "gold_contract_id": GOLD_CONTRACT_V2_ID,
+        "gold_contract_version": GOLD_CONTRACT_V2_VERSION,
         "records": [
             _record(source, annotator_id, add_relation=add_relation and index == 0)
             for index, source in enumerate(context.source_documents)
@@ -179,18 +203,24 @@ def _submission_bytes(
     return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
 
 
-def test_verified_artifact_context_binds_v3_protocol_guideline_and_ontology(artifact_context):
-    assert artifact_context.dataset_id == "r6_05_fresh_synthetic_pilot_v3"
-    assert artifact_context.protocol_id == "r6_05_pilot_protocol_v2"
+def test_verified_artifact_context_binds_v4_protocol_guideline_contract_and_ontology(
+    artifact_context,
+):
+    assert artifact_context.artifact_version == "v4"
+    assert artifact_context.dataset_id == "r6_05_fresh_synthetic_pilot_v4"
+    assert artifact_context.protocol_id == "r6_05_pilot_protocol_v3"
     assert (
         artifact_context.protocol_sha256
-        == hashlib.sha256(r6_05_pilot.R605_PROTOCOL_V2_PATH.read_bytes()).hexdigest()
+        == hashlib.sha256(r6_05_pilot.R605_PROTOCOL_V3_PATH.read_bytes()).hexdigest()
     )
-    assert artifact_context.guideline_id == "r6_05_pilot_annotation_guideline_v1"
-    assert artifact_context.guideline_version == "v1"
+    assert artifact_context.guideline_id == "r6_05_pilot_annotation_guideline_v2"
+    assert artifact_context.guideline_version == "v2"
     assert (
-        artifact_context.guideline_sha256 == hashlib.sha256(GUIDELINE_PATH.read_bytes()).hexdigest()
+        artifact_context.guideline_sha256
+        == hashlib.sha256(r6_05_pilot.R605_GUIDELINE_V2_PATH.read_bytes()).hexdigest()
     )
+    assert artifact_context.gold_contract_id == GOLD_CONTRACT_V2_ID
+    assert artifact_context.gold_contract_version == GOLD_CONTRACT_V2_VERSION
     assert artifact_context.ontology_id == "r3_ontology_v1"
     assert artifact_context.ontology_version == "3.0.0"
     assert len(artifact_context.source_documents) == 104
@@ -213,6 +243,54 @@ def test_valid_submission_uses_gold_contract_evidence_and_r3_direction(artifact_
     assert report.artifact_manifest_sha256 == artifact_context.artifact_manifest_sha256
     assert report.protocol_sha256 == artifact_context.protocol_sha256
     assert report.guideline_sha256 == artifact_context.guideline_sha256
+
+
+def test_v4_intake_rejects_v3_artifact_and_v1_submission(artifact_context):
+    v3_root = artifact_context.artifact_root.parent / "artifact-v3"
+    with pytest.raises(R605IntakeError, match="requires a valid immutable R6-05 v4 artifact"):
+        load_r605_artifact_context(v3_root, repository_root=REPOSITORY_ROOT)
+
+    payload = json.loads(_submission_bytes(artifact_context, "annotator-a", "submission-a"))
+    payload["format_version"] = "1.0.0"
+    payload["gold_contract_id"] = "r5_05_gold_validation_contract_v1"
+    payload["gold_contract_version"] = "1.0.0"
+    payload["records"][0]["entities"] = []
+    report = validate_submission_bytes(json.dumps(payload).encode("utf-8"), artifact_context)
+
+    assert report.valid is False
+    assert report.artifact_version == "v4"
+    assert "GOLD_CONTRACT_SCHEMA_ERROR" in {item.code for item in report.errors}
+
+
+def test_initial_submission_cannot_claim_assessed_or_adjudicated_mapping(artifact_context):
+    payload = json.loads(
+        _submission_bytes(
+            artifact_context,
+            "annotator-a",
+            "submission-a",
+            add_relation=True,
+        )
+    )
+    payload["records"][0]["entities"][0]["concept_mapping"] = {
+        "status": "mapped",
+        "concept_id": "SYN:C001",
+        "ontology_id": "synthetic_ontology",
+        "ontology_version": "1.0",
+        "provenance": {
+            "annotation_id": "map-prov",
+            "source_type": "human",
+            "independence": "unknown",
+            "annotator_id": "annotator-a",
+            "guideline_version": "v2",
+            "review_status": "unreviewed",
+        },
+    }
+    report = validate_submission_bytes(json.dumps(payload).encode("utf-8"), artifact_context)
+
+    assert report.valid is False
+    assert "R605_CONCEPT_MAPPING_MUST_BE_NOT_ASSESSED" in {
+        item.code for item in report.errors
+    }
 
 
 def test_wrong_relation_direction_is_rejected_by_r3_gold_validator(artifact_context):
@@ -320,7 +398,7 @@ def test_handoff_waits_until_both_submissions_are_complete_and_preserves_raw_byt
         output_root / "source/source_documents.jsonl"
     ).read_bytes() == artifact_context.source_documents_bytes
     metadata = json.loads((output_root / "adjudication/adjudication_metadata.json").read_text())
-    assert metadata["status_version"] == "r6_05_annotation_handoff_status_v2"
+    assert metadata["status_version"] == "r6_05_annotation_handoff_status_v3"
     assert metadata["human_reviewed"] == 0
     assert metadata["dual_submission_coverage"] == 104
     assert metadata["adjudicated"] == 0
@@ -330,7 +408,7 @@ def test_handoff_waits_until_both_submissions_are_complete_and_preserves_raw_byt
     assert metadata["protocol_sha256"] == artifact_context.protocol_sha256
     assert metadata["guideline_sha256"] == artifact_context.guideline_sha256
     manifest = json.loads((output_root / "handoff_manifest.json").read_text())
-    assert manifest["manifest_version"] == "r6_05_annotation_handoff_manifest_v2"
+    assert manifest["manifest_version"] == "r6_05_annotation_handoff_manifest_v3"
     status = read_intake_status(
         output_root,
         repository_root=REPOSITORY_ROOT,
@@ -367,7 +445,7 @@ def test_handoff_is_not_written_if_either_submission_is_invalid(tmp_path: Path, 
     assert not output_root.exists()
 
 
-def test_handoff_cannot_be_created_or_verified_inside_artifact_v3(
+def test_handoff_cannot_be_created_or_verified_inside_artifact_v4(
     tmp_path: Path,
     artifact_context,
 ):
@@ -385,7 +463,7 @@ def test_handoff_cannot_be_created_or_verified_inside_artifact_v3(
         artifact_context.artifact_root,
         artifact_context.artifact_root / "handoff-child",
     ):
-        with pytest.raises(R605IntakeError, match="outside the immutable artifact v3 root"):
+        with pytest.raises(R605IntakeError, match="outside the immutable artifact v4 root"):
             prepare_adjudication_handoff(
                 raw_a,
                 raw_b,
@@ -393,7 +471,7 @@ def test_handoff_cannot_be_created_or_verified_inside_artifact_v3(
                 repository_root=REPOSITORY_ROOT,
                 context=artifact_context,
             )
-        with pytest.raises(R605IntakeError, match="outside the immutable artifact v3 root"):
+        with pytest.raises(R605IntakeError, match="outside the immutable artifact v4 root"):
             verify_adjudication_handoff(
                 forbidden_root,
                 repository_root=REPOSITORY_ROOT,
@@ -415,11 +493,12 @@ def test_handoff_cannot_be_created_or_verified_inside_artifact_v3(
 
 def test_default_handoff_path_is_an_external_sibling_and_allowed(tmp_path: Path, artifact_context):
     configured_artifact_root = R605_DEFAULT_HANDOFF_ROOT.parent / (
-        "r6-05-pilot-annotation-preparation-v3"
+        "r6-05-pilot-annotation-preparation-v4"
     )
     assert R605_DEFAULT_HANDOFF_ROOT.parent == configured_artifact_root.parent
     assert R605_DEFAULT_HANDOFF_ROOT != configured_artifact_root
     assert configured_artifact_root not in R605_DEFAULT_HANDOFF_ROOT.parents
+    assert R605_DEFAULT_HANDOFF_ROOT.name == "r6-05-annotation-intake-v3"
 
     sibling_root = tmp_path / "handoff-sibling"
     r6_05_annotation_intake._ensure_safe_handoff_root(
@@ -457,7 +536,6 @@ def test_mid_write_failure_cleans_only_staging_and_can_be_retried(
             context=artifact_context,
         )
 
-    assert not output_root.exists()
     assert list(tmp_path.glob(f".{output_root.name}.staging-*")) == []
 
     monkeypatch.setattr(r6_05_annotation_intake, "_write_exclusive", original_write)

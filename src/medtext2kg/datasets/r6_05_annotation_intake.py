@@ -1,7 +1,7 @@
 """CPU-only intake and adjudication handoff for the R6-05 pilot.
 
 The intake validates two separate initial annotation submissions against the
-immutable v3 source package and the existing R5 Gold record contract. It does
+immutable v4 source package and Gold contract v2. It does
 not merge annotations, adjudicate disagreements, or assign Gold eligibility.
 """
 
@@ -23,18 +23,18 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from medtext2kg.datasets import r6_05_pilot
 from medtext2kg.evaluation.gold_contract import (
-    GOLD_CONTRACT_ID,
-    GOLD_CONTRACT_VERSION,
-    GoldRecord,
+    GOLD_CONTRACT_V2_ID,
+    GOLD_CONTRACT_V2_VERSION,
+    GoldRecordV2,
 )
 from medtext2kg.evaluation.gold_validator import GoldDatasetValidator
 from medtext2kg.ontology.r3_schema import DEFAULT_R3_ONTOLOGY_PATH, load_r3_ontology
 
 R605_SUBMISSION_FORMAT_ID = "r6_05_initial_annotation_submission"
-R605_SUBMISSION_FORMAT_VERSION = "1.0.0"
-R605_HANDOFF_MANIFEST_VERSION = "r6_05_annotation_handoff_manifest_v2"
-R605_HANDOFF_STATUS_VERSION = "r6_05_annotation_handoff_status_v2"
-R605_DEFAULT_HANDOFF_ROOT = r6_05_pilot.R605_V3_OUTPUT_ROOT.parent / ("r6-05-annotation-intake-v1")
+R605_SUBMISSION_FORMAT_VERSION = "2.0.0"
+R605_HANDOFF_MANIFEST_VERSION = "r6_05_annotation_handoff_manifest_v3"
+R605_HANDOFF_STATUS_VERSION = "r6_05_annotation_handoff_status_v3"
+R605_DEFAULT_HANDOFF_ROOT = r6_05_pilot.R605_V4_OUTPUT_ROOT.parent / "r6-05-annotation-intake-v3"
 
 _HANDOFF_PAYLOAD_PATHS = {
     "adjudication/adjudication_metadata.json",
@@ -95,27 +95,30 @@ class IntakeDiagnostic(BaseModel):
 
 
 class R605InitialSubmission(BaseModel):
-    """Strict transport wrapper containing Gold-contract records from one annotator."""
+    """Strict v2 transport wrapper for one R6-05 initial annotator submission."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     format_id: Literal["r6_05_initial_annotation_submission"]
-    format_version: Literal["1.0.0"]
+    format_version: Literal["2.0.0"]
     submission_id: str = Field(min_length=1)
     annotator_id: str = Field(min_length=1)
-    gold_contract_id: Literal[GOLD_CONTRACT_ID]
-    gold_contract_version: Literal[GOLD_CONTRACT_VERSION]
-    records: list[GoldRecord] = Field(min_length=1)
+    gold_contract_id: Literal[GOLD_CONTRACT_V2_ID]
+    gold_contract_version: Literal[GOLD_CONTRACT_V2_VERSION]
+    records: list[GoldRecordV2] = Field(min_length=1)
 
 
 class SubmissionValidationReport(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     valid: bool
+    artifact_version: str
     submission_sha256: str
     artifact_manifest_sha256: str
     protocol_sha256: str
     guideline_sha256: str
+    gold_contract_id: str
+    gold_contract_version: str
     submission_id: str | None = None
     annotator_id: str | None = None
     record_count: int
@@ -155,9 +158,10 @@ class R605HandoffResult(R605HandoffVerification):
 
 @dataclass(frozen=True)
 class R605ArtifactContext:
-    """Immutable identities and source strings loaded from verified artifact v3."""
+    """Immutable identities and source strings loaded from verified artifact v4."""
 
     artifact_root: Path
+    artifact_version: str
     dataset_id: str
     artifact_manifest_sha256: str
     protocol_id: str
@@ -165,6 +169,8 @@ class R605ArtifactContext:
     guideline_id: str
     guideline_version: str
     guideline_sha256: str
+    gold_contract_id: str
+    gold_contract_version: str
     ontology_id: str
     ontology_version: str
     ontology_sha256: str
@@ -222,11 +228,11 @@ def _json_bytes(payload: bytes, *, filename: str) -> Any:
 
 
 def load_r605_artifact_context(
-    artifact_root: Path = r6_05_pilot.R605_V3_OUTPUT_ROOT,
+    artifact_root: Path = r6_05_pilot.R605_V4_OUTPUT_ROOT,
     *,
     repository_root: Path,
 ) -> R605ArtifactContext:
-    """Verify and load the exact R6-05 v3 source/protocol/guideline identities."""
+    """Verify and load the exact R6-05 v4 source/policy identities."""
 
     try:
         verification = r6_05_pilot.verify_r605_artifacts(
@@ -234,41 +240,65 @@ def load_r605_artifact_context(
             repository_root=repository_root,
         )
     except (OSError, ValueError) as exc:
-        raise R605IntakeError(f"R6-05 v3 artifact verification failed: {exc}") from exc
-    if verification.get("valid") is not True or verification.get("artifact_version") != "v3":
-        raise R605IntakeError("annotation intake requires a valid immutable R6-05 v3 artifact")
+        raise R605IntakeError(f"R6-05 v4 artifact verification failed: {exc}") from exc
+    if verification.get("valid") is not True or verification.get("artifact_version") != "v4":
+        raise R605IntakeError("annotation intake requires a valid immutable R6-05 v4 artifact")
 
     manifest_path = artifact_root / "artifact_manifest.json"
     source_path = artifact_root / "source_documents.jsonl"
-    protocol_path = artifact_root / "protocol" / r6_05_pilot.R605_PROTOCOL_V2_PATH.name
+    protocol_path = artifact_root / "protocol" / r6_05_pilot.R605_PROTOCOL_V3_PATH.name
     guideline_path = artifact_root / "annotator_packet_01" / "annotation_guideline.md"
+    contract_path = artifact_root / "gold_contract" / r6_05_pilot.R605_GOLD_CONTRACT_V2_PATH.name
+    ontology_path = artifact_root / "ontology" / r6_05_pilot.R605_ONTOLOGY_PATH.name
     try:
         manifest_bytes = manifest_path.read_bytes()
         source_documents_bytes = source_path.read_bytes()
         protocol_bytes = protocol_path.read_bytes()
         guideline_bytes = guideline_path.read_bytes()
-        ontology_bytes = DEFAULT_R3_ONTOLOGY_PATH.read_bytes()
+        contract_bytes = contract_path.read_bytes()
+        ontology_bytes = ontology_path.read_bytes()
+        repository_ontology_bytes = DEFAULT_R3_ONTOLOGY_PATH.read_bytes()
     except OSError as exc:
         raise R605IntakeError(f"could not read verified R6-05 intake identities: {exc}") from exc
 
     manifest = _json_bytes(manifest_bytes, filename=manifest_path.name)
     protocol = yaml.safe_load(protocol_bytes)
+    contract = yaml.safe_load(contract_bytes)
     ontology = load_r3_ontology()
-    if not isinstance(manifest, dict) or not isinstance(protocol, dict):
-        raise R605IntakeError("artifact manifest or protocol has an invalid structure")
+    if not all(isinstance(item, dict) for item in (manifest, protocol, contract)):
+        raise R605IntakeError(
+            "artifact manifest, protocol, or Gold contract has an invalid structure"
+        )
+    contract_ref = protocol.get("gold_contract", {})
     if (
-        manifest.get("manifest_version") != "r6_05_pilot_annotation_package_manifest_v3"
-        or manifest.get("protocol_id") != r6_05_pilot.R605_V2_PROTOCOL_ID
+        manifest.get("manifest_version") != "r6_05_pilot_annotation_package_manifest_v4"
+        or manifest.get("protocol_id") != r6_05_pilot.R605_V3_PROTOCOL_ID
         or manifest.get("protocol_sha256") != _sha256(protocol_bytes)
         or verification.get("protocol_sha256") != _sha256(protocol_bytes)
-        or protocol.get("protocol_id") != r6_05_pilot.R605_V2_PROTOCOL_ID
+        or protocol.get("protocol_id") != r6_05_pilot.R605_V3_PROTOCOL_ID
         or protocol.get("ontology", {}).get("id") != r6_05_pilot.R605_ONTOLOGY_ID
         or protocol.get("ontology", {}).get("version") != r6_05_pilot.R605_ONTOLOGY_VERSION
-        or manifest.get("dataset_id") != r6_05_pilot.R605_DATASET_ID
+        or manifest.get("dataset_id") != r6_05_pilot.R605_V4_DATASET_ID
+        or manifest.get("guideline_id") != r6_05_pilot.R605_V2_GUIDELINE_ID
+        or manifest.get("guideline_version") != r6_05_pilot.R605_V2_GUIDELINE_VERSION
+        or manifest.get("guideline_sha256") != _sha256(guideline_bytes)
+        or manifest.get("gold_contract_id") != GOLD_CONTRACT_V2_ID
+        or manifest.get("gold_contract_version") != GOLD_CONTRACT_V2_VERSION
+        or manifest.get("gold_contract_sha256") != _sha256(contract_bytes)
+        or contract.get("contract_id") != GOLD_CONTRACT_V2_ID
+        or contract.get("contract_version") != GOLD_CONTRACT_V2_VERSION
+        or contract_ref.get("id") != GOLD_CONTRACT_V2_ID
+        or contract_ref.get("version") != GOLD_CONTRACT_V2_VERSION
+        or manifest.get("ontology_id") != r6_05_pilot.R605_ONTOLOGY_ID
+        or manifest.get("ontology_version") != r6_05_pilot.R605_ONTOLOGY_VERSION
+        or manifest.get("ontology_sha256") != _sha256(ontology_bytes)
+        or ontology_bytes != repository_ontology_bytes
         or ontology.ontology_id != r6_05_pilot.R605_ONTOLOGY_ID
         or ontology.version != r6_05_pilot.R605_ONTOLOGY_VERSION
     ):
-        raise R605IntakeError("v3 artifact, protocol, and R3 ontology identities do not agree")
+        raise R605IntakeError(
+            "v4 artifact, protocol, Gold contract, or R3 ontology identities do not agree"
+        )
 
     source_records = _jsonl_records(source_documents_bytes, filename=source_path.name)
     sources: list[R605SourceIdentity] = []
@@ -277,25 +307,28 @@ def load_r605_artifact_context(
             source = R605SourceIdentity.model_validate(record)
         except ValidationError as exc:
             raise R605IntakeError(
-                "v3 source document record does not match its strict schema"
+                "v4 source document record does not match its strict schema"
             ) from exc
         if _sha256(source.source_text.encode("utf-8")) != source.source_sha256:
-            raise R605IntakeError(f"v3 source checksum mismatch: {source.document_id}")
+            raise R605IntakeError(f"v4 source checksum mismatch: {source.document_id}")
         sources.append(source)
     if len(sources) != r6_05_pilot.R605_SOURCE_COUNT:
-        raise R605IntakeError("v3 artifact must contain exactly 104 source documents")
+        raise R605IntakeError("v4 artifact must contain exactly 104 source documents")
     if len({source.document_id for source in sources}) != len(sources):
-        raise R605IntakeError("v3 artifact contains duplicate source document IDs")
+        raise R605IntakeError("v4 artifact contains duplicate source document IDs")
 
     return R605ArtifactContext(
         artifact_root=artifact_root,
+        artifact_version="v4",
         dataset_id=manifest["dataset_id"],
         artifact_manifest_sha256=_sha256(manifest_bytes),
         protocol_id=protocol["protocol_id"],
         protocol_sha256=_sha256(protocol_bytes),
-        guideline_id=r6_05_pilot.R605_GUIDELINE_ID,
-        guideline_version=r6_05_pilot.R605_GUIDELINE_VERSION,
+        guideline_id=manifest["guideline_id"],
+        guideline_version=manifest["guideline_version"],
         guideline_sha256=_sha256(guideline_bytes),
+        gold_contract_id=GOLD_CONTRACT_V2_ID,
+        gold_contract_version=GOLD_CONTRACT_V2_VERSION,
         ontology_id=ontology.ontology_id,
         ontology_version=ontology.version,
         ontology_sha256=_sha256(ontology_bytes),
@@ -450,10 +483,13 @@ def validate_submission_bytes(
     except R605IntakeError as exc:
         return SubmissionValidationReport(
             valid=False,
+            artifact_version=context.artifact_version,
             submission_sha256=raw_sha256,
             artifact_manifest_sha256=context.artifact_manifest_sha256,
             protocol_sha256=context.protocol_sha256,
             guideline_sha256=context.guideline_sha256,
+            gold_contract_id=context.gold_contract_id,
+            gold_contract_version=context.gold_contract_version,
             record_count=0,
             errors=[
                 IntakeDiagnostic(
@@ -466,10 +502,13 @@ def validate_submission_bytes(
     if not isinstance(payload, dict):
         return SubmissionValidationReport(
             valid=False,
+            artifact_version=context.artifact_version,
             submission_sha256=raw_sha256,
             artifact_manifest_sha256=context.artifact_manifest_sha256,
             protocol_sha256=context.protocol_sha256,
             guideline_sha256=context.guideline_sha256,
+            gold_contract_id=context.gold_contract_id,
+            gold_contract_version=context.gold_contract_version,
             record_count=0,
             errors=[
                 IntakeDiagnostic(
@@ -498,10 +537,13 @@ def validate_submission_bytes(
         )
         return SubmissionValidationReport(
             valid=False,
+            artifact_version=context.artifact_version,
             submission_sha256=raw_sha256,
             artifact_manifest_sha256=context.artifact_manifest_sha256,
             protocol_sha256=context.protocol_sha256,
             guideline_sha256=context.guideline_sha256,
+            gold_contract_id=context.gold_contract_id,
+            gold_contract_version=context.gold_contract_version,
             record_count=(
                 len(payload.get("records", [])) if isinstance(payload.get("records"), list) else 0
             ),
@@ -539,8 +581,8 @@ def validate_submission_bytes(
     if unknown_ids:
         errors.append(
             IntakeDiagnostic(
-                code="DOCUMENT_ID_NOT_IN_ARTIFACT_V3",
-                message="submission contains document IDs not present in artifact v3.",
+                code="DOCUMENT_ID_NOT_IN_ARTIFACT_V4",
+                message="submission contains document IDs not present in artifact v4.",
                 location="records",
                 details={"document_ids": unknown_ids},
             )
@@ -549,7 +591,7 @@ def validate_submission_bytes(
         errors.append(
             IntakeDiagnostic(
                 code="MISSING_DOCUMENT_ID",
-                message="submission must contain every artifact v3 source document exactly once.",
+                message="submission must contain every artifact v4 source document exactly once.",
                 location="records",
                 details={"document_ids": missing_ids},
             )
@@ -582,7 +624,7 @@ def validate_submission_bytes(
                 errors.append(
                     IntakeDiagnostic(
                         code="SOURCE_CHECKSUM_MISMATCH",
-                        message="source_sha256 must match the corresponding artifact v3 record.",
+                        message="source_sha256 must match the corresponding artifact v4 record.",
                         location=f"{location}.source_document.source_sha256",
                         document_id=document_id,
                     )
@@ -591,7 +633,7 @@ def validate_submission_bytes(
                 errors.append(
                     IntakeDiagnostic(
                         code="SOURCE_TEXT_MISMATCH",
-                        message="source text must match artifact v3 exactly, including Unicode.",
+                        message="source text must match artifact v4 exactly, including Unicode.",
                         location=f"{location}.source_document.source_text",
                         document_id=document_id,
                     )
@@ -635,6 +677,20 @@ def validate_submission_bytes(
                     document_id=document_id,
                 )
             )
+        for entity_index, entity in enumerate(record.entities):
+            if entity.concept_mapping is None or entity.concept_mapping.status != "not_assessed":
+                errors.append(
+                    IntakeDiagnostic(
+                        code="R605_CONCEPT_MAPPING_MUST_BE_NOT_ASSESSED",
+                        message=(
+                            "initial R6-05 submissions must defer concept mapping with the "
+                            "Gold v2 not_assessed status."
+                        ),
+                        location=f"{location}.entities[{entity_index}].concept_mapping",
+                        document_id=document_id,
+                        annotation_id=entity.annotation_id,
+                    )
+                )
         errors.extend(
             _provenance_diagnostic(
                 record.gold_provenance,
@@ -763,10 +819,13 @@ def validate_submission_bytes(
 
     return SubmissionValidationReport(
         valid=not errors,
+        artifact_version=context.artifact_version,
         submission_sha256=raw_sha256,
         artifact_manifest_sha256=context.artifact_manifest_sha256,
         protocol_sha256=context.protocol_sha256,
         guideline_sha256=context.guideline_sha256,
+        gold_contract_id=context.gold_contract_id,
+        gold_contract_version=context.gold_contract_version,
         submission_id=submission.submission_id,
         annotator_id=submission.annotator_id,
         record_count=len(submission.records),
@@ -795,7 +854,7 @@ def _ensure_safe_handoff_location(
     if resolved_root == resolved_repository or resolved_repository in resolved_root.parents:
         raise R605IntakeError("handoff output must be outside the repository")
     if resolved_root == resolved_artifact or resolved_artifact in resolved_root.parents:
-        raise R605IntakeError("handoff output must be outside the immutable artifact v3 root")
+        raise R605IntakeError("handoff output must be outside the immutable artifact v4 root")
 
 
 def _ensure_safe_handoff_root(
@@ -878,6 +937,7 @@ def _adjudication_metadata(
     return {
         "status_version": R605_HANDOFF_STATUS_VERSION,
         "workflow_state": "PENDING_SEPARATE_HUMAN_ADJUDICATION",
+        "artifact_version": context.artifact_version,
         "artifact_dataset_id": context.dataset_id,
         "artifact_manifest_sha256": context.artifact_manifest_sha256,
         "protocol_id": context.protocol_id,
@@ -885,6 +945,8 @@ def _adjudication_metadata(
         "guideline_id": context.guideline_id,
         "guideline_version": context.guideline_version,
         "guideline_sha256": context.guideline_sha256,
+        "gold_contract_id": context.gold_contract_id,
+        "gold_contract_version": context.gold_contract_version,
         "ontology_id": context.ontology_id,
         "ontology_version": context.ontology_version,
         "ontology_sha256": context.ontology_sha256,
@@ -913,6 +975,8 @@ def _adjudication_metadata(
                 "artifact_manifest_sha256": report.artifact_manifest_sha256,
                 "protocol_sha256": report.protocol_sha256,
                 "guideline_sha256": report.guideline_sha256,
+                "gold_contract_id": report.gold_contract_id,
+                "gold_contract_version": report.gold_contract_version,
                 "validation_warning_codes": sorted({warning.code for warning in report.warnings}),
                 "source_type": "human_self_declared",
             }
@@ -1162,7 +1226,7 @@ def verify_adjudication_handoff(
 
     source_bytes = (handoff_root / "source/source_documents.jsonl").read_bytes()
     if source_bytes != context.source_documents_bytes:
-        raise R605IntakeError("handoff source copy differs from immutable artifact v3")
+        raise R605IntakeError("handoff source copy differs from immutable artifact v4")
     raw_a = (handoff_root / "submissions/annotator_01.json").read_bytes()
     raw_b = (handoff_root / "submissions/annotator_02.json").read_bytes()
     reports = (

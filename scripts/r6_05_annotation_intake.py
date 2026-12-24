@@ -21,7 +21,7 @@ from medtext2kg.datasets.r6_05_annotation_intake import (  # noqa: E402
     validate_submission_bytes,
     verify_adjudication_handoff,
 )
-from medtext2kg.datasets.r6_05_pilot import R605_V3_OUTPUT_ROOT  # noqa: E402
+from medtext2kg.datasets.r6_05_pilot import R605_V4_OUTPUT_ROOT  # noqa: E402
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,7 +32,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     validate = commands.add_parser("validate", help="validate one initial submission")
     validate.add_argument("--submission", type=Path, required=True)
-    validate.add_argument("--artifact-root", type=Path, default=R605_V3_OUTPUT_ROOT)
+    validate.add_argument("--artifact-root", type=Path, default=R605_V4_OUTPUT_ROOT)
 
     prepare = commands.add_parser(
         "prepare-handoff",
@@ -40,16 +40,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     prepare.add_argument("--submission-a", type=Path, required=True)
     prepare.add_argument("--submission-b", type=Path, required=True)
-    prepare.add_argument("--artifact-root", type=Path, default=R605_V3_OUTPUT_ROOT)
+    prepare.add_argument("--artifact-root", type=Path, default=R605_V4_OUTPUT_ROOT)
     prepare.add_argument("--output-root", type=Path, default=R605_DEFAULT_HANDOFF_ROOT)
 
     verify = commands.add_parser("verify-handoff", help="verify an existing handoff package")
     verify.add_argument("--handoff-root", type=Path, required=True)
-    verify.add_argument("--artifact-root", type=Path, default=R605_V3_OUTPUT_ROOT)
+    verify.add_argument("--artifact-root", type=Path, default=R605_V4_OUTPUT_ROOT)
 
     status = commands.add_parser("status", help="show current intake counts")
     status.add_argument("--handoff-root", type=Path, default=R605_DEFAULT_HANDOFF_ROOT)
-    status.add_argument("--artifact-root", type=Path, default=R605_V3_OUTPUT_ROOT)
+    status.add_argument("--artifact-root", type=Path, default=R605_V4_OUTPUT_ROOT)
 
     commands.add_parser("schema", help="print the strict initial submission JSON schema")
     return parser.parse_args(argv)

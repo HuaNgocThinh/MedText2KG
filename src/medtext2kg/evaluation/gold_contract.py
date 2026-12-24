@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 GOLD_CONTRACT_ID = "r5_05_gold_validation_contract_v1"
 GOLD_CONTRACT_VERSION = "1.0.0"
+GOLD_CONTRACT_V2_ID = "r5_05_gold_validation_contract_v2"
+GOLD_CONTRACT_V2_VERSION = "2.0.0"
 
 DatasetSplit = Literal["train", "validation", "test"]
 Eligibility = Literal[
@@ -249,6 +251,47 @@ class GoldDataset(GoldModel):
     span_overlap_policy: SpanOverlapPolicy = "reject"
     gold_provenance: AnnotationProvenance | None = None
     records: list[GoldRecord] = Field(min_length=1)
+
+
+ConceptMappingStatusV2 = Literal[
+    "mapped",
+    "no_mapping",
+    "unavailable",
+    "uncertain",
+    "disputed",
+    "adjudicated",
+    "not_assessed",
+]
+
+
+class ConceptMappingV2(GoldModel):
+    """Gold v2 concept mapping, including R6-05's explicit deferred state."""
+
+    status: ConceptMappingStatusV2
+    concept_id: str | None = Field(default=None, min_length=1)
+    ontology_id: str | None = Field(default=None, min_length=1)
+    ontology_version: str | None = Field(default=None, min_length=1)
+    provenance: AnnotationProvenance | None = None
+
+
+class GoldEntityV2(GoldEntity):
+    """Gold v2 entity with the v2-only concept mapping status set."""
+
+    concept_mapping: ConceptMappingV2 | None = None
+
+
+class GoldRecordV2(GoldRecord):
+    """Gold v2 record; all other v1 record fields retain their contract."""
+
+    entities: list[GoldEntityV2] = Field(default_factory=list)
+
+
+class GoldDatasetV2(GoldDataset):
+    """Versioned Gold v2 envelope without widening the v1 Pydantic models."""
+
+    contract_id: Literal[GOLD_CONTRACT_V2_ID]
+    contract_version: Literal[GOLD_CONTRACT_V2_VERSION]
+    records: list[GoldRecordV2] = Field(min_length=1)
 
 
 # Friendly aliases for callers that prefer annotation-oriented names.

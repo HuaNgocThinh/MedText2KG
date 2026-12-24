@@ -18,7 +18,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from medtext2kg.evaluation.gold_contract import GoldDataset, GoldRecord
+from medtext2kg.evaluation.gold_contract import (
+    GOLD_CONTRACT_ID,
+    GOLD_CONTRACT_VERSION,
+    GoldDataset,
+    GoldRecord,
+)
 from medtext2kg.evaluation.gold_validator import validate_gold_dataset
 from medtext2kg.evaluation.scoring import (
     MetricCounts,
@@ -386,6 +391,14 @@ def score_scientific_dataset(
     scope: ScientificEvaluationScope,
 ) -> ScientificEvaluationReport:
     """Score a predeclared scope with conditional and end-to-end extraction metrics."""
+    if (
+        gold_dataset.contract_id != GOLD_CONTRACT_ID
+        or gold_dataset.contract_version != GOLD_CONTRACT_VERSION
+    ):
+        raise ScoringError(
+            "R5 scientific scoring requires Gold contract v1; contract v2 concept mapping "
+            "is deferred and is not scored by this evaluator."
+        )
     if gold_dataset.eligibility not in {"ELIGIBLE_VALIDATION", "ELIGIBLE_DEVELOPMENT_ONLY"}:
         raise ScoringError(
             f"scientific scoring requires eligible Gold, got {gold_dataset.eligibility}"
