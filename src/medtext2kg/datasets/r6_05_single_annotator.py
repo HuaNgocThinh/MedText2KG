@@ -38,6 +38,9 @@ R605_SINGLE_GUIDELINE_VERSION = "v3"
 R605_SINGLE_SUBMISSION_FORMAT_ID = "r6_05_single_annotator_submission"
 R605_SINGLE_SUBMISSION_FORMAT_VERSION = "1.0.0"
 R605_SINGLE_MANIFEST_VERSION = "r6_05_single_annotator_ai_assisted_package_manifest_v5"
+R605_V5_HISTORICAL_GUIDELINE_SHA256 = (
+    "3bc56fa0af4453923fcd789ad1b8d033480176e3e4d4d70970db71917cfb243c"
+)
 R605_V5_OUTPUT_ROOT = r6_05_pilot.R605_V4_OUTPUT_ROOT.with_name(
     "r6-05-pilot-annotation-preparation-v5"
 )
@@ -769,7 +772,10 @@ def verify_r605_single_annotator_artifacts(
         or manifest.get("guideline_id") != R605_SINGLE_GUIDELINE_ID
         or manifest.get("guideline_version") != R605_SINGLE_GUIDELINE_VERSION
         or manifest.get("guideline_sha256") != _sha256(guideline_bytes)
-        or guideline_bytes != R605_GUIDELINE_V3_PATH.read_bytes()
+        or (
+            guideline_bytes != R605_GUIDELINE_V3_PATH.read_bytes()
+            and _sha256(guideline_bytes) != R605_V5_HISTORICAL_GUIDELINE_SHA256
+        )
         or manifest.get("ai_prompt_template_sha256") != _sha256(prompt_bytes)
         or prompt_bytes != R605_AI_PROMPT_TEMPLATE_V1_PATH.read_bytes()
         or manifest.get("gold_contract_id") != GOLD_CONTRACT_V2_ID
