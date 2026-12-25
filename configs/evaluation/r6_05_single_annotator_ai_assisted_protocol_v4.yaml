@@ -1,0 +1,137 @@
+protocol_id: r6_05_single_annotator_ai_assisted_protocol_v4
+protocol_version: 4.0.0
+status: APPROVED_FOR_PREPARATION_BLOCKED_FOR_ANNOTATION_AND_EXECUTION
+supersedes_for_new_workflow: r6_05_pilot_protocol_v3
+historical_protocol_v3_unchanged: true
+
+ontology:
+  id: r3_ontology_v1
+  version: 3.0.0
+  entity_types: [Patient, Disease, Drug, Symptom, Test]
+  relation_types:
+    - HAS_DISEASE
+    - HAS_SYMPTOM
+    - TAKES
+    - TREATS
+    - UNDERWENT_TEST
+    - INDICATES
+
+scope:
+  population: fresh_synthetic_only
+  parent_source_artifact_version: v4
+  planned_source_units: 104
+  source_unit: source_document
+  source_family_grouping_required: true
+  scenario_family_count: 52
+  source_documents_per_scenario_family: 2
+  authoring_template_count: 52
+  source_documents_per_authoring_template: 2
+  authoring_template_lineage_is_internal_only: true
+  claims: descriptive_only
+  clinical_population_generalization: prohibited
+  causal_training_or_retrieval_claims: false
+
+conditions: [B0, B1, C0, C1]
+annotator_blinding:
+  permitted_inputs:
+    - exact synthetic source document and document checksum
+    - R3 ontology v3.0.0
+    - this protocol and the bound annotation guideline
+    - the bound AI proposal prompt template
+  prohibited_inputs:
+    - Teacher or Student predictions
+    - candidate references or candidate graphs
+    - retrieved context
+    - condition labels
+    - other model-generated evaluation outputs
+
+gold_contract:
+  id: r5_05_gold_validation_contract_v2
+  version: 2.0.0
+  concept_mapping_status: not_assessed
+  concept_mapping_definition: >-
+    Concept mapping is not performed within this pilot. This status does not assert
+    that no matching concept exists.
+  concept_mapping_accuracy_claim: false
+  contract_v1_unchanged: true
+  r5_scoring_and_authorization_unchanged: true
+
+sample_size_planning:
+  approved_sensitivity_scenario: d_0_30
+  effect_size_is_observed_project_result: false
+  alpha_two_sided: 0.05
+  power: 0.80
+  planning_cluster_size: 2
+  planning_icc: 0.05
+  planned_attrition: 0.10
+  unclustered_pairs: 88
+  cluster_adjusted_pairs: 93
+  target_source_units_to_collect: 104
+  calculator: scripts/r6_04_sample_size.py
+  note: >-
+    These are the previously approved R6-04 planning assumptions. The workflow
+    change does not recalculate or reinterpret them as observed results.
+
+annotation_workflow:
+  design: single_annotator_ai_assisted_human_reviewed_reference
+  human_annotators_per_document: 1
+  human_decision_owner: true
+  human_signoff_required_for:
+    - each source document
+    - each entity
+    - each relation
+    - each evidence item
+  ai_role: proposal_only
+  ai_output_auto_acceptance: prohibited
+  ai_is_second_annotator: false
+  ai_is_adjudicator: false
+  ai_is_human_reviewer: false
+  independent_double_annotation: not_performed
+  adjudication: not_performed
+  inter_annotator_agreement: not_estimable
+  expert_validation: not_established
+  ai_provenance:
+    capture_tool_model_and_version: true
+    unknown_value_when_not_known: unknown
+    prompt_template_sha256_required_when_used: true
+    per_proposal_human_decision_required: [accept, edit, reject]
+  human_provenance:
+    capture_annotator_id_and_timestamp: true
+    capture_guideline_version: true
+    signed_document_must_bind_source_sha256: true
+  annotations_must_not_be_copied_from_teacher_or_student_predictions: true
+  initial_annotation_must_not_claim_adjudication: true
+  initial_annotation_must_not_claim_gold_eligibility: true
+  eligible_gold: false
+
+annotation:
+  concept_mapping:
+    initial_status: not_assessed
+    concept_id_required: false
+    external_concept_lookup: prohibited
+    metric: not_applicable_to_r6_05
+  ambiguity_policy: record_uncertainty_without_guessing
+  evidence_policy: exact_unicode_source_substring_and_offsets
+  relation_direction: ontology_defined_source_to_target_only
+
+reporting:
+  reference_description: single_annotator_ai_assisted_human_reviewed_reference
+  synthetic_only: true
+  descriptive_only: true
+  population_clinical_claims: prohibited
+  independent_double_annotation_claim: prohibited
+  adjudication_claim: prohibited
+  inter_annotator_agreement_claim: prohibited
+  expert_validation_claim: prohibited
+  gold_eligibility_claim: prohibited
+  ai_quality_or_accuracy_claim: prohibited
+
+execution:
+  model_runtime_for_artifact_preparation: NOT_EXECUTED
+  clinical_text_inference: not_authorized_by_this_protocol
+  training: prohibited
+  calibration: prohibited
+  ablation: prohibited
+  evaluator_replay: prohibited
+  r7_final_test: SEALED
+  r7_access: prohibited
