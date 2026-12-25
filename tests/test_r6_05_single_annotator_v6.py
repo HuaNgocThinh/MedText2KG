@@ -577,43 +577,59 @@ def test_v6_prepare_refuses_to_overwrite_existing_artifact(v6_context):
     assert (v6_root / "artifact_manifest.json").read_bytes() == before
 
 
-def test_cli_builds_external_provenance_from_exact_files_and_rejects_artifact_paths(
+def _cli_build_ai_args(
+    *, artifact_root: Path, request: Path, response: Path, decisions: Path, output: Path
+) -> list[str]:
+    return [
+        "build-ai-provenance",
+        "--artifact-root",
+        str(artifact_root),
+        "--request",
+        str(request),
+        "--response",
+        str(response),
+        "--decisions",
+        str(decisions),
+        "--output",
+        str(output),
+        "--tool",
+        "unknown",
+        "--model",
+        "unknown",
+        "--version",
+        "unknown",
+        "--generated-at",
+        "2026-12-24T09:59:00+07:00",
+        "--prompt-template-sha256",
+        "0" * 64,
+    ]
+
+
+def test_cli_build_ai_provenance_accepts_custom_root_external_paths_and_refuses_overwrite(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
-    request_path = tmp_path / "request.txt"
-    response_path = tmp_path / "response.json"
-    decisions_path = tmp_path / "decisions.json"
-    output_path = tmp_path / "provenance.json"
+    artifact_root = tmp_path / "custom-artifact-root"
+    artifact_root.mkdir()
+    external_root = tmp_path / "external-payloads"
+    external_root.mkdir()
+    request_path = external_root / "request.txt"
+    response_path = external_root / "response.json"
+    decisions_path = external_root / "decisions.json"
+    output_path = external_root / "provenance.json"
     request_bytes = b"exact prompt bytes\n"
     response_bytes = b'{"proposals":[]}\n'
     request_path.write_bytes(request_bytes)
     response_path.write_bytes(response_bytes)
     decisions_path.write_text('{"decisions":[]}', encoding="utf-8")
-
-    exit_code = CLI.main(
-        [
-            "build-ai-provenance",
-            "--request",
-            str(request_path),
-            "--response",
-            str(response_path),
-            "--decisions",
-            str(decisions_path),
-            "--output",
-            str(output_path),
-            "--tool",
-            "unknown",
-            "--model",
-            "unknown",
-            "--version",
-            "unknown",
-            "--generated-at",
-            "2026-12-24T09:59:00+07:00",
-            "--prompt-template-sha256",
-            "0" * 64,
-        ]
+    args = _cli_build_ai_args(
+        artifact_root=artifact_root,
+        request=request_path,
+        response=response_path,
+        decisions=decisions_path,
+        output=output_path,
     )
-    assert exit_code == 0
+
+    assert CLI.main(args) == 0
     result = json.loads(output_path.read_bytes())
     assert base64.b64decode(result["request_bytes_b64"]) == request_bytes
     assert base64.b64decode(result["response_bytes_b64"]) == response_bytes
@@ -621,11 +637,131 @@ def test_cli_builds_external_provenance_from_exact_files_and_rejects_artifact_pa
     assert result["response_sha256"] == hashlib.sha256(response_bytes).hexdigest()
     assert "request_sha256" in capsys.readouterr().out
 
-    artifact_root = tmp_path / "artifact"
+    before = output_path.read_bytes()
+    assert CLI.main(args) == 1
+    assert output_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("blocked_option", ["--request", "--response", "--decisions", "--output"])
+def test_cli_build_ai_provenance_rejects_every_path_inside_custom_artifact_root(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    blocked_option: str,
+):
+    artifact_root = tmp_path / "custom-artifact-root"
     artifact_root.mkdir()
-    with pytest.raises(v6.R605SingleAnnotatorV6Error, match="immutable artifacts"):
-        CLI._external_file(  # noqa: SLF001
-            artifact_root / "submission.json",
-            must_exist=False,
-            artifact_root=artifact_root,
+    external_root = tmp_path / "external-payloads"
+    external_root.mkdir()
+    valid_request = external_root / "request.txt"
+    valid_response = external_root / "response.json"
+    valid_decisions = external_root / "decisions.json"
+    valid_output = external_root / "provenance.json"
+    valid_request.write_bytes(b"prompt")
+    valid_response.write_bytes(b'{"proposals":[]}')
+    valid_decisions.write_text('{"decisions":[]}', encoding="utf-8")
+    blocked_path = artifact_root / f"blocked-{blocked_option[2:]}.json"
+    if blocked_option != "--output":
+        blocked_path.write_bytes(
+            b"prompt"
+            if blocked_option == "--request"
+            else b'{"proposals":[]}'
+            if blocked_option == "--response"
+            else b'{"decisions":[]}'
         )
+    paths = {
+        "--request": valid_request,
+        "--response": valid_response,
+        "--decisions": valid_decisions,
+        "--output": valid_output,
+    }
+    paths[blocked_option] = blocked_path
+
+    assert (
+        CLI.main(
+            _cli_build_ai_args(
+                artifact_root=artifact_root,
+                request=paths["--request"],
+                response=paths["--response"],
+                decisions=paths["--decisions"],
+                output=paths["--output"],
+            )
+        )
+        == 1
+    )
+    assert "immutable artifacts" in capsys.readouterr().err
+    assert not valid_output.exists()
+
+
+def test_cli_build_ai_provenance_still_rejects_default_artifact_root_paths(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    external_root = tmp_path / "external-payloads"
+    external_root.mkdir()
+    valid_response = external_root / "response.json"
+    valid_decisions = external_root / "decisions.json"
+    valid_output = external_root / "provenance.json"
+    valid_response.write_bytes(b'{"proposals":[]}')
+    valid_decisions.write_text('{"decisions":[]}', encoding="utf-8")
+    default_root = v6.R605_V6_OUTPUT_ROOT
+    blocked_request = default_root / "not-a-real-request.json"
+    args = _cli_build_ai_args(
+        artifact_root=default_root,
+        request=blocked_request,
+        response=valid_response,
+        decisions=valid_decisions,
+        output=valid_output,
+    )
+    args.remove("--artifact-root")
+    args.remove(str(default_root))
+
+    assert CLI.main(args) == 1
+    assert "immutable artifacts" in capsys.readouterr().err
+    assert not valid_output.exists()
+
+
+@pytest.mark.parametrize("bad_path_kind", ["relative", "repository", "symlink"])
+def test_cli_build_ai_provenance_keeps_external_path_safety_checks(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    bad_path_kind: str,
+):
+    artifact_root = tmp_path / "custom-artifact-root"
+    artifact_root.mkdir()
+    external_root = tmp_path / "external-payloads"
+    external_root.mkdir()
+    valid_request = external_root / "request.txt"
+    valid_response = external_root / "response.json"
+    valid_decisions = external_root / "decisions.json"
+    valid_output = external_root / "provenance.json"
+    valid_request.write_bytes(b"prompt")
+    valid_response.write_bytes(b'{"proposals":[]}')
+    valid_decisions.write_text('{"decisions":[]}', encoding="utf-8")
+
+    if bad_path_kind == "relative":
+        blocked_request = Path("README.md")
+    elif bad_path_kind == "repository":
+        blocked_request = REPOSITORY_ROOT / "README.md"
+    else:
+        blocked_request = external_root / "request-symlink.txt"
+        blocked_request.symlink_to(valid_request)
+
+    assert (
+        CLI.main(
+            _cli_build_ai_args(
+                artifact_root=artifact_root,
+                request=blocked_request,
+                response=valid_response,
+                decisions=valid_decisions,
+                output=valid_output,
+            )
+        )
+        == 1
+    )
+    error = capsys.readouterr().err
+    if bad_path_kind == "relative":
+        assert "absolute" in error
+    elif bad_path_kind == "repository":
+        assert "outside Git" in error
+    else:
+        assert "symlink" in error
+    assert not valid_output.exists()

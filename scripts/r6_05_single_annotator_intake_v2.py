@@ -102,6 +102,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     bundle = commands.add_parser(
         "build-ai-provenance", help="compute checksums and bundle external raw AI bytes"
     )
+    bundle.add_argument("--artifact-root", type=Path, default=v6.R605_V6_OUTPUT_ROOT)
     bundle.add_argument("--request", type=Path, required=True)
     bundle.add_argument("--response", type=Path, required=True)
     bundle.add_argument("--decisions", type=Path, required=True)
@@ -195,10 +196,26 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         else:
-            request_path = _external_file(args.request, must_exist=True)
-            response_path = _external_file(args.response, must_exist=True)
-            decisions_path = _external_file(args.decisions, must_exist=True)
-            output_path = _external_file(args.output, must_exist=False)
+            request_path = _external_file(
+                args.request,
+                must_exist=True,
+                artifact_root=args.artifact_root,
+            )
+            response_path = _external_file(
+                args.response,
+                must_exist=True,
+                artifact_root=args.artifact_root,
+            )
+            decisions_path = _external_file(
+                args.decisions,
+                must_exist=True,
+                artifact_root=args.artifact_root,
+            )
+            output_path = _external_file(
+                args.output,
+                must_exist=False,
+                artifact_root=args.artifact_root,
+            )
             decisions_payload = json.loads(
                 decisions_path.read_text(encoding="utf-8"),
                 object_pairs_hook=v6._unique_json_object,  # noqa: SLF001
