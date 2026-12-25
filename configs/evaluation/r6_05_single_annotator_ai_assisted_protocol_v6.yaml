@@ -1,0 +1,165 @@
+protocol_id: r6_05_single_annotator_ai_assisted_protocol_v6
+protocol_version: 6.0.0
+status: APPROVED_FOR_SYNTHETIC_ANNOTATION_PILOT_MODEL_RESEARCH_AND_R7_BLOCKED
+supersedes_for_new_workflow: r6_05_single_annotator_ai_assisted_protocol_v5
+historical_protocol_v5_unchanged: true
+
+ontology:
+  id: r3_ontology_v1
+  version: 3.0.0
+  entity_types: [Patient, Disease, Drug, Symptom, Test]
+  relation_types:
+    - HAS_DISEASE
+    - HAS_SYMPTOM
+    - TAKES
+    - TREATS
+    - UNDERWENT_TEST
+    - INDICATES
+
+scope:
+  population: existing_synthetic_only
+  parent_source_artifact_version: v6
+  planned_source_units: 104
+  source_unit: source_document
+  source_family_grouping_required: true
+  scenario_family_count: 52
+  source_documents_per_scenario_family: 2
+  authoring_template_count: 52
+  source_documents_per_authoring_template: 2
+  authoring_template_lineage_is_internal_only: true
+  claims: descriptive_only
+  clinical_population_generalization: prohibited
+  causal_training_or_retrieval_claims: false
+  source_additions: prohibited
+  source_text_changes: prohibited
+
+conditions: [B0, B1, C0, C1]
+ai_request:
+  exact_inputs:
+    - exact source document text
+    - R3 ontology v3.0.0
+    - this workflow's guideline v5
+    - the bound prompt template v2
+  do_not_include:
+    - Teacher or Student predictions
+    - candidate references or candidate graphs
+    - retrieved context
+    - condition labels
+    - evaluation outputs or evaluator results
+  renderer: r6_05_ai_assistance_prompt_template_v2
+  provider_calls_during_artifact_preparation: prohibited
+  provider_transport_headers_or_credentials_in_submission: prohibited
+
+gold_contract:
+  id: r5_05_gold_validation_contract_v2
+  version: 2.0.0
+  concept_mapping_status: not_assessed
+  concept_mapping_definition: >-
+    Concept mapping is not performed within this pilot. This status does not assert
+    that no matching concept exists.
+  concept_mapping_accuracy_claim: false
+  contract_v1_unchanged: true
+  r5_scoring_and_authorization_unchanged: true
+
+sample_size_planning:
+  approved_sensitivity_scenario: d_0_30
+  effect_size_is_observed_project_result: false
+  alpha_two_sided: 0.05
+  power: 0.80
+  planning_cluster_size: 2
+  planning_icc: 0.05
+  planned_attrition: 0.10
+  unclustered_pairs: 88
+  cluster_adjusted_pairs: 93
+  target_source_units_to_collect: 104
+  calculator: scripts/r6_04_sample_size.py
+  note: >-
+    These are the previously approved R6-04 planning assumptions. The v6 protocol
+    opens annotation of the existing synthetic source population and does not
+    recalculate sample size or treat planning assumptions as observed results.
+
+annotation_workflow:
+  design: single_annotator_ai_assisted_human_reviewed_reference
+  human_annotators_per_document: 1
+  human_decision_owner: true
+  annotator:
+    stable_id: HuaNgocThinh
+    id_status: self_declared
+  human_attestation:
+    required: true
+    fields: [self_attested, attested_at, attestation_type]
+    attestation_type: self_declared
+    cryptographic_identity_authentication: not_provided
+    digital_signature: not_provided
+  ai_role: proposal_only
+  ai_proposal_assistance: permitted_for_existing_synthetic_sources
+  human_may_accept_edit_or_reject_each_proposal: true
+  ai_output_auto_acceptance: prohibited
+  ai_is_second_annotator: false
+  ai_is_adjudicator: false
+  ai_is_human_reviewer: false
+  independent_double_annotation: not_performed
+  adjudication: not_performed
+  inter_annotator_agreement: not_estimable
+  expert_validation: not_established
+  ai_provenance:
+    raw_request_bytes_required: true
+    raw_response_bytes_required: true
+    request_and_response_encoding: base64_of_exact_utf8_bytes
+    request_and_response_sha256: computed_by_intake_code_from_decoded_saved_bytes
+    tool_model_version_unknown_value: unknown
+    proposal_payload_required: true
+    proposal_payload_checksum: computed_by_intake_code
+    proposal_checksum_canonicalization:
+      algorithm: python_json_dumps_r6_05b_canonical_json_v1
+      ensure_ascii: false
+      sort_keys: true
+      separators: [",", ":"]
+      allow_nan: false
+      encoding: UTF-8
+      trailing_newline: false
+    response_must_match_recorded_proposal_ids_kinds_and_payloads: true
+    human_decision_required_for_every_proposal: [accept, edit, reject]
+    accept_requires_final_annotation_payload_match: true
+    edit_requires_distinct_final_annotation_payload: true
+    reject_requires_no_final_annotation_reference: true
+  annotations_must_not_be_copied_from_teacher_or_student_predictions: true
+  initial_annotation_must_not_claim_adjudication: true
+  initial_annotation_must_not_claim_gold_eligibility: true
+  eligible_gold: false
+
+annotation:
+  concept_mapping:
+    initial_status: not_assessed
+    concept_id_required: false
+    external_concept_lookup: prohibited
+    metric: not_applicable_to_r6_05
+  ambiguity_policy: record_uncertainty_without_guessing
+  evidence_policy: exact_unicode_source_substring_and_offsets
+  relation_direction: ontology_defined_source_to_target_only
+
+reporting:
+  reference_description: single_annotator_ai_assisted_human_reviewed_reference
+  synthetic_only: true
+  descriptive_only: true
+  population_clinical_claims: prohibited
+  independent_double_annotation_claim: prohibited
+  adjudication_claim: prohibited
+  inter_annotator_agreement_claim: prohibited
+  expert_validation_claim: prohibited
+  gold_eligibility_claim: prohibited
+  ai_quality_or_accuracy_claim: prohibited
+
+execution:
+  synthetic_human_annotation_pilot: authorized
+  synthetic_ai_proposal_assistance: authorized
+  model_runtime_for_artifact_preparation: NOT_EXECUTED
+  project_model_inference: prohibited
+  clinical_text_inference: prohibited
+  training: prohibited
+  gpu: prohibited
+  calibration: prohibited
+  ablation: prohibited
+  evaluator_replay: prohibited
+  r7_final_test: SEALED
+  r7_access: prohibited

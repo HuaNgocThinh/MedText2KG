@@ -14,6 +14,7 @@ if __package__ in (None, ""):
 from medtext2kg.datasets import r6_05_pilot  # noqa: E402
 from medtext2kg.datasets import r6_05_single_annotator as v5  # noqa: E402
 from medtext2kg.datasets import r6_05_single_annotator_v6 as v6  # noqa: E402
+from medtext2kg.datasets import r6_05_single_annotator_v7 as v7  # noqa: E402
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -113,6 +114,44 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     bundle.add_argument("--generated-at", required=True, help="ISO-8601 timestamp")
     bundle.add_argument("--prompt-template-sha256", required=True)
 
+    prepare_v7 = commands.add_parser(
+        "prepare-v7", help="publish immutable synthetic pilot artifact v7"
+    )
+    prepare_v7.add_argument("--output-root", type=Path, default=v7.R605_V7_OUTPUT_ROOT)
+    prepare_v7.add_argument("--v6-artifact-root", type=Path, default=v6.R605_V6_OUTPUT_ROOT)
+    prepare_v7.add_argument("--v5-artifact-root", type=Path, default=v5.R605_V5_OUTPUT_ROOT)
+    prepare_v7.add_argument(
+        "--v4-artifact-root", type=Path, default=r6_05_pilot.R605_V4_OUTPUT_ROOT
+    )
+
+    verify_v7 = commands.add_parser("verify-v7", help="verify artifact v7 and its v6 parent")
+    verify_v7.add_argument("--artifact-root", type=Path, default=v7.R605_V7_OUTPUT_ROOT)
+    verify_v7.add_argument("--v6-artifact-root", type=Path, default=v6.R605_V6_OUTPUT_ROOT)
+    verify_v7.add_argument("--v5-artifact-root", type=Path, default=v5.R605_V5_OUTPUT_ROOT)
+    verify_v7.add_argument(
+        "--v4-artifact-root", type=Path, default=r6_05_pilot.R605_V4_OUTPUT_ROOT
+    )
+
+    status_v7 = commands.add_parser("status-v7", help="show v7 pilot permission and counters")
+    status_v7.add_argument("--artifact-root", type=Path, default=v7.R605_V7_OUTPUT_ROOT)
+    status_v7.add_argument("--v6-artifact-root", type=Path, default=v6.R605_V6_OUTPUT_ROOT)
+    status_v7.add_argument("--v5-artifact-root", type=Path, default=v5.R605_V5_OUTPUT_ROOT)
+    status_v7.add_argument(
+        "--v4-artifact-root", type=Path, default=r6_05_pilot.R605_V4_OUTPUT_ROOT
+    )
+
+    render_v7 = commands.add_parser(
+        "render-request-v7", help="write one approved v7 AI proposal request; no provider call"
+    )
+    render_v7.add_argument("--document-id", required=True)
+    render_v7.add_argument("--output", type=Path, required=True)
+    render_v7.add_argument("--artifact-root", type=Path, default=v7.R605_V7_OUTPUT_ROOT)
+    render_v7.add_argument("--v6-artifact-root", type=Path, default=v6.R605_V6_OUTPUT_ROOT)
+    render_v7.add_argument("--v5-artifact-root", type=Path, default=v5.R605_V5_OUTPUT_ROOT)
+    render_v7.add_argument(
+        "--v4-artifact-root", type=Path, default=r6_05_pilot.R605_V4_OUTPUT_ROOT
+    )
+
     commands.add_parser("schema", help="print the v2 submission schema")
     return parser.parse_args(argv)
 
@@ -195,6 +234,59 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             return 0
+        elif args.command == "prepare-v7":
+            result = v7.prepare_r605_single_annotator_artifacts_v7(
+                output_root=args.output_root,
+                v6_artifact_root=args.v6_artifact_root,
+                v5_artifact_root=args.v5_artifact_root,
+                v4_artifact_root=args.v4_artifact_root,
+                repository_root=REPOSITORY_ROOT,
+            )
+        elif args.command == "verify-v7":
+            result = v7.verify_r605_single_annotator_artifacts_v7(
+                args.artifact_root,
+                v6_artifact_root=args.v6_artifact_root,
+                v5_artifact_root=args.v5_artifact_root,
+                v4_artifact_root=args.v4_artifact_root,
+                repository_root=REPOSITORY_ROOT,
+            )
+        elif args.command == "status-v7":
+            result = v7.read_r605_single_annotator_status_v7(
+                args.artifact_root,
+                v6_artifact_root=args.v6_artifact_root,
+                v5_artifact_root=args.v5_artifact_root,
+                v4_artifact_root=args.v4_artifact_root,
+                repository_root=REPOSITORY_ROOT,
+            )
+        elif args.command == "render-request-v7":
+            output_path = _external_file(
+                args.output,
+                must_exist=False,
+                artifact_root=args.artifact_root,
+            )
+            context = v7.load_r605_single_artifact_context_v7(
+                args.artifact_root,
+                v6_artifact_root=args.v6_artifact_root,
+                v5_artifact_root=args.v5_artifact_root,
+                v4_artifact_root=args.v4_artifact_root,
+                repository_root=REPOSITORY_ROOT,
+            )
+            raw_request = v7.render_r605_ai_request_bytes_v3(context, args.document_id)
+            _write_exclusive(output_path, raw_request)
+            print(
+                json.dumps(
+                    {
+                        "written": True,
+                        "path": str(output_path),
+                        "document_id": args.document_id,
+                        "request_sha256": v6.sha256_bytes(raw_request),
+                        "byte_count": len(raw_request),
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 0
         else:
             request_path = _external_file(
                 args.request,
@@ -257,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
     except (OSError, ValueError, v6.R605SingleAnnotatorV6Error, json.JSONDecodeError) as exc:
-        print(f"R6-05B v2 intake failed: {exc}", file=sys.stderr)
+        print(f"R6-05 single-annotator CLI failed: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
