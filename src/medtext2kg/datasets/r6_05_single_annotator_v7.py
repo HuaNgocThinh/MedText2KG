@@ -7,15 +7,17 @@ import shutil
 import tempfile
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from medtext2kg.datasets import r6_05_pilot
 from medtext2kg.datasets import r6_05_single_annotator as v5
 from medtext2kg.datasets import r6_05_single_annotator_v6 as v6
 from medtext2kg.evaluation.gold_contract import GOLD_CONTRACT_V2_ID, GOLD_CONTRACT_V2_VERSION
+from medtext2kg.evaluation.gold_validator import GoldDatasetValidator
+from medtext2kg.ontology.r3_schema import load_r3_ontology
 
 R605_V7_ARTIFACT_VERSION = "v7"
 R605_V7_DATASET_ID = "r6_05_single_annotator_ai_assisted_v7"
@@ -64,11 +66,36 @@ class R605SingleArtifactContextV7(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
 
     artifact_root: Path
+    artifact_version: Literal["v7"]
+    dataset_id: str
     artifact_manifest_sha256: str
-    source_documents: tuple[v5.R605SourceIdentity, ...]
-    ontology_bytes: bytes
+    protocol_id: str
+    protocol_sha256: str
+    protocol_bytes: bytes
+    guideline_id: str
+    guideline_version: str
+    guideline_sha256: str
     guideline_bytes: bytes
+    guideline_bytes: bytes
+    ai_prompt_template_id: str
+    ai_prompt_template_version: str
+    ai_prompt_template_sha256: str
+    gold_contract_id: str
+    gold_contract_version: str
+    gold_contract_sha256: str
+    ontology_id: str
+    ontology_version: str
+    ontology_sha256: str
+    source_documents: tuple[v5.R605SourceIdentity, ...]
+    ontology_path: Path
+    ontology_bytes: bytes
     ai_prompt_template_bytes: bytes
+
+
+class R605SingleAnnotatorSubmissionV2V7(v6.R605SingleAnnotatorSubmissionV2):
+    """Existing submission v2 envelope bound to immutable artifact v7."""
+
+    artifact_version: Literal["v7"]
 
 
 def _canonical_json_bytes(payload: Any) -> bytes:
@@ -777,8 +804,26 @@ def load_r605_single_artifact_context_v7(
     sources = tuple(v5.R605SourceIdentity.model_validate(item) for item in source_records)
     return R605SingleArtifactContextV7(
         artifact_root=artifact_root,
+        artifact_version="v7",
+        dataset_id=manifest["dataset_id"],
         artifact_manifest_sha256=v6.sha256_bytes(manifest_bytes),
+        protocol_id=manifest["protocol_id"],
+        protocol_sha256=manifest["protocol_sha256"],
+        protocol_bytes=(artifact_root / manifest["protocol_file"]).read_bytes(),
+        guideline_id=manifest["guideline_id"],
+        guideline_version=manifest["guideline_version"],
+        guideline_sha256=manifest["guideline_sha256"],
         source_documents=sources,
+        ai_prompt_template_id=manifest["ai_prompt_template_id"],
+        ai_prompt_template_version=manifest["ai_prompt_template_version"],
+        ai_prompt_template_sha256=manifest["ai_prompt_template_sha256"],
+        gold_contract_id=manifest["gold_contract_id"],
+        gold_contract_version=manifest["gold_contract_version"],
+        gold_contract_sha256=manifest["gold_contract_sha256"],
+        ontology_id=manifest["ontology_id"],
+        ontology_version=manifest["ontology_version"],
+        ontology_sha256=manifest["ontology_sha256"],
+        ontology_path=artifact_root / manifest["ontology_file"],
         ontology_bytes=(artifact_root / manifest["ontology_file"]).read_bytes(),
         guideline_bytes=(artifact_root / manifest["guideline_file"]).read_bytes(),
         ai_prompt_template_bytes=(artifact_root / manifest["ai_prompt_template_file"]).read_bytes(),
@@ -812,6 +857,297 @@ def render_r605_ai_request_bytes_v3(
             raise R605SingleAnnotatorV7Error(f"prompt template marker is not unique: {marker}")
         template = template.replace(marker, value, 1)
     return template.encode("utf-8")
+
+
+def _invalid_submission_report_v7(
+    raw_bytes: bytes,
+    context: R605SingleArtifactContextV7,
+    errors: list[str],
+) -> v6.R605SingleAnnotatorValidationReportV2:
+    return v6.R605SingleAnnotatorValidationReportV2(
+        valid=False,
+        artifact_version="v7",
+        submission_sha256=v6.sha256_bytes(raw_bytes),
+        artifact_manifest_sha256=context.artifact_manifest_sha256,
+        protocol_sha256=context.protocol_sha256,
+        guideline_sha256=context.guideline_sha256,
+        ai_prompt_template_sha256=context.ai_prompt_template_sha256,
+        gold_contract_id=context.gold_contract_id,
+        gold_contract_version=context.gold_contract_version,
+        record_count=0,
+        self_attested_document_count=0,
+        ai_assisted_document_count=0,
+        proposal_count=0,
+        errors=errors,
+    )
+
+
+def validate_single_annotator_submission_v2_bytes_v7(
+    raw_bytes: bytes,
+    context: R605SingleArtifactContextV7,
+) -> v6.R605SingleAnnotatorValidationReportV2:
+    """Validate submission format v2 against a previously verified artifact v7.
+
+    The envelope and nested Gold/provenance models reuse the existing v2 schema.
+    This v7-bound subclass changes only the envelope's artifact-version literal.
+    """
+
+    try:
+        payload = v6._strict_json_bytes(  # noqa: SLF001
+            raw_bytes, filename="single-annotator submission v2 for artifact v7"
+        )
+        submission = R605SingleAnnotatorSubmissionV2V7.model_validate(payload)
+    except (v6.R605SingleAnnotatorV6Error, ValidationError) as exc:
+        if isinstance(exc, ValidationError):
+            errors = [
+                "schema:"
+                f"{'.'.join(str(part) for part in item.get('loc', ())) or '$'}:"
+                f"{item.get('type', 'invalid')}"
+                for item in exc.errors()
+            ]
+        else:
+            errors = [f"json:{exc}"]
+        return _invalid_submission_report_v7(raw_bytes, context, errors)
+
+    errors: list[str] = []
+    expected_bindings = {
+        "artifact_version": (submission.artifact_version, context.artifact_version),
+        "dataset_id": (submission.dataset_id, context.dataset_id),
+        "artifact_manifest_sha256": (
+            submission.artifact_manifest_sha256,
+            context.artifact_manifest_sha256,
+        ),
+        "protocol_id": (submission.protocol_id, context.protocol_id),
+        "protocol_sha256": (submission.protocol_sha256, context.protocol_sha256),
+        "guideline_id": (submission.guideline_id, context.guideline_id),
+        "guideline_version": (submission.guideline_version, context.guideline_version),
+        "guideline_sha256": (submission.guideline_sha256, context.guideline_sha256),
+        "ai_prompt_template_id": (
+            submission.ai_prompt_template_id,
+            context.ai_prompt_template_id,
+        ),
+        "ai_prompt_template_version": (
+            submission.ai_prompt_template_version,
+            context.ai_prompt_template_version,
+        ),
+        "ai_prompt_template_sha256": (
+            submission.ai_prompt_template_sha256,
+            context.ai_prompt_template_sha256,
+        ),
+        "gold_contract_id": (submission.gold_contract_id, context.gold_contract_id),
+        "gold_contract_version": (
+            submission.gold_contract_version,
+            context.gold_contract_version,
+        ),
+        "ontology_id": (submission.ontology_id, context.ontology_id),
+        "ontology_version": (submission.ontology_version, context.ontology_version),
+        "ontology_sha256": (submission.ontology_sha256, context.ontology_sha256),
+    }
+    for field, (actual, expected) in expected_bindings.items():
+        if actual != expected:
+            errors.append(f"{field}: does not match verified v7 artifact")
+    if submission.annotator_id != R605_V7_ANNOTATOR_ID:
+        errors.append("annotator_id: does not match the v7 self-declared assignment")
+
+    source_by_id = {source.document_id: source for source in context.source_documents}
+    document_ids = [item.record.source_document_id for item in submission.records]
+    counts = Counter(document_ids)
+    duplicate_ids = sorted(document_id for document_id, count in counts.items() if count > 1)
+    missing_ids = sorted(set(source_by_id) - set(document_ids))
+    unknown_ids = sorted(set(document_ids) - set(source_by_id))
+    if duplicate_ids:
+        errors.append(f"duplicate document IDs: {duplicate_ids}")
+    if missing_ids:
+        errors.append(f"missing document IDs: {missing_ids}")
+    if unknown_ids:
+        errors.append(f"unknown document IDs: {unknown_ids}")
+
+    gold_validator = GoldDatasetValidator(load_r3_ontology(context.ontology_path))
+    request_hashes: dict[str, str] = {}
+    response_hashes: dict[str, str] = {}
+    ai_document_count = 0
+    proposal_count = 0
+    for record_index, item in enumerate(submission.records):
+        record = item.record
+        attestation = item.human_attestation
+        ai = item.ai_assistance
+        document_id = record.source_document_id
+        location = f"records[{record_index}]"
+        source = source_by_id.get(document_id)
+        if source is not None:
+            if (
+                record.source_document.document_id != document_id
+                or record.source_document.source_sha256 != source.source_sha256
+                or record.source_document.source_text != source.source_text
+                or record.source_document.source_text_reference is not None
+            ):
+                errors.append(f"{location}: source identity/text differs from v7 artifact")
+            if attestation.source_sha256 != source.source_sha256:
+                errors.append(f"{location}.human_attestation: source checksum differs")
+        if (
+            attestation.annotator_id != R605_V7_ANNOTATOR_ID
+            or attestation.annotator_id != submission.annotator_id
+        ):
+            errors.append(f"{location}.human_attestation: annotator ID mismatch")
+        if record.eligibility is not None:
+            errors.append(f"{location}: initial input cannot set Gold eligibility")
+        if record.lineage_parent_id is not None or record.lineage_parent_dataset_id is not None:
+            errors.append(f"{location}: source lineage is prohibited in submission")
+        if record.annotation_status != "complete":
+            errors.append(f"{location}: initial annotation cannot claim adjudication")
+
+        expected_signoff_ids = {
+            "entity_annotation_ids": [entity.annotation_id for entity in record.entities],
+            "relation_annotation_ids": [relation.annotation_id for relation in record.relations],
+            "evidence_ids": [evidence.evidence_id for evidence in record.evidence],
+        }
+        for field, final_ids in expected_signoff_ids.items():
+            listed_ids = getattr(attestation, field)
+            if len(set(listed_ids)) != len(listed_ids) or set(listed_ids) != set(final_ids):
+                errors.append(
+                    f"{location}.human_attestation.{field}: must include every final item once"
+                )
+
+        provenance_items = [
+            ("record.gold_provenance", record.gold_provenance),
+            *(
+                (f"record.entities[{index}].provenance", entity.provenance)
+                for index, entity in enumerate(record.entities)
+            ),
+            *(
+                (f"record.relations[{index}].provenance", relation.provenance)
+                for index, relation in enumerate(record.relations)
+            ),
+            *(
+                (f"record.evidence[{index}].provenance", evidence.provenance)
+                for index, evidence in enumerate(record.evidence)
+            ),
+        ]
+        for relative_location, provenance in provenance_items:
+            errors.extend(
+                v6._provenance_errors_v6(  # noqa: SLF001
+                    provenance,
+                    annotator_id=R605_V7_ANNOTATOR_ID,
+                    guideline_version=R605_V7_GUIDELINE_VERSION,
+                    location=f"{location}.{relative_location}",
+                )
+            )
+        for group_name, group in (
+            ("entities", record.entities),
+            ("relations", record.relations),
+            ("evidence", record.evidence),
+        ):
+            for annotation_index, annotation in enumerate(group):
+                if (
+                    annotation.annotation_status != "complete"
+                    or annotation.review_status != "unreviewed"
+                ):
+                    errors.append(
+                        f"{location}.record.{group_name}[{annotation_index}]: must remain "
+                        "complete and unreviewed"
+                    )
+        for entity_index, entity in enumerate(record.entities):
+            mapping = entity.concept_mapping
+            if (
+                mapping is None
+                or mapping.status != "not_assessed"
+                or any(
+                    value is not None
+                    for value in (
+                        mapping.concept_id,
+                        mapping.ontology_id,
+                        mapping.ontology_version,
+                        mapping.provenance,
+                    )
+                )
+            ):
+                errors.append(
+                    f"{location}.record.entities[{entity_index}]: mapping must be not_assessed"
+                )
+
+        if ai.used:
+            ai_document_count += 1
+            proposal_count += len(ai.proposals)
+            if ai.prompt_template_sha256 != context.ai_prompt_template_sha256:
+                errors.append(f"{location}.ai_assistance: prompt template mismatch")
+            if source is not None:
+                request_bytes = v6._decode_b64(  # noqa: SLF001
+                    ai.request_bytes_b64 or "", field_name="request_bytes_b64"
+                )
+                expected_request = render_r605_ai_request_bytes_v3(context, document_id)
+                if request_bytes != expected_request:
+                    errors.append(
+                        f"{location}.ai_assistance: request bytes differ from approved v7 renderer"
+                    )
+            finals = v6._final_annotation_map(record)  # noqa: SLF001
+            for proposal in ai.proposals:
+                try:
+                    proposal_normalized = v6._normalize_proposal_payload(  # noqa: SLF001
+                        proposal.annotation_kind,
+                        proposal.proposal_payload,
+                        document_id=document_id,
+                    )
+                except v6.R605SingleAnnotatorV6Error as exc:
+                    errors.append(f"{location}.ai_assistance: {exc}")
+                    continue
+                if proposal.decision == "reject":
+                    if proposal.final_annotation_id is not None:
+                        errors.append(
+                            f"{location}.ai_assistance: rejected proposal has a final ID"
+                        )
+                    continue
+                final = finals.get((proposal.annotation_kind, proposal.final_annotation_id or ""))
+                if final is None:
+                    errors.append(
+                        f"{location}.ai_assistance: decision must point to a same-kind final item"
+                    )
+                    continue
+                same_payload = (
+                    v6.canonical_proposal_payload_bytes(proposal_normalized)
+                    == v6.canonical_proposal_payload_bytes(final["payload"])
+                )
+                if proposal.decision == "accept" and not same_payload:
+                    errors.append(
+                        f"{location}.ai_assistance: accept does not match final annotation payload"
+                    )
+                if proposal.decision == "edit" and same_payload:
+                    errors.append(
+                        f"{location}.ai_assistance: edit must differ from proposal payload"
+                    )
+
+        gold_result = gold_validator.validate_record(record)
+        errors.extend(
+            f"{location}.gold:{diagnostic.code}:{diagnostic.location or '$'}"
+            for diagnostic in gold_result.errors
+        )
+        if ai.used:
+            request_hashes[document_id] = ai.request_sha256 or ""
+            response_hashes[document_id] = ai.response_sha256 or ""
+
+    return v6.R605SingleAnnotatorValidationReportV2(
+        valid=not errors,
+        artifact_version="v7",
+        submission_sha256=v6.sha256_bytes(raw_bytes),
+        artifact_manifest_sha256=context.artifact_manifest_sha256,
+        protocol_sha256=context.protocol_sha256,
+        guideline_sha256=context.guideline_sha256,
+        ai_prompt_template_sha256=context.ai_prompt_template_sha256,
+        gold_contract_id=context.gold_contract_id,
+        gold_contract_version=context.gold_contract_version,
+        submission_id=submission.submission_id,
+        annotator_id=submission.annotator_id,
+        record_count=len(submission.records),
+        self_attested_document_count=sum(
+            item.human_attestation.self_attested for item in submission.records
+        ),
+        ai_assisted_document_count=ai_document_count,
+        proposal_count=proposal_count,
+        request_sha256_by_document=request_hashes,
+        response_sha256_by_document=response_hashes,
+        missing_document_ids=missing_ids,
+        duplicate_document_ids=duplicate_ids,
+        errors=errors,
+    )
 
 
 def read_r605_single_annotator_status_v7(
@@ -863,9 +1199,11 @@ __all__ = [
     "R605_V7_ANNOTATOR_ID",
     "R605_V7_OUTPUT_ROOT",
     "R605SingleAnnotatorV7Error",
+    "R605SingleAnnotatorSubmissionV2V7",
     "load_r605_single_artifact_context_v7",
     "prepare_r605_single_annotator_artifacts_v7",
     "read_r605_single_annotator_status_v7",
     "render_r605_ai_request_bytes_v3",
+    "validate_single_annotator_submission_v2_bytes_v7",
     "verify_r605_single_annotator_artifacts_v7",
 ]

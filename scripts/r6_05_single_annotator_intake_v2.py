@@ -24,6 +24,7 @@ def _external_file(
     *,
     must_exist: bool,
     artifact_root: Path | None = None,
+    protected_artifact_roots: tuple[Path, ...] = (),
 ) -> Path:
     if not path.is_absolute():
         raise v6.R605SingleAnnotatorV6Error("raw payload paths must be absolute and outside Git")
@@ -34,9 +35,16 @@ def _external_file(
     repository = REPOSITORY_ROOT.resolve()
     if resolved == repository or repository in resolved.parents:
         raise v6.R605SingleAnnotatorV6Error("raw submissions and payloads must stay outside Git")
-    protected_artifact_root = (artifact_root or v6.R605_V6_OUTPUT_ROOT).resolve(strict=False)
-    if resolved == protected_artifact_root or protected_artifact_root in resolved.parents:
-        raise v6.R605SingleAnnotatorV6Error("raw submissions must stay outside immutable artifacts")
+    protected_roots = (
+        *((artifact_root or v6.R605_V6_OUTPUT_ROOT),),
+        *protected_artifact_roots,
+    )
+    for protected_root in protected_roots:
+        resolved_artifact_root = protected_root.resolve(strict=False)
+        if resolved == resolved_artifact_root or resolved_artifact_root in resolved.parents:
+            raise v6.R605SingleAnnotatorV6Error(
+                "raw submissions must stay outside immutable artifacts"
+            )
     if must_exist and (not path.is_file() or not os.access(path, os.R_OK)):
         raise v6.R605SingleAnnotatorV6Error(f"external input file is unavailable: {path}")
     if not must_exist and (
@@ -90,6 +98,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     validate.add_argument("--artifact-root", type=Path, default=v6.R605_V6_OUTPUT_ROOT)
     validate.add_argument("--parent-artifact-root", type=Path, default=v5.R605_V5_OUTPUT_ROOT)
     validate.add_argument("--v4-artifact-root", type=Path, default=r6_05_pilot.R605_V4_OUTPUT_ROOT)
+
+    validate_v7 = commands.add_parser(
+        "validate-v7", help="validate one external v2 submission against artifact v7"
+    )
+    validate_v7.add_argument("--submission", type=Path, required=True)
+    validate_v7.add_argument("--artifact-root", type=Path, default=v7.R605_V7_OUTPUT_ROOT)
+    validate_v7.add_argument("--v6-artifact-root", type=Path, default=v6.R605_V6_OUTPUT_ROOT)
+    validate_v7.add_argument("--v5-artifact-root", type=Path, default=v5.R605_V5_OUTPUT_ROOT)
+    validate_v7.add_argument(
+        "--v4-artifact-root", type=Path, default=r6_05_pilot.R605_V4_OUTPUT_ROOT
+    )
 
     render = commands.add_parser(
         "render-request", help="write the approved AI prompt for one document"
@@ -202,6 +221,29 @@ def main(argv: list[str] | None = None) -> int:
                 repository_root=REPOSITORY_ROOT,
             )
             result = v6.validate_single_annotator_submission_v2_bytes(
+                submission_path.read_bytes(), context
+            )
+            print(result.model_dump_json(indent=2))
+            return 0 if result.valid else 2
+        elif args.command == "validate-v7":
+            submission_path = _external_file(
+                args.submission,
+                must_exist=True,
+                artifact_root=args.artifact_root,
+                protected_artifact_roots=(
+                    args.v6_artifact_root,
+                    args.v5_artifact_root,
+                    args.v4_artifact_root,
+                ),
+            )
+            context = v7.load_r605_single_artifact_context_v7(
+                args.artifact_root,
+                v6_artifact_root=args.v6_artifact_root,
+                v5_artifact_root=args.v5_artifact_root,
+                v4_artifact_root=args.v4_artifact_root,
+                repository_root=REPOSITORY_ROOT,
+            )
+            result = v7.validate_single_annotator_submission_v2_bytes_v7(
                 submission_path.read_bytes(), context
             )
             print(result.model_dump_json(indent=2))

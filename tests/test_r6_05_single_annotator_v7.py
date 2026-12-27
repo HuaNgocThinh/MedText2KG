@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -19,6 +20,13 @@ CLI_SPEC = importlib.util.spec_from_file_location("r605_single_annotator_v2_cli_
 assert CLI_SPEC is not None and CLI_SPEC.loader is not None
 CLI = importlib.util.module_from_spec(CLI_SPEC)
 CLI_SPEC.loader.exec_module(CLI)
+V6_TESTS_SPEC = importlib.util.spec_from_file_location(
+    "r605_v6_submission_fixture_helpers",
+    REPOSITORY_ROOT / "tests" / "test_r6_05_single_annotator_v6.py",
+)
+assert V6_TESTS_SPEC is not None and V6_TESTS_SPEC.loader is not None
+V6_TESTS = importlib.util.module_from_spec(V6_TESTS_SPEC)
+V6_TESTS_SPEC.loader.exec_module(V6_TESTS)
 
 
 @pytest.fixture
@@ -128,6 +136,74 @@ def _verify(root: Path, v4_root: Path, v5_root: Path, v6_root: Path) -> dict:
         v4_artifact_root=v4_root,
         repository_root=REPOSITORY_ROOT,
     )
+
+
+def _v7_submission_bytes(v6_context, v7_context) -> bytes:
+    payload = V6_TESTS._submission_payload(v6_context)
+    payload.update(
+        {
+            "artifact_version": "v7",
+            "annotator_id": v7.R605_V7_ANNOTATOR_ID,
+            "dataset_id": v7_context.dataset_id,
+            "artifact_manifest_sha256": v7_context.artifact_manifest_sha256,
+            "protocol_id": v7_context.protocol_id,
+            "protocol_sha256": v7_context.protocol_sha256,
+            "guideline_id": v7_context.guideline_id,
+            "guideline_version": v7_context.guideline_version,
+            "guideline_sha256": v7_context.guideline_sha256,
+            "ai_prompt_template_id": v7_context.ai_prompt_template_id,
+            "ai_prompt_template_version": v7_context.ai_prompt_template_version,
+            "ai_prompt_template_sha256": v7_context.ai_prompt_template_sha256,
+            "gold_contract_id": v7_context.gold_contract_id,
+            "gold_contract_version": v7_context.gold_contract_version,
+            "ontology_id": v7_context.ontology_id,
+            "ontology_version": v7_context.ontology_version,
+            "ontology_sha256": v7_context.ontology_sha256,
+        }
+    )
+
+    def rebind_human_provenance(value):
+        if isinstance(value, dict):
+            if value.get("source_type") == "human":
+                value["annotator_id"] = v7.R605_V7_ANNOTATOR_ID
+                value["guideline_version"] = v7.R605_V7_GUIDELINE_VERSION
+            for child in value.values():
+                rebind_human_provenance(child)
+        elif isinstance(value, list):
+            for child in value:
+                rebind_human_provenance(child)
+
+    for record_submission in payload["records"]:
+        record_submission["human_attestation"]["annotator_id"] = v7.R605_V7_ANNOTATOR_ID
+        rebind_human_provenance(record_submission["record"])
+        ai = record_submission["ai_assistance"]
+        if ai["used"]:
+            response_bytes = v6._decode_b64(  # noqa: SLF001
+                ai["response_bytes_b64"], field_name="response_bytes_b64"
+            )
+            decisions = [
+                {
+                    "proposal_id": proposal["proposal_id"],
+                    "decision": proposal["decision"],
+                    "final_annotation_id": proposal["final_annotation_id"],
+                }
+                for proposal in ai["proposals"]
+            ]
+            source_document_id = record_submission["record"]["source_document_id"]
+            request_bytes = v7.render_r605_ai_request_bytes_v3(
+                v7_context, source_document_id
+            )
+            record_submission["ai_assistance"] = v6.build_ai_assistance_provenance_v2(
+                request_bytes=request_bytes,
+                response_bytes=response_bytes,
+                decisions=decisions,
+                tool=ai["tool"],
+                model=ai["model"],
+                version=ai["version"],
+                generated_at=ai["generated_at"],
+                prompt_template_sha256=v7_context.ai_prompt_template_sha256,
+            )
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def test_v7_binds_v6_parent_source_and_keeps_all_preparation_counters_zero(v7_artifact):
@@ -409,3 +485,256 @@ def test_v7_addition_does_not_change_existing_versioned_command_routes():
     assert CLI.parse_args(["verify-artifact"]).command == "verify-artifact"
     parsed = CLI.parse_args(["validate", "--submission", "/tmp/submission.json"])
     assert parsed.command == "validate"
+
+
+def test_v7_submission_v2_validates_all_104_documents_and_ai_decisions(v6_context, v7_artifact):
+    v6_context_model = v6_context[0]
+    v7_context_model = v7_artifact[0]
+    raw_bytes = _v7_submission_bytes(v6_context_model, v7_context_model)
+
+    report = v7.validate_single_annotator_submission_v2_bytes_v7(
+        raw_bytes, v7_context_model
+    )
+
+    assert report.valid is True, report.errors
+    assert report.artifact_version == "v7"
+    assert report.annotator_id == "HuaNgocThinh"
+    assert report.record_count == 104
+    assert report.self_attested_document_count == 104
+    assert report.ai_assisted_document_count == 1
+    assert report.proposal_count == 3
+    assert not report.missing_document_ids
+    assert not report.duplicate_document_ids
+
+
+@pytest.mark.parametrize("mutation", ["missing", "duplicate"])
+def test_v7_submission_rejects_missing_or_duplicate_documents(v6_context, v7_artifact, mutation):
+    payload = json.loads(_v7_submission_bytes(v6_context[0], v7_artifact[0]))
+    if mutation == "missing":
+        payload["records"].pop()
+    else:
+        payload["records"].append(payload["records"][0])
+
+    report = v7.validate_single_annotator_submission_v2_bytes_v7(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"), v7_artifact[0]
+    )
+
+    assert report.valid is False
+    if mutation == "missing":
+        assert report.missing_document_ids
+    else:
+        assert report.duplicate_document_ids
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("artifact_manifest_sha256", "0" * 64),
+        ("protocol_sha256", "0" * 64),
+        ("guideline_sha256", "0" * 64),
+        ("ai_prompt_template_sha256", "0" * 64),
+        ("ontology_sha256", "0" * 64),
+    ],
+)
+def test_v7_submission_rejects_manifest_and_policy_binding_mismatch(
+    v6_context, v7_artifact, field: str, value: str
+):
+    payload = json.loads(_v7_submission_bytes(v6_context[0], v7_artifact[0]))
+    payload[field] = value
+
+    report = v7.validate_single_annotator_submission_v2_bytes_v7(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"), v7_artifact[0]
+    )
+
+    assert report.valid is False
+    assert any(field in error for error in report.errors)
+
+
+def test_v7_submission_rejects_request_bytes_outside_exact_renderer(v6_context, v7_artifact):
+    payload = json.loads(_v7_submission_bytes(v6_context[0], v7_artifact[0]))
+    ai = payload["records"][0]["ai_assistance"]
+    request_bytes = v6._decode_b64(  # noqa: SLF001
+        ai["request_bytes_b64"], field_name="request_bytes_b64"
+    ) + b" extra input"
+    ai["request_bytes_b64"] = v6.base64.b64encode(request_bytes).decode("ascii")
+    ai["request_sha256"] = v6.sha256_bytes(request_bytes)
+
+    report = v7.validate_single_annotator_submission_v2_bytes_v7(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"), v7_artifact[0]
+    )
+
+    assert report.valid is False
+    assert any("approved v7 renderer" in error for error in report.errors)
+
+
+@pytest.mark.parametrize("tamper", ["raw_response", "proposal_payload"])
+def test_v7_submission_rejects_response_or_proposal_tampering(
+    v6_context, v7_artifact, tamper: str
+):
+    payload = json.loads(_v7_submission_bytes(v6_context[0], v7_artifact[0]))
+    ai = payload["records"][0]["ai_assistance"]
+    if tamper == "raw_response":
+        response_bytes = v6._decode_b64(  # noqa: SLF001
+            ai["response_bytes_b64"], field_name="response_bytes_b64"
+        )
+        raw_response = json.loads(response_bytes)
+        raw_response["proposals"][0]["proposal_payload"]["mention"] = "tampered mention"
+        response_bytes = (json.dumps(raw_response, ensure_ascii=False, indent=2) + "\n").encode(
+            "utf-8"
+        )
+        ai["response_bytes_b64"] = v6.base64.b64encode(response_bytes).decode("ascii")
+        ai["response_sha256"] = v6.sha256_bytes(response_bytes)
+    else:
+        proposal = ai["proposals"][0]
+        proposal["proposal_payload"]["mention"] = "tampered mention"
+        proposal["proposal_payload_sha256"] = v6.sha256_bytes(
+            v6.canonical_proposal_payload_bytes(proposal["proposal_payload"])
+        )
+
+    report = v7.validate_single_annotator_submission_v2_bytes_v7(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"), v7_artifact[0]
+    )
+
+    assert report.valid is False
+    assert report.errors
+
+
+def test_v7_submission_rejects_invalid_decision_binding(v6_context, v7_artifact):
+    payload = json.loads(_v7_submission_bytes(v6_context[0], v7_artifact[0]))
+    payload["records"][0]["ai_assistance"]["proposals"][0]["decision"] = "edit"
+
+    report = v7.validate_single_annotator_submission_v2_bytes_v7(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"), v7_artifact[0]
+    )
+
+    assert report.valid is False
+    assert any("edit must differ" in error for error in report.errors)
+
+
+@pytest.mark.parametrize(
+    "tamper", ["annotator", "source_checksum", "adjudication", "gold", "mapping"]
+)
+def test_v7_submission_rejects_wrong_attestation_source_or_gold_state(
+    v6_context, v7_artifact, tamper: str
+):
+    payload = json.loads(_v7_submission_bytes(v6_context[0], v7_artifact[0]))
+    first = payload["records"][0]
+    if tamper == "annotator":
+        first["human_attestation"]["annotator_id"] = "another-person"
+    elif tamper == "source_checksum":
+        first["human_attestation"]["source_sha256"] = "0" * 64
+    elif tamper == "adjudication":
+        first["record"]["annotation_status"] = "adjudicated"
+    elif tamper == "gold":
+        first["record"]["eligibility"] = "ELIGIBLE_VALIDATION"
+    else:
+        first["record"]["entities"][0]["concept_mapping"]["status"] = "no_mapping"
+
+    report = v7.validate_single_annotator_submission_v2_bytes_v7(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"), v7_artifact[0]
+    )
+
+    assert report.valid is False
+    assert report.errors
+
+
+def test_v7_cli_validates_submission_and_keeps_payload_outside_all_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, v6_context, v7_artifact, capsys
+):
+    _, v4_root, v5_root, v6_root = v6_context
+    v7_context_model, _, _, _, v7_root, _ = v7_artifact
+    submission_path = tmp_path / "submission-v7.json"
+    submission_path.write_bytes(_v7_submission_bytes(v6_context[0], v7_context_model))
+    monkeypatch.setattr(CLI, "REPOSITORY_ROOT", REPOSITORY_ROOT)
+    arguments = [
+        "validate-v7",
+        "--submission",
+        str(submission_path),
+        "--artifact-root",
+        str(v7_root),
+        "--v6-artifact-root",
+        str(v6_root),
+        "--v5-artifact-root",
+        str(v5_root),
+        "--v4-artifact-root",
+        str(v4_root),
+    ]
+    manifest_before = (v7_root / "artifact_manifest.json").read_bytes()
+
+    assert CLI.main(arguments) == 0
+    report = json.loads(capsys.readouterr().out)
+
+    assert report["valid"] is True
+    assert report["artifact_version"] == "v7"
+    assert (v7_root / "artifact_manifest.json").read_bytes() == manifest_before
+
+
+def test_v7_cli_refuses_submission_inside_artifact_or_through_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    artifact_root = tmp_path / "v7"
+    artifact_root.mkdir()
+    nested_submission = artifact_root / "submission.json"
+    nested_submission.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(CLI, "REPOSITORY_ROOT", REPOSITORY_ROOT)
+
+    assert CLI.main(
+        [
+            "validate-v7",
+            "--submission",
+            str(nested_submission),
+            "--artifact-root",
+            str(artifact_root),
+        ]
+    ) == 1
+    assert "outside immutable artifacts" in capsys.readouterr().err
+
+    external_submission = tmp_path / "external-submission.json"
+    external_submission.write_text("{}", encoding="utf-8")
+    linked_submission = tmp_path / "linked-submission.json"
+    linked_submission.symlink_to(external_submission)
+    assert CLI.main(
+        [
+            "validate-v7",
+            "--submission",
+            str(linked_submission),
+            "--artifact-root",
+            str(artifact_root),
+        ]
+    ) == 1
+    assert "refusing symlink" in capsys.readouterr().err
+
+
+def test_legacy_validate_still_loads_and_calls_only_v6_validator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    submission_path = tmp_path / "v6-submission.json"
+    submission_path.write_text("{}", encoding="utf-8")
+    marker_context = object()
+    calls = []
+    fake_report = SimpleNamespace(
+        valid=True,
+        model_dump_json=lambda indent: '{"artifact_version":"v6","valid":true}',
+    )
+
+    def fake_load(artifact_root, **kwargs):
+        calls.append(("load-v6", artifact_root))
+        return marker_context
+
+    def fake_validate(raw_bytes, context):
+        calls.append(("validate-v6", raw_bytes, context))
+        return fake_report
+
+    monkeypatch.setattr(CLI, "REPOSITORY_ROOT", REPOSITORY_ROOT)
+    monkeypatch.setattr(CLI.v6, "load_r605_single_artifact_context_v6", fake_load)
+    monkeypatch.setattr(CLI.v6, "validate_single_annotator_submission_v2_bytes", fake_validate)
+    monkeypatch.setattr(
+        CLI.v7,
+        "validate_single_annotator_submission_v2_bytes_v7",
+        lambda *_args, **_kwargs: pytest.fail("legacy validate reached the v7 validator"),
+    )
+
+    assert CLI.main(["validate", "--submission", str(submission_path)]) == 0
+    capsys.readouterr()
+    assert calls[0][0] == "load-v6"
+    assert calls[1] == ("validate-v6", b"{}", marker_context)
