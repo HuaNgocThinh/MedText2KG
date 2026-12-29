@@ -738,3 +738,110 @@ def test_legacy_validate_still_loads_and_calls_only_v6_validator(
     capsys.readouterr()
     assert calls[0][0] == "load-v6"
     assert calls[1] == ("validate-v6", b"{}", marker_context)
+
+
+@pytest.mark.parametrize("blocked_root", ["v7", "v6", "v5", "v4"])
+def test_render_request_v7_rejects_output_inside_every_related_artifact_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+    blocked_root: str,
+):
+    roots = {name: tmp_path / f"artifact-{name}" for name in ("v7", "v6", "v5", "v4")}
+    for root in roots.values():
+        root.mkdir()
+    output = roots[blocked_root] / "rendered-request.txt"
+    monkeypatch.setattr(CLI, "REPOSITORY_ROOT", REPOSITORY_ROOT)
+    arguments = [
+        "render-request-v7",
+        "--document-id",
+        "fixture-document",
+        "--output",
+        str(output),
+        "--artifact-root",
+        str(roots["v7"]),
+        "--v6-artifact-root",
+        str(roots["v6"]),
+        "--v5-artifact-root",
+        str(roots["v5"]),
+        "--v4-artifact-root",
+        str(roots["v4"]),
+    ]
+
+    assert CLI.main(arguments) == 1
+    assert "immutable artifacts" in capsys.readouterr().err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("blocked_root", ["v7", "v6", "v5", "v4"])
+@pytest.mark.parametrize("blocked_option", ["--request", "--response", "--decisions", "--output"])
+def test_build_ai_provenance_rejects_every_path_inside_related_artifact_roots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+    blocked_root: str,
+    blocked_option: str,
+):
+    roots = {name: tmp_path / f"artifact-{name}" for name in ("v7", "v6", "v5", "v4")}
+    for root in roots.values():
+        root.mkdir()
+    external_root = tmp_path / "external-fixtures"
+    external_root.mkdir()
+    request = external_root / "request.txt"
+    response = external_root / "response.json"
+    decisions = external_root / "decisions.json"
+    output = external_root / "provenance.json"
+    request.write_bytes(b"synthetic request fixture")
+    response.write_bytes(b'{"proposals":[]}')
+    decisions.write_text('{"decisions":[]}', encoding="utf-8")
+    paths = {
+        "--request": request,
+        "--response": response,
+        "--decisions": decisions,
+        "--output": output,
+    }
+    blocked_path = roots[blocked_root] / f"blocked-{blocked_option[2:]}.json"
+    if blocked_option != "--output":
+        blocked_path.write_bytes(
+            b"synthetic request fixture"
+            if blocked_option == "--request"
+            else b'{"proposals":[]}'
+            if blocked_option == "--response"
+            else b'{"decisions":[]}'
+        )
+    paths[blocked_option] = blocked_path
+    arguments = [
+        "build-ai-provenance",
+        "--artifact-root",
+        str(roots["v6"]),
+        "--v7-artifact-root",
+        str(roots["v7"]),
+        "--v5-artifact-root",
+        str(roots["v5"]),
+        "--v4-artifact-root",
+        str(roots["v4"]),
+        "--request",
+        str(paths["--request"]),
+        "--response",
+        str(paths["--response"]),
+        "--decisions",
+        str(paths["--decisions"]),
+        "--output",
+        str(paths["--output"]),
+        "--tool",
+        "unknown",
+        "--model",
+        "unknown",
+        "--version",
+        "unknown",
+        "--generated-at",
+        "2026-12-24T09:59:00+07:00",
+        "--prompt-template-sha256",
+        "0" * 64,
+    ]
+    monkeypatch.setattr(CLI, "REPOSITORY_ROOT", REPOSITORY_ROOT)
+
+    assert CLI.main(arguments) == 1
+    assert "immutable artifacts" in capsys.readouterr().err
+    assert not output.exists()
+    assert not blocked_path.exists() if blocked_option == "--output" else blocked_path.is_file()

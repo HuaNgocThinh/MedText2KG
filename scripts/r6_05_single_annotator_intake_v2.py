@@ -122,7 +122,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     bundle = commands.add_parser(
         "build-ai-provenance", help="compute checksums and bundle external raw AI bytes"
     )
-    bundle.add_argument("--artifact-root", type=Path, default=v6.R605_V6_OUTPUT_ROOT)
+    bundle.add_argument(
+        "--artifact-root",
+        "--v6-artifact-root",
+        dest="artifact_root",
+        type=Path,
+        default=v6.R605_V6_OUTPUT_ROOT,
+    )
+    bundle.add_argument("--v7-artifact-root", type=Path, default=v7.R605_V7_OUTPUT_ROOT)
+    bundle.add_argument("--v5-artifact-root", type=Path, default=v5.R605_V5_OUTPUT_ROOT)
+    bundle.add_argument("--v4-artifact-root", type=Path, default=r6_05_pilot.R605_V4_OUTPUT_ROOT)
     bundle.add_argument("--request", type=Path, required=True)
     bundle.add_argument("--response", type=Path, required=True)
     bundle.add_argument("--decisions", type=Path, required=True)
@@ -305,6 +314,11 @@ def main(argv: list[str] | None = None) -> int:
                 args.output,
                 must_exist=False,
                 artifact_root=args.artifact_root,
+                protected_artifact_roots=(
+                    args.v6_artifact_root,
+                    args.v5_artifact_root,
+                    args.v4_artifact_root,
+                ),
             )
             context = v7.load_r605_single_artifact_context_v7(
                 args.artifact_root,
@@ -329,26 +343,46 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             return 0
-        else:
+        elif args.command == "build-ai-provenance":
             request_path = _external_file(
                 args.request,
                 must_exist=True,
                 artifact_root=args.artifact_root,
+                protected_artifact_roots=(
+                    args.v7_artifact_root,
+                    args.v5_artifact_root,
+                    args.v4_artifact_root,
+                ),
             )
             response_path = _external_file(
                 args.response,
                 must_exist=True,
                 artifact_root=args.artifact_root,
+                protected_artifact_roots=(
+                    args.v7_artifact_root,
+                    args.v5_artifact_root,
+                    args.v4_artifact_root,
+                ),
             )
             decisions_path = _external_file(
                 args.decisions,
                 must_exist=True,
                 artifact_root=args.artifact_root,
+                protected_artifact_roots=(
+                    args.v7_artifact_root,
+                    args.v5_artifact_root,
+                    args.v4_artifact_root,
+                ),
             )
             output_path = _external_file(
                 args.output,
                 must_exist=False,
                 artifact_root=args.artifact_root,
+                protected_artifact_roots=(
+                    args.v7_artifact_root,
+                    args.v5_artifact_root,
+                    args.v4_artifact_root,
+                ),
             )
             decisions_payload = json.loads(
                 decisions_path.read_text(encoding="utf-8"),
